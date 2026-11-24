@@ -209,6 +209,7 @@ if(MJR_WITH_STUDIO)
   target_link_libraries(mujoco_ros_studio_adapter
     PUBLIC
       mujoco_ros_middleware
+      mujoco_ros_render_core
       mujoco::studio
     PRIVATE
       project_option

@@ -307,6 +307,7 @@ endfunction()
 add_render_core_unit_test(render_demand_test render_demand_test.cpp)
 add_render_core_unit_test(frame_boundary_test frame_boundary_test.cpp)
 add_render_core_unit_test(render_core_test render_core_test.cpp)
+add_render_core_unit_test(offscreen_host_test offscreen_host_test.cpp)
 if(TARGET render_core_test)
   target_include_directories(render_core_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${GENERATED_HEADERS_DIR})
 endif()
@@ -409,6 +410,25 @@ if(MJR_WITH_STUDIO)
       TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
     )
     target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
+  endif()
+
+  if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+    target_link_libraries(studio_offscreen_test gtest_main)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+  endif()
+  if(TARGET studio_offscreen_test)
+    target_sources(studio_offscreen_test PRIVATE
+      $<TARGET_OBJECTS:mujoco_ros_middleware>
+      $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+      ../src/runtime_options.cpp
+    )
+    target_compile_definitions(studio_offscreen_test PRIVATE
+      TEST_MODEL_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
+      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    )
+    target_link_libraries(studio_offscreen_test mujoco_ros_studio_adapter project_option)
   endif()
 
   if(ROS_VERSION EQUAL 1)

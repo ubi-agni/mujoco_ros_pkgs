@@ -3,7 +3,9 @@
 #include <studio/ux/plugin.h>
 
 #include <atomic>
+#include <exception>
 #include <stdexcept>
+#include <string>
 
 namespace mujoco_ros::studio {
 
@@ -25,8 +27,9 @@ StudioAdapter &Self(ModelPlugin *plugin)
 
 } // namespace
 
-StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend)
-    : core_(core), backend_(backend)
+StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend,
+                             rendering::OffscreenHost &offscreen)
+    : core_(core), backend_(backend), offscreen_(offscreen)
 {
 	if (!core_.HasPluginHost()) {
 		throw std::logic_error("StudioAdapter: attach a plugin factory to the Middleware Core first");
@@ -76,7 +79,7 @@ void StudioAdapter::Shutdown()
 	core_.QuiescePlugins();
 }
 
-void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel * /*model*/, const char * /*model_path*/)
+void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel *model, const char * /*model_path*/)
 {
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self(self);
@@ -85,6 +88,19 @@ void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel * /*model*/
 	adapter.backend_.OnModelLoaded();
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
 	adapter.rebind_pending_   = true;
+	// The host renders from its own model and data copies, so the freed model is never read.
+	if (model == nullptr) {
+		adapter.offscreen_.Quiesce();
+		return;
+	}
+	try {
+		const auto status = adapter.offscreen_.BindModel(*model, adapter.model_generation_);
+		if (!status.ok()) {
+			adapter.backend_.ControlLogError("Offscreen cameras unavailable for this model: " + status.message);
+		}
+	} catch (const std::exception &e) {
+		adapter.backend_.ControlLogError(std::string("Offscreen cameras unavailable for this model: ") + e.what());
+	}
 }
 
 bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
@@ -125,6 +141,11 @@ void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *da
 	auto &adapter = Self(self);
 	adapter.core_.time_publisher().PublishSimTime(data->time);
 	adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
+	const auto offscreen = adapter.offscreen_.Submit(*data);
+	if (!offscreen.ok() && offscreen.code != adapter.last_offscreen_error_) {
+		adapter.backend_.ControlLogError("Offscreen render submit failed: " + offscreen.message);
+	}
+	adapter.last_offscreen_error_ = offscreen.code;
 	adapter.backend_.OnStepCompleted();
 }
 

@@ -2,6 +2,7 @@
 
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/rendering/offscreen_host.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 
 namespace mujoco::studio {
@@ -14,12 +15,13 @@ namespace mujoco_ros::studio {
  * Attaches the Simulation Middleware Core to a Studio App that owns model, data and stepping.
  *
  * Registers one Studio ModelPlugin (and an empty SpecEditorPlugin) that, per physics update:
- *   - post_model_loaded: quiesces plugins and starts a new Model Generation,
+ *   - post_model_loaded: quiesces plugins, starts a new Model Generation and binds it to the offscreen host,
  *   - do_update:         rebinds plugins once per Model Generation, drains the Control API into the sim control
  *                        port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
  *   - pre_step:          arms mjcb_passive / mjcb_control, which dispatch DispatchPassive / DispatchControl inside
  *                        Studio's mj_step (paused mj_forward calls do not dispatch),
- *   - post_step:         disarms them, publishes the new sim time, DispatchLastStage, then records the completed step.
+ *   - post_step:         disarms them, publishes the new sim time, DispatchLastStage, submits the step to the
+ *                        offscreen host (which may block until the previous render turn ends), then records the step.
  *
  * Studio plugins are registered process-wide and cannot be unregistered, so only one adapter may exist per process.
  * The adapter owns the global mjcb_passive / mjcb_control while registered.
@@ -29,7 +31,8 @@ namespace mujoco_ros::studio {
 class StudioAdapter
 {
 public:
-	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend);
+	/// The offscreen host must outlive the adapter.
+	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend, rendering::OffscreenHost &offscreen);
 	~StudioAdapter();
 
 	StudioAdapter(const StudioAdapter &)            = delete;
@@ -49,10 +52,12 @@ private:
 
 	middleware::MiddlewareCore &core_;
 	StudioControlBackend &backend_;
+	rendering::OffscreenHost &offscreen_;
 
 	// Physics lock held.
 	ModelGeneration model_generation_;
-	bool rebind_pending_ = false;
+	bool rebind_pending_                             = false;
+	rendering::FrameStatusCode last_offscreen_error_ = rendering::FrameStatusCode::kOk;
 };
 
 } // namespace mujoco_ros::studio

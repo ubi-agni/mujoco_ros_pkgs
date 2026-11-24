@@ -29,6 +29,9 @@ and use the upstream API.
 5. `0005` — `LauncherConfig::on_app_created` hands out the `SimControl` right
    after the App is created, before the initial load. Embedders that decide the
    pause state before the first step (start paused) attach there.
+6. `0006` — `LauncherConfig::on_app_quitting` runs on the main thread after
+   the main loop exits, before the App is destroyed and joins the physics
+   thread. Embedders wake anything that can block the physics thread there.
 
 ## Install
 

@@ -2,6 +2,8 @@
 
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/rendering/offscreen_host.hpp>
+#include <mujoco_ros/rendering/render_backend_interface.hpp>
 #include <mujoco_ros/studio/initial_load.hpp>
 #include <mujoco_ros/studio/studio_adapter.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
@@ -61,7 +63,9 @@ int RunStudioServer(const StudioServerOptions &options)
 	core.SetAdminHash(options.admin_hash);
 	NoPluginFactory factory;
 	core.AttachPluginFactory(factory);
-	StudioAdapter adapter(core, backend);
+	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
+	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());
+	StudioAdapter adapter(core, backend, offscreen);
 	// Queued until the first physics update, which drains it before Studio's first step.
 	if (options.start_paused.has_value()) {
 		core.SetPaused(*options.start_paused, false);
@@ -79,6 +83,8 @@ int RunStudioServer(const StudioServerOptions &options)
       std::printf("%s ready (%s)\n", prefix, load.model_file.empty() ? "empty scene" : load.model_file.c_str());
       std::fflush(stdout);
 	};
+	// Studio joins its physics thread after this; a physics step blocked on a render turn must wake first.
+	config.on_app_quitting = [&offscreen] { offscreen.Shutdown(); };
 
 	// Studio's SDL window turns SIGINT/SIGTERM into a clean quit, but only installs its handlers
 	// when the signals have default disposition. Shells start background jobs with SIGINT ignored.

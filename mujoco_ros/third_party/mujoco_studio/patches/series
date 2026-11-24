@@ -3,3 +3,4 @@
 0003-studio-fail-LaunchStudio-when-the-initial-model-load.patch
 0004-studio-hide-the-SDL-window-in-headless-graphics-modes.patch
 0005-studio-hand-out-the-SimControl-port-before-the-initial-load.patch
+0006-studio-call-on_app_quitting-before-the-physics-thread-joins.patch

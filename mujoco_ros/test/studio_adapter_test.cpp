@@ -3,6 +3,7 @@
 #include <mujoco/mujoco.h>
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/rendering/render_backend_interface.hpp>
 #include <mujoco_ros/studio/studio_adapter.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 #include <studio/launcher.h>
@@ -353,7 +354,8 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::studio::StudioAdapter adapter(core, backend);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen);
 
 	ModelPlugin probe;
 	probe.name              = "studio_adapter_test.probe";

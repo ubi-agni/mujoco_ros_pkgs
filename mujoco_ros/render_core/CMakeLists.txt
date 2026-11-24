@@ -4,6 +4,7 @@ add_library(mujoco_ros_render_core SHARED
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_backend.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_core.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_snapshot.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/offscreen_host.cpp
 )
 
 target_include_directories(mujoco_ros_render_core
