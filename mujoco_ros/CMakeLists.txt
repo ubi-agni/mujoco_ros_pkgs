@@ -191,6 +191,11 @@ if(NOT ROS_VERSION EQUAL 2)
   )
 endif()
 
+set(MJR_STUDIO_LIBRARY_NAME "")
+if(MJR_WITH_STUDIO)
+  set(MJR_STUDIO_LIBRARY_NAME mujoco_ros_studio)
+endif()
+
 if (ROS_VERSION EQUAL "1")
   # ##################################
   # # catkin specific configuration ##
@@ -222,6 +227,7 @@ if (ROS_VERSION EQUAL "1")
     LIBRARIES
       ${PROJECT_NAME}
       mujoco_ros_render_core
+      ${MJR_STUDIO_LIBRARY_NAME}
     DEPENDS
       mujoco
     CFG_EXTRAS
@@ -318,7 +324,10 @@ if (ROS_VERSION EQUAL "1")
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
   if(MJR_WITH_STUDIO)
-    install(TARGETS mujoco_studio_host RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+    install(TARGETS mujoco_ros_studio
+      EXPORT export_${PROJECT_NAME}
+      LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+    )
   endif()
 
   install(EXPORT export_${PROJECT_NAME}
@@ -329,6 +338,7 @@ if (ROS_VERSION EQUAL "1")
 
   install(FILES
     cmake/FindOSMesa.cmake
+    cmake/ConfigureStudio.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/cmake
   )
@@ -447,6 +457,7 @@ else()
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     cmake/FindOSMesa.cmake
+    cmake/ConfigureStudio.cmake
     DESTINATION share/${PROJECT_NAME}/cmake
   )
 
@@ -456,7 +467,10 @@ else()
     ARCHIVE DESTINATION lib/${PROJECT_NAME}
   )
   if(MJR_WITH_STUDIO)
-    install(TARGETS mujoco_studio_host RUNTIME DESTINATION lib/${PROJECT_NAME})
+    install(TARGETS mujoco_ros_studio
+      EXPORT export_${PROJECT_NAME}
+      LIBRARY DESTINATION lib
+    )
   endif()
 
   ament_package(

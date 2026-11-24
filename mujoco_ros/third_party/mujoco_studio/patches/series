@@ -1,2 +1,3 @@
 0001-studio-expose-SimControl-port-to-embedding-executabl.patch
 0002-studio-build-Studio-as-a-shared-library-for-custom-e.patch
+0003-studio-fail-LaunchStudio-when-the-initial-model-load.patch

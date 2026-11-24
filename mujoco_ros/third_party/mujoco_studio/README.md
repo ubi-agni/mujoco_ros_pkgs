@@ -19,6 +19,11 @@ and use the upstream API.
    Studio's static dependencies linked in and only `mujoco::studio` symbols
    exported. Install component `studio_library` installs the library, its
    assets (`lib/assets`, found relative to the library), and the Studio headers.
+3. `0003` — `LaunchStudio` returns 1 and prints the error when the initial
+   `model_file` fails to load. Studio itself falls back to an empty model after
+   a failed load (`App::SetLoadError`), which an embedding executable cannot tell
+   apart from an intended empty scene; `App::load_failed()` exposes the
+   distinction.
 
 ## Install
 
@@ -33,7 +38,9 @@ build tree for fast reruns. CI images (`.docker/Dockerfile.ros2`, Noble) run the
 same script.
 
 `mujoco_ros` picks the library up through `WITH_STUDIO` (`AUTO` by default,
-`ON` fails when the library is missing) and builds `mujoco_studio_host`.
+`ON` fails when the library is missing) and builds the Studio adapter library
+`mujoco_ros_studio`. The `mujoco_sim` package builds the plain `mujoco_server`
+against it when configured with `-DBUILD_MIDDLEWARE_FREE=ON`.
 
 ## Using the port
 

@@ -228,21 +228,11 @@ if (ROS_VERSION EQUAL "2")
 endif()
 
 if(MJR_WITH_STUDIO)
-  # Middleware-free on purpose: middleware flavors attach through Studio plugins.
-  add_executable(mujoco_studio_host
-    studio/studio_host_main.cpp
-  )
-  target_link_libraries(mujoco_studio_host
-    PRIVATE
-      mujoco::studio
-      project_option
-      project_warning
-  )
-
   # Attaches the Middleware Core to a Studio-owned simulation.
   add_library(mujoco_ros_studio_adapter OBJECT
     studio/studio_adapter.cpp
     studio/studio_control_backend.cpp
+    studio/initial_load.cpp
   )
   set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
   target_link_libraries(mujoco_ros_studio_adapter
@@ -252,5 +242,13 @@ if(MJR_WITH_STUDIO)
     PRIVATE
       project_option
       project_warning
+  )
+
+  # Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
+  # Studio stays a private link: only the executable that calls LaunchStudio needs it.
+  add_library(mujoco_ros_studio SHARED $<TARGET_OBJECTS:mujoco_ros_studio_adapter>)
+  target_link_libraries(mujoco_ros_studio
+    PUBLIC ${PROJECT_NAME}
+    PRIVATE mujoco::studio
   )
 endif()

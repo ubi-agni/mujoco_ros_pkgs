@@ -366,14 +366,19 @@ if(MJR_WITH_STUDIO)
     target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
   endif()
 
-  add_test(NAME studio_host_smoke
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio_host_smoke_test.sh
-      $<TARGET_FILE:mujoco_studio_host> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml 20
-  )
-  set_tests_properties(studio_host_smoke PROPERTIES
-    TIMEOUT 60
-    ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
-  )
+  if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+  endif()
+  if(TARGET initial_load_test)
+    target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp)
+    target_include_directories(initial_load_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
+    target_compile_definitions(initial_load_test PRIVATE
+      TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+    )
+    target_link_libraries(initial_load_test ${PROJECT_NAME} project_option)
+  endif()
 endif()
 
 if(ROS_VERSION EQUAL 1)
