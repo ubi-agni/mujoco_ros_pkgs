@@ -55,6 +55,8 @@ class TestMujocoServerClock(unittest.TestCase):
         proc_output.assertWaitFor(
             '[mujoco_server] ready', timeout=STARTUP_TIMEOUT_S, stream='stdout'
         )
+        # The launch file keeps /clock monotonic unless sim_time_rewind is set.
+        proc_output.assertWaitFor('sim_time_rewind disabled', timeout=1.0, stream='stdout')
         rclpy.init()
         node = rclpy.create_node('mujoco_server_clock_probe')
         try:

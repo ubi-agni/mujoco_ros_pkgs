@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -49,8 +50,14 @@ struct PluginCounters
 	std::atomic<int> out_of_order{ 0 };
 	std::atomic<int> passive_checked{ 0 };
 	std::atomic<int> passive_wiped{ 0 };
+	std::atomic<int> resets{ 0 };
+	// A reset after Passive or Control of the same step came too late: they already computed on the reset state.
+	std::atomic<int> resets_mid_step{ 0 };
+	// Sim time seen by Passive and Control going back (rewind disabled).
+	std::atomic<int> in_step_time_decreases{ 0 };
 	std::atomic<const mjData *> data{ nullptr };
 	// Physics thread only.
+	mjtNum last_in_step_time     = -1;
 	char last_phase              = 'L';
 	mjtNum written_qfrc_passive0 = 0;
 	bool passive_written         = false;
@@ -62,11 +69,16 @@ struct RecordingClock final : mujoco_ros::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum sim_time) override
 	{
+		if (sim_time < last.load()) {
+			++decreases;
+		}
 		last.store(sim_time);
 		++pushes;
 	}
 	std::atomic<int> pushes{ 0 };
 	std::atomic<mjtNum> last{ -1 };
+	// The server runs with sim time rewind disabled by default, so /clock must never go back.
+	std::atomic<int> decreases{ 0 };
 	// LastStage plugins must already see the time of the step that just finished.
 	std::atomic<int> stale_at_last_stage{ 0 };
 };
@@ -95,6 +107,14 @@ struct StudioProbe
 	std::atomic<bool> stall{ false };
 	std::atomic<bool> stalled{ false };
 	std::atomic<bool> load_missing_model{ false };
+	// History scrub: record a state, later restore it outside a step the way Studio's timeline does.
+	std::atomic<bool> save_state{ false };
+	std::atomic<double> saved_time{ -1 };
+	std::atomic<bool> restore_state{ false };
+	std::atomic<bool> restored{ false };
+	std::vector<mjtNum> saved_state; // physics thread only
+	// Non-finite velocity: MuJoCo resets the data inside the next mj_step.
+	std::atomic<bool> diverge{ false };
 };
 StudioProbe studio;
 
@@ -107,6 +127,7 @@ public:
 	void Passive(const mjModel *model, mjData *data) override
 	{
 		Record('P', 'L', data);
+		RecordInStepTime(data);
 		// Plugins add custom passive forces; Studio's mj_step must keep them.
 		if (data != nullptr && model->nv > 0) {
 			data->qfrc_passive[0] += kPassiveForce;
@@ -118,6 +139,7 @@ public:
 	void Control(const mjModel *, mjData *data) override
 	{
 		Record('C', 'P', data);
+		RecordInStepTime(data);
 		++plugin_counters.control;
 	}
 	void LastStage(const mjModel *, mjData *data) override
@@ -136,11 +158,28 @@ public:
 		++plugin_counters.last_stage;
 	}
 	void Render(const mjModel *, mjData *, mjvScene *) override {}
-	void Reset() override {}
+	void Reset() override
+	{
+		if (plugin_counters.last_phase != 'L') {
+			++plugin_counters.resets_mid_step;
+		}
+		++plugin_counters.resets;
+	}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
 	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
 
 private:
+	static void RecordInStepTime(const mjData *data)
+	{
+		if (data == nullptr) {
+			return;
+		}
+		if (data->time < plugin_counters.last_in_step_time) {
+			++plugin_counters.in_step_time_decreases;
+		}
+		plugin_counters.last_in_step_time = data->time;
+	}
+
 	static void Record(char phase, char expected_previous, mjData *data)
 	{
 		if (data == nullptr) {
@@ -228,6 +267,20 @@ struct DriveResult
 	bool recompile_rebound         = false;
 	bool recompile_steps_continue  = false;
 	std::uint64_t generation_delta = 0;
+
+	// Sim time across state changes outside a step (rewind disabled).
+	bool scrub_restored                 = false;
+	double scrub_target_time            = -1;
+	double clock_before_scrub           = -1;
+	double clock_after_scrub            = -1;
+	int clock_decreases_at_scrub        = -1;
+	bool diverged_reset                 = false;
+	double clock_before_reset           = -1;
+	double clock_after_reset            = -1;
+	int clock_decreases_at_reset        = -1;
+	int in_step_time_decreases_at_reset = -1;
+	double clock_before_reload          = -1;
+	double clock_after_reload           = -1;
 
 	// Failed Studio load.
 	bool failed_load_replaced_model = false;
@@ -337,7 +390,33 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	steps_mark                 = studio.steps;
 	r.recompile_steps_continue = WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
 
+	// A state restored outside a step must not take /clock back.
+	studio.save_state = true;
+	WaitFor([] { return !studio.save_state; });
+	steps_mark = studio.steps;
+	WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+	r.scrub_target_time  = studio.saved_time;
+	r.clock_before_scrub = sim_clock.last;
+	studio.restore_state = true;
+	r.scrub_restored     = WaitFor([] { return studio.restored.load(); });
+	steps_mark           = studio.steps;
+	WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+	r.clock_after_scrub        = sim_clock.last;
+	r.clock_decreases_at_scrub = sim_clock.decreases;
+
+	// MuJoCo resets a diverged state inside mj_step: a reset keeps the time and resets the plugins.
+	const int resets_mark = plugin_counters.resets;
+	r.clock_before_reset  = sim_clock.last;
+	studio.diverge        = true;
+	r.diverged_reset      = WaitFor([&] { return plugin_counters.resets > resets_mark; });
+	steps_mark            = studio.steps;
+	WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+	r.clock_after_reset               = sim_clock.last;
+	r.clock_decreases_at_reset        = sim_clock.decreases;
+	r.in_step_time_decreases_at_reset = plugin_counters.in_step_time_decreases;
+
 	// Studio fails to load a model: the Control API must keep answering within a bound, on the model Studio has now.
+	r.clock_before_reload        = sim_clock.last;
 	const int models_mark        = studio.models_loaded;
 	studio.load_missing_model    = true;
 	r.failed_load_replaced_model = WaitFor([&] { return studio.models_loaded > models_mark; });
@@ -354,6 +433,7 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 		    2s);
 		r.failed_load_wait_s     = SecondsSince(start);
 		r.step_after_failed_load = core.Step(1, /*blocking=*/true);
+		r.clock_after_reload     = sim_clock.last;
 	}
 	return r;
 }
@@ -369,7 +449,7 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen);
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 
 	ModelPlugin probe;
 	probe.name              = "studio_adapter_test.probe";
@@ -385,8 +465,17 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 		std::strncpy(model_name, kMissingModel, model_name_size - 1);
 		return model_name;
 	};
-	probe.do_update = [](ModelPlugin *, mjModel *, mjData *) {
+	// Registered after the adapter, so these state changes land after the adapter's do_update and before the step.
+	probe.do_update = [](ModelPlugin *, mjModel *m, mjData *d) {
 		++studio.updates;
+		if (studio.restore_state.exchange(false)) {
+			mj_setState(m, d, studio.saved_state.data(), mjSTATE_INTEGRATION);
+			mj_forward(m, d);
+			studio.restored = true;
+		}
+		if (studio.diverge.exchange(false) && m->nv > 0) {
+			d->qvel[0] = std::numeric_limits<mjtNum>::quiet_NaN();
+		}
 		if (studio.stall) {
 			studio.stalled = true;
 			// Self-limited so an unbounded Core wait shows up as a failed assertion rather than a hung test.
@@ -404,9 +493,15 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 		}
 		return false;
 	};
-	probe.post_step = [](ModelPlugin *, const mjModel *, mjData *d) {
+	probe.post_step = [](ModelPlugin *, const mjModel *m, mjData *d) {
 		studio.data.store(d);
 		++studio.steps;
+		if (studio.save_state) {
+			studio.saved_state.resize(mj_stateSize(m, mjSTATE_INTEGRATION));
+			mj_getState(m, d, studio.saved_state.data(), mjSTATE_INTEGRATION);
+			studio.saved_time = d->time;
+			studio.save_state = false;
+		}
 	};
 	mujoco::studio::RegisterPlugin(probe);
 
@@ -486,6 +581,20 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_EQ(result.generation_delta, 1u);
 	EXPECT_TRUE(result.recompile_steps_continue);
 	EXPECT_EQ(plugin_counters.out_of_order, 0);
+
+	// With rewind disabled, a restored earlier state, a reset and a model reload all keep /clock moving forward.
+	EXPECT_TRUE(result.scrub_restored);
+	EXPECT_LT(result.scrub_target_time, result.clock_before_scrub) << "the restored state was not earlier";
+	EXPECT_GT(result.clock_after_scrub, result.clock_before_scrub);
+	EXPECT_EQ(result.clock_decreases_at_scrub, 0);
+	EXPECT_TRUE(result.diverged_reset);
+	EXPECT_GT(result.clock_after_reset, result.clock_before_reset);
+	EXPECT_EQ(result.clock_decreases_at_reset, 0);
+	// Plugins see the kept time inside the diverged step too, and are reset before they compute on the reset state.
+	EXPECT_EQ(result.in_step_time_decreases_at_reset, 0);
+	EXPECT_EQ(plugin_counters.resets_mid_step, 0);
+	EXPECT_GT(result.clock_after_reload, result.clock_before_reload);
+	EXPECT_EQ(sim_clock.decreases, 0);
 
 	// Studio replaces a failed load with its empty model; the Core follows it instead of a stale model and answers
 	// within a bound.

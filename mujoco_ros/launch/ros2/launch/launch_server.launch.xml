@@ -9,6 +9,7 @@
   <arg name="render_offscreen"     default="true"  description="Whether offscreen rendering should be enabled." />
   <arg name="no_render"            default="false" description="Set to true to disabling rendering on- and off screen. (shorthand for render_offscreen:=false headless:=true)"/>
   <arg name="eval_mode"            default="false" description="Whether to run mujoco_ros in evaluation mode." />
+  <arg name="sim_time_rewind"      default="false" description="Let /clock follow the state backwards on reload and history scrub. Disabled keeps /clock monotonic." />
   <arg name="admin_hash"           default="''"    description="Hash to verify critical operations in evaluation mode." />
   <arg name="debug"                default="false" description="Whether to run with gdb." />
   <arg name="debug_server"         default="false" description="Whether to run with gdbserver on port 1234" />
@@ -66,6 +67,7 @@
     <param name="no_render"            value="$(var no_render)" />
     <param name="num_steps"            value="$(var num_sim_steps)" />
     <param name="eval_mode"            value="$(var eval_mode)" />
+    <param name="sim_time_rewind"      value="$(var sim_time_rewind)" />
     <param name="modelfile"            value="$(var modelfile)" />
     <param name="wait_for_xml"         value="$(var wait_for_xml)" />
     <param name="realtime"             value="$(var realtime)" />

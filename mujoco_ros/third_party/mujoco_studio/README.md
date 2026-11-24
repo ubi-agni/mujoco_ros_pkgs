@@ -32,6 +32,12 @@ and use the upstream API.
 6. `0006` — `LauncherConfig::on_app_quitting` runs on the main thread after
    the main loop exits, before the App is destroyed and joins the physics
    thread. Embedders wake anything that can block the physics thread there.
+7. `0007` — `ModelPlugin::post_reset` runs after Studio resets the physics
+   state in place (Reset, keyframe load, automatic reset after divergence),
+   before the reset state enters the history. The reset of a newly loaded
+   model does not call it; `post_model_loaded` covers that. Embedders keep
+   state derived from `mjData`, such as the published sim time, consistent
+   with the reset there.
 
 ## Install
 

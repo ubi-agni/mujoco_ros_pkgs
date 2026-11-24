@@ -37,6 +37,7 @@ endif()
 add_library(mujoco_ros_middleware OBJECT
   middleware/middleware_core.cpp
   middleware/plugin_host.cpp
+  middleware/sim_time_policy.cpp
 )
 set_property(TARGET mujoco_ros_middleware PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(mujoco_ros_middleware PUBLIC

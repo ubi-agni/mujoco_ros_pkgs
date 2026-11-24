@@ -33,8 +33,8 @@ StudioAdapter &Self(ModelPlugin *plugin)
 } // namespace
 
 StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend,
-                             rendering::OffscreenHost &offscreen)
-    : core_(core), backend_(backend), offscreen_(offscreen)
+                             rendering::OffscreenHost &offscreen, bool sim_time_rewind)
+    : core_(core), backend_(backend), offscreen_(offscreen), time_policy_(sim_time_rewind, core.time_publisher())
 {
 	if (!core_.HasPluginHost()) {
 		throw std::logic_error("StudioAdapter: attach a plugin factory to the Middleware Core first");
@@ -52,6 +52,7 @@ StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBack
 	model_plugin.do_update         = &StudioAdapter::DoUpdate;
 	model_plugin.pre_step          = &StudioAdapter::PreStep;
 	model_plugin.post_step         = &StudioAdapter::PostStep;
+	model_plugin.post_reset        = &StudioAdapter::PostReset;
 	model_plugin.data              = this;
 	mujoco::studio::RegisterPlugin(model_plugin);
 
@@ -122,7 +123,8 @@ bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
 	// step.
 	if (adapter.rebind_pending_) {
 		adapter.rebind_pending_ = false;
-		const auto report       = adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
+		adapter.time_policy_.OnModelBound(*data);
+		const auto report = adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
 		for (const auto &failure : report.failures) {
 			adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
 			                                 "' failed: " + failure.error);
@@ -132,6 +134,7 @@ bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
 		}
 		adapter.backend_.OnModelBound(model);
 	}
+	adapter.time_policy_.OnUpdate(*model, *data);
 	adapter.backend_.Drain();
 	return false;
 }
@@ -170,13 +173,16 @@ void StudioAdapter::PostCompile(SpecEditorPlugin *self, const mjSpec * /*spec*/,
 	adapter.backend_.OnModelBound(const_cast<mjModel *>(model));
 }
 
-void StudioAdapter::PreStep(ModelPlugin *self, const mjModel * /*model*/, mjData * /*data*/)
+void StudioAdapter::PreStep(ModelPlugin *self, const mjModel *model, mjData *data)
 {
+	auto &adapter = Self(self);
+	// Another ModelPlugin's do_update may have changed the state after ours.
+	adapter.time_policy_.OnUpdate(*model, *data);
 	// Passive and Control run inside mj_step (after passive forces, before actuation), so plugins see current
 	// derived state and their qfrc_passive additions are not recomputed away.
 	mjcb_passive     = &StudioAdapter::PassiveInStep;
 	mjcb_control     = &StudioAdapter::ControlInStep;
-	stepping_adapter = &Self(self);
+	stepping_adapter = &adapter;
 }
 
 void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *data)
@@ -184,7 +190,11 @@ void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *da
 	stepping_adapter = nullptr;
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self(self);
-	adapter.core_.time_publisher().PublishSimTime(data->time);
+	// Passive and Control catch the reset of a diverged step first. MuJoCo skips both callbacks when springs,
+	// dampers and actuation are disabled; then only this catches it.
+	if (adapter.time_policy_.OnStep(*data)) {
+		adapter.core_.ResetPlugins(adapter.model_generation_);
+	}
 	adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
 	const auto offscreen = adapter.offscreen_.Submit(*data);
 	if (!offscreen.ok() && offscreen.code != adapter.last_offscreen_error_) {
@@ -194,10 +204,28 @@ void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *da
 	adapter.backend_.OnStepCompleted();
 }
 
+void StudioAdapter::PostReset(ModelPlugin *self, const mjModel * /*model*/, mjData *data)
+{
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self(self);
+	adapter.time_policy_.OnReset(*data);
+	adapter.core_.ResetPlugins(adapter.model_generation_);
+}
+
+void StudioAdapter::ResetIfResetInStep(mjData &data)
+{
+	// MuJoCo resets diverged data inside mj_step and runs mj_forward on it again, so plugins must be reset and
+	// see the kept time before they compute on the reset state.
+	if (time_policy_.OnInStep(data)) {
+		core_.ResetPlugins(model_generation_);
+	}
+}
+
 void StudioAdapter::PassiveInStep(const mjModel *model, mjData *data)
 {
 	if (stepping_adapter != nullptr) {
 		StudioControlBackend::PhysicsScope scope;
+		stepping_adapter->ResetIfResetInStep(*data);
 		stepping_adapter->core_.DispatchPassive(stepping_adapter->model_generation_, model, data);
 	}
 }
@@ -206,6 +234,7 @@ void StudioAdapter::ControlInStep(const mjModel *model, mjData *data)
 {
 	if (stepping_adapter != nullptr) {
 		StudioControlBackend::PhysicsScope scope;
+		stepping_adapter->ResetIfResetInStep(*data);
 		stepping_adapter->core_.DispatchControl(stepping_adapter->model_generation_, model, data);
 	}
 }

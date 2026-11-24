@@ -41,6 +41,7 @@ def _launch_setup(context, *args, **kwargs):
         'no_render': LaunchConfiguration('no_render'),
         'num_steps': LaunchConfiguration('num_sim_steps'),
         'eval_mode': LaunchConfiguration('eval_mode'),
+        'sim_time_rewind': LaunchConfiguration('sim_time_rewind'),
         'modelfile': LaunchConfiguration('modelfile'),
         'wait_for_xml': LaunchConfiguration('wait_for_xml'),
         'realtime': LaunchConfiguration('realtime'),
@@ -162,6 +163,12 @@ def generate_launch_description():
                 'eval_mode',
                 default_value='false',
                 description='Whether to run mujoco_ros in evaluation mode.',
+            ),
+            DeclareLaunchArgument(
+                'sim_time_rewind',
+                default_value='false',
+                description='Let /clock follow the state backwards on reload and history scrub. '
+                'Disabled keeps /clock monotonic.',
             ),
             DeclareLaunchArgument(
                 'admin_hash',

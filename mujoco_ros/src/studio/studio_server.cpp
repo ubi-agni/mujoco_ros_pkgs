@@ -46,6 +46,18 @@ int RunStudioServer(const StudioServerOptions &options)
 		throw std::invalid_argument("RunStudioServer: a config source and a time publisher are required");
 	}
 	const char *prefix = options.log_prefix.c_str();
+	if (options.sim_time_rewind) {
+		std::fprintf(stderr,
+		             "%s WARN: sim_time_rewind enabled: sim time follows the state, so reload, history scrub and step "
+		             "back move /clock backwards. ROS 2 /clock consumers, recorders and controllers that assume "
+		             "monotonic time may misbehave.\n",
+		             prefix);
+	} else {
+		std::printf("%s sim_time_rewind disabled: /clock stays monotonic (reload keeps the time, history scrub moves "
+		            "it forward)\n",
+		            prefix);
+		std::fflush(stdout);
+	}
 
 	InitialLoad load;
 	try {
@@ -69,7 +81,7 @@ int RunStudioServer(const StudioServerOptions &options)
 		throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
 	}
 	core.AttachPluginFactory(*factory);
-	StudioAdapter adapter(core, backend, offscreen);
+	StudioAdapter adapter(core, backend, offscreen, options.sim_time_rewind);
 	// Queued until the first physics update, which drains it before Studio's first step.
 	if (options.start_paused.has_value()) {
 		core.SetPaused(*options.start_paused, false);

@@ -61,6 +61,7 @@ struct ServerParams
 	bool no_render        = false;
 	bool wait_for_xml     = false;
 	bool render_offscreen = false;
+	bool sim_time_rewind  = false;
 	int num_steps         = -1;
 	std::optional<double> realtime;
 	std::string modelfile;
@@ -144,12 +145,13 @@ mujoco_ros::studio::StudioServerOptions ToServerOptions(const ServerParams &para
 {
 	mujoco_ros::studio::StudioServerOptions options;
 	// Studio still needs a display in its headless mode; it only hides the window.
-	options.gfx_mode     = params.headless || params.no_render ? "opengl_headless" : "";
-	options.modelfile    = params.modelfile;
-	options.bundle       = mujoco_ros::TryParseDescriptionBundleFromMap(params.bundle);
-	options.start_paused = !params.unpause;
-	options.eval_mode    = params.eval_mode;
-	options.admin_hash   = admin_hash;
+	options.gfx_mode        = params.headless || params.no_render ? "opengl_headless" : "";
+	options.modelfile       = params.modelfile;
+	options.bundle          = mujoco_ros::TryParseDescriptionBundleFromMap(params.bundle);
+	options.start_paused    = !params.unpause;
+	options.eval_mode       = params.eval_mode;
+	options.admin_hash      = admin_hash;
+	options.sim_time_rewind = params.sim_time_rewind;
 	return options;
 }
 
@@ -182,6 +184,10 @@ ServerParams ReadParams(const ros::NodeHandle &nh)
 	nh.param("render_offscreen", p.render_offscreen, p.render_offscreen);
 	nh.param("num_steps", p.num_steps, p.num_steps);
 	nh.param("modelfile", p.modelfile, p.modelfile);
+	// nh.param would keep the default for a mistyped value and hide the configured time policy.
+	if (nh.hasParam("sim_time_rewind") && !nh.getParam("sim_time_rewind", p.sim_time_rewind)) {
+		throw std::runtime_error("sim_time_rewind must be a bool");
+	}
 	double realtime = 0;
 	if (nh.getParam("realtime", realtime)) {
 		p.realtime = realtime;
@@ -273,6 +279,7 @@ ServerParams ReadParams(const rclcpp::Node &node)
 	ReadParam(node, "render_offscreen", p.render_offscreen);
 	ReadParam(node, "num_steps", p.num_steps);
 	ReadParam(node, "modelfile", p.modelfile);
+	ReadParam(node, "sim_time_rewind", p.sim_time_rewind);
 	if (node.has_parameter("realtime")) {
 		const auto realtime = node.get_parameter("realtime");
 		p.realtime          = realtime.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER ?

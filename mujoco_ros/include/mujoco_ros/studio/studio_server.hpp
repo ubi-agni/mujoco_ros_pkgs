@@ -36,6 +36,9 @@ struct StudioServerOptions
 	std::optional<bool> start_paused;
 	bool eval_mode = false;
 	std::string admin_hash;
+	/// Sim time rewind (middleware::SimTimePolicy). Disabled keeps /clock monotonic; enabled lets /clock follow the
+	/// state backwards on reload and history scrub. Logged at every start.
+	bool sim_time_rewind = false;
 	/// Flavor ports; both must outlive the call.
 	middleware::IConfigSource *config_source   = nullptr;
 	middleware::ITimePublisher *time_publisher = nullptr;

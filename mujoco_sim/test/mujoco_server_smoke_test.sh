@@ -49,12 +49,21 @@ expect_failure() {
 	grep -q "$needle" "$LOG" || fail "[$*] failure output lacks '$needle'"
 }
 
+# Requires `needle` in the output of the last run.
+expect_logged() {
+	grep -qF -- "$1" "$LOG" || fail "output lacks '$1'"
+}
+
 # Studio persists an ini file under HOME; a stale HOME must not matter for any case.
 expect_ready                                                                       # empty scene
+expect_logged "sim_time_rewind disabled"
 expect_ready --model_file="$RES/minimal_world.xml"                                 # file load
 expect_ready --urdf="$RES/two_link_robot.urdf" --base_mode=fixed                   # bundle + default_world
 expect_ready --urdf="$RES/two_link_robot.urdf" --base_mode=fixed \
 	--model_file="$RES/minimal_world.xml"                                          # bundle + world
+expect_ready --sim_time_rewind --model_file="$RES/minimal_world.xml"               # rewind enabled
+expect_logged "WARN: sim_time_rewind enabled"
+expect_failure "unexpected argument" --sim_time_rewind=true                        # the flag takes no value
 expect_failure "does_not_exist" --model_file="$RES/does_not_exist.xml"             # Studio load failure
 expect_failure "does_not_exist" --urdf="$RES/does_not_exist.urdf"                  # convert failure
 echo PASS

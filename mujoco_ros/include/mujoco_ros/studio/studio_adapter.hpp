@@ -4,6 +4,7 @@
 
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/middleware/sim_time_policy.hpp>
 #include <mujoco_ros/rendering/offscreen_host.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 
@@ -19,12 +20,17 @@ namespace mujoco_ros::studio {
  *
  * Registers one Studio ModelPlugin (and a SpecEditorPlugin) that, per physics update:
  *   - post_model_loaded: quiesces plugins, starts a new Model Generation and binds it to the offscreen host,
- *   - do_update:         rebinds plugins once per Model Generation, drains the Control API into the sim control
- *                        port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
- *   - pre_step:          arms mjcb_passive / mjcb_control, which dispatch DispatchPassive / DispatchControl inside
- *                        Studio's mj_step (paused mj_forward calls do not dispatch),
+ *   - do_update:         rebinds plugins once per Model Generation, applies the sim time policy to state Studio
+ *                        restored outside a step (history scrub, step back), drains the Control API into the sim
+ *                        control port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
+ *   - pre_step:          applies the sim time policy again, then arms mjcb_passive / mjcb_control, which dispatch
+ *                        DispatchPassive / DispatchControl inside Studio's mj_step (paused mj_forward calls do not
+ *                        dispatch); when MuJoCo reset diverged data inside the step, they first restore the sim
+ *                        time and reset the plugins,
  *   - post_step:         disarms them, publishes the new sim time, DispatchLastStage, submits the step to the
- *                        offscreen host (which may block until the previous render turn ends), then records the step.
+ *                        offscreen host (which may block until the previous render turn ends), then records the step,
+ *   - post_reset:        keeps the sim time across Studio's in-place reset and resets the plugins.
+ * Sim time goes through middleware::SimTimePolicy, so /clock follows the configured rewind policy.
  * The SpecEditorPlugin is the recompile hook, not a second editor: stock SpecEditor edits go through Studio's own
  * reload, which already ends in post_model_loaded. Only a recompile requested via RequestRecompile() runs
  * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
@@ -38,8 +44,9 @@ namespace mujoco_ros::studio {
 class StudioAdapter
 {
 public:
-	/// The offscreen host must outlive the adapter.
-	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend, rendering::OffscreenHost &offscreen);
+	/// The offscreen host must outlive the adapter. `sim_time_rewind` selects the SimTimePolicy mode.
+	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend, rendering::OffscreenHost &offscreen,
+	              bool sim_time_rewind);
 	~StudioAdapter();
 
 	StudioAdapter(const StudioAdapter &)            = delete;
@@ -60,7 +67,9 @@ private:
 	static bool DoUpdate(mujoco::studio::ModelPlugin *self, mjModel *model, mjData *data);
 	static void PreStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
 	static void PostStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
+	static void PostReset(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
 	void BindOffscreen(const mjModel &model);
+	void ResetIfResetInStep(mjData &data);
 	static void PassiveInStep(const mjModel *model, mjData *data);
 	static void ControlInStep(const mjModel *model, mjData *data);
 
@@ -69,6 +78,7 @@ private:
 	rendering::OffscreenHost &offscreen_;
 
 	// Physics lock held.
+	middleware::SimTimePolicy time_policy_;
 	ModelGeneration model_generation_;
 	bool rebind_pending_ = false;
 	std::atomic<bool> recompile_requested_{ false };

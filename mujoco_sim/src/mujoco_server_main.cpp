@@ -21,6 +21,7 @@ struct Options
 {
 	std::string gfx_mode;
 	std::string model_file;
+	bool sim_time_rewind = false;
 	// Flat description bundle parameters, same keys as the ROS flavors read.
 	std::map<std::string, std::string> description;
 };
@@ -29,10 +30,12 @@ void PrintUsage(const char *exe)
 {
 	std::printf("usage: %s [--gfx=<mode>] [--model_file=<path> | <path>] [--urdf=<path> [--srdf=<path>]]\n"
 	            "          [--convert_ascii_stl] [--generate_actuators] [--attach_prefix=<prefix>]\n"
-	            "          [--base_mode=auto|fixed|free]\n"
+	            "          [--base_mode=auto|fixed|free] [--sim_time_rewind]\n"
 	            "  gfx modes: opengl, vulkan, opengl_headless, opengl_software, vulkan_software\n"
 	            "  --urdf converts a robot description and composes it into --model_file, or into the built-in\n"
-	            "  default world when no model file is given. Without --urdf and a model file an empty scene opens.\n",
+	            "  default world when no model file is given. Without --urdf and a model file an empty scene opens.\n"
+	            "  --sim_time_rewind lets sim time follow the state backwards on reload and history scrub; without\n"
+	            "  it sim time never decreases.\n",
 	            exe);
 }
 
@@ -62,6 +65,8 @@ bool ParseArgs(int argc, char **argv, Options &options)
 			options.description["description.convert_ascii_stl"] = "true";
 		} else if (arg == "--generate_actuators") {
 			options.description["description.generate_actuators"] = "true";
+		} else if (arg == "--sim_time_rewind") {
+			options.sim_time_rewind = true;
 		} else if (arg.rfind("-", 0) != 0 && options.model_file.empty()) {
 			options.model_file = arg;
 		} else {
@@ -114,11 +119,12 @@ int main(int argc, char **argv)
 	NoConfig config;
 	NoClock clock;
 	mujoco_ros::studio::StudioServerOptions server;
-	server.gfx_mode       = options.gfx_mode;
-	server.modelfile      = options.model_file;
-	server.config_source  = &config;
-	server.time_publisher = &clock;
-	server.log_prefix     = kLogPrefix;
+	server.gfx_mode        = options.gfx_mode;
+	server.modelfile       = options.model_file;
+	server.sim_time_rewind = options.sim_time_rewind;
+	server.config_source   = &config;
+	server.time_publisher  = &clock;
+	server.log_prefix      = kLogPrefix;
 	try {
 		server.bundle = mujoco_ros::TryParseDescriptionBundleFromMap(options.description);
 	} catch (const std::exception &e) {

@@ -213,7 +213,7 @@ TEST(StudioOffscreen, HostRendersStateCopiesOnlyForDueConsumers)
 	NoPlugins factory;
 	core.AttachPluginFactory(factory);
 	OffscreenHost host(std::make_unique<RecordingBackend>());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, host);
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, host, /*sim_time_rewind=*/false);
 
 	ModelPlugin probe;
 	probe.name      = "studio_offscreen_test.probe";

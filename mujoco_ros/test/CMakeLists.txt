@@ -125,7 +125,7 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "runtime_options_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/runtime_options.cpp)
-    elseif(TEST_NAME STREQUAL "middleware_core_test")
+    elseif(TEST_NAME STREQUAL "middleware_core_test" OR TEST_NAME STREQUAL "sim_time_policy_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_middleware> ../src/runtime_options.cpp)
     elseif(TEST_NAME STREQUAL "server_context_test")
@@ -252,6 +252,7 @@ add_mujoco_ros_unit_test(viewer_branding_test SOURCES viewer_branding_test.cpp)
 add_mujoco_ros_unit_test(runtime_options_test SOURCES runtime_options_test.cpp)
 add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host_test.cpp)
 add_mujoco_ros_unit_test(middleware_core_test SOURCES middleware_core_test.cpp)
+add_mujoco_ros_unit_test(sim_time_policy_test SOURCES sim_time_policy_test.cpp)
 add_mujoco_ros_unit_test(server_context_test SOURCES server_context_test.cpp)
 add_mujoco_ros_unit_test(sensor_hub_test SOURCES sensor_hub_test.cpp)
 add_mujoco_ros_unit_test(offscreen_transport_test SOURCES offscreen_transport_test.cpp)
@@ -392,14 +393,17 @@ if(MJR_WITH_STUDIO)
   set(MJR_SERVER_MODEL "modelfile:=${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml")
   if(ROS_VERSION EQUAL 1)
     set(MJR_INITIAL_STATE_PARAM "initial_joint_positions/joint_map:={joint1: 0.1}")
+    set(MJR_NOT_A_BOOL_ERROR "sim_time_rewind must be a bool")
   else()
     set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
+    set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
   endif()
-  set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model)
+  set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool)
   set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
   set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
   set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
   set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
+  set(MJR_REJECT_sim_time_rewind_not_bool "${MJR_NOT_A_BOOL_ERROR}" "sim_time_rewind:=maybe")
   foreach(CASE ${MJR_REJECT_CASES})
     set(CASE_ARGS ${MJR_REJECT_${CASE}})
     if(NOT CASE STREQUAL "missing_model")
@@ -410,6 +414,21 @@ if(MJR_WITH_STUDIO)
         $<TARGET_FILE:mujoco_server> ${CASE_ARGS}
     )
     set_tests_properties(mujoco_server_rejects_${CASE} PROPERTIES
+      TIMEOUT 60
+      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+    )
+  endforeach()
+
+  # Every start names the sim time policy; enabling rewind warns.
+  set(MJR_TIME_LOG_CASES default rewind)
+  set(MJR_TIME_LOG_default "sim_time_rewind disabled")
+  set(MJR_TIME_LOG_rewind "WARN: sim_time_rewind enabled" "sim_time_rewind:=true")
+  foreach(CASE ${MJR_TIME_LOG_CASES})
+    add_test(NAME mujoco_server_logs_sim_time_${CASE}
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_startup_log_test.sh ${ROS_VERSION}
+        $<TARGET_FILE:mujoco_server> ${MJR_TIME_LOG_${CASE}} "${MJR_SERVER_MODEL}"
+    )
+    set_tests_properties(mujoco_server_logs_sim_time_${CASE} PROPERTIES
       TIMEOUT 60
       ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
     )
