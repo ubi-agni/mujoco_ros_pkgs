@@ -19,11 +19,12 @@ namespace mujoco_ros::studio {
  *                        port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
  *   - pre_step:          arms mjcb_passive / mjcb_control, which dispatch DispatchPassive / DispatchControl inside
  *                        Studio's mj_step (paused mj_forward calls do not dispatch),
- *   - post_step:         disarms them, DispatchLastStage, then records the completed step.
+ *   - post_step:         disarms them, publishes the new sim time, DispatchLastStage, then records the completed step.
  *
  * Studio plugins are registered process-wide and cannot be unregistered, so only one adapter may exist per process.
  * The adapter owns the global mjcb_passive / mjcb_control while registered.
- * The Core needs a plugin factory attached before construction. Call Shutdown() after LaunchStudio returns.
+ * The Core needs its ports and a plugin factory attached before construction. Call Shutdown() after LaunchStudio
+ * returns.
  */
 class StudioAdapter
 {

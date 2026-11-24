@@ -55,7 +55,7 @@
   <set_env if="$(eval '\'$(var debug)\' != \'true\' and \'$(var debug_server)\' != \'true\' and \'$(var valgrind)\' != \'true\' and \'$(var profile)\' == \'true\'')"
            name="CPUPROFILE" value="/tmp/profile.out" />
 
-  <node pkg="mujoco_ros" exec="mujoco_node" output="screen"
+  <node pkg="mujoco_ros" exec="mujoco_server" output="screen"
         launch-prefix="$(var launch_prefix)"
         args="--admin-hash $(var admin_hash) --ros-args --log-level mujoco_server:=$(var log_level) --log-level mujoco_ros_plugin_loader:=$(var log_level) --log-level Viewer:=$(var log_level)">
     <param name="use_sim_time"         value="$(var use_sim_time)"/>

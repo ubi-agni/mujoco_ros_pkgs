@@ -317,21 +317,66 @@ add_test(NAME render_backend_config_contract
 )
 set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
 
-if(ROS_VERSION EQUAL 2)
-  foreach(SIG INT TERM)
-    add_test(NAME mujoco_node_exits_on_sig${SIG}
-      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/signal_exit_test.sh
-        $<TARGET_FILE:mujoco_node> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml ${SIG} 10
-    )
-    set_tests_properties(mujoco_node_exits_on_sig${SIG} PROPERTIES TIMEOUT 40)
-  endforeach()
-endif()
-
 # Studio needs an X display even in opengl_headless mode. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
 if(MJR_WITH_STUDIO)
   set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
   file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")
+
+  # launch_server brings up the Studio-hosted mujoco_server; /clock must follow Studio stepping.
+  if(ROS_VERSION EQUAL 1)
+    foreach(UNPAUSE true false)
+      add_rostest(launch/mujoco_server.test
+        ARGS unpause:=${UNPAUSE} studio_home:=${MJR_STUDIO_TEST_HOME}
+        DEPENDENCIES mujoco_server
+      )
+    endforeach()
+  elseif(ROS_VERSION EQUAL 2)
+    add_launch_test(launch/mujoco_server.test.py
+      TARGET mujoco_server_launch_test
+      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+      TIMEOUT 120
+    )
+  endif()
+
+  foreach(SIG INT TERM)
+    add_test(NAME mujoco_server_exits_on_sig${SIG}
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/signal_exit_test.sh ${ROS_VERSION}
+        $<TARGET_FILE:mujoco_server> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml ${SIG} 10
+    )
+    set_tests_properties(mujoco_server_exits_on_sig${SIG} PROPERTIES
+      TIMEOUT 40
+      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+    )
+  endforeach()
+
+  # Configuration the Studio host cannot honor must stop the startup, not be dropped.
+  set(MJR_SERVER_MODEL "modelfile:=${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml")
+  if(ROS_VERSION EQUAL 1)
+    set(MJR_INITIAL_STATE_PARAM "initial_joint_positions/joint_map:={joint1: 0.1}")
+  else()
+    set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
+  endif()
+  set(MJR_REJECT_CASES plugins initial_state wait_for_xml num_steps missing_model)
+  set(MJR_REJECT_plugins "MujocoPlugins are configured" "MujocoPlugins/type:=some_plugin")
+  set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
+  set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
+  set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
+  set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
+  foreach(CASE ${MJR_REJECT_CASES})
+    set(CASE_ARGS ${MJR_REJECT_${CASE}})
+    if(NOT CASE STREQUAL "missing_model")
+      list(APPEND CASE_ARGS "${MJR_SERVER_MODEL}")
+    endif()
+    add_test(NAME mujoco_server_rejects_${CASE}
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_rejects_test.sh ${ROS_VERSION}
+        $<TARGET_FILE:mujoco_server> ${CASE_ARGS}
+    )
+    set_tests_properties(mujoco_server_rejects_${CASE} PROPERTIES
+      TIMEOUT 60
+      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+    )
+  endforeach()
 
   if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
@@ -368,6 +413,7 @@ if(MJR_WITH_STUDIO)
 
   if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+    target_link_libraries(initial_load_test gtest_main)
   elseif(ROS_VERSION EQUAL 2)
     ament_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
   endif()

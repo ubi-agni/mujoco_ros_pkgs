@@ -52,7 +52,7 @@
     <rosparam file="$(arg mujoco_plugin_config)" subst_value="true" />
   </group>
 
-  <node pkg="mujoco_ros" type="mujoco_node" name="mujoco_server" output="screen" launch-prefix="$(arg launch_prefix)" args="--admin-hash $(arg admin_hash)" >
+  <node pkg="mujoco_ros" type="mujoco_server" name="mujoco_server" output="screen" launch-prefix="$(arg launch_prefix)" args="--admin-hash $(arg admin_hash)" >
     <param name="ns"                   value="$(arg ns)" />
     <param name="unpause"              value="$(arg unpause)" />
     <param name="headless"             value="$(arg headless)" />

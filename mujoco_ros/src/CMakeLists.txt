@@ -48,7 +48,6 @@ target_link_libraries(mujoco_ros_middleware PRIVATE project_option project_warni
 
 if(ROS_VERSION EQUAL "1")
   set(MJR_SOURCE_FILES
-    main.cpp
     mujoco_env.cpp
     ros_one/ros_api.cpp
     ros_one/parameter_interface.cpp
@@ -75,7 +74,6 @@ if(ROS_VERSION EQUAL "1")
   )
 else()
   set(MJR_SOURCE_FILES
-    main.cpp
     mujoco_env.cpp
     ros_two/ros_api.cpp
     ros_two/parameter_interface.cpp
@@ -172,7 +170,6 @@ if (ROS_VERSION EQUAL "1")
       ${catkin_LIBRARIES}
     PRIVATE
       catkin_pkg
-      Boost::program_options
   )
 
 else()
@@ -200,39 +197,13 @@ if(WITH_GUI STREQUAL "ON")
   target_link_libraries(${PROJECT_NAME} PRIVATE mujoco_ros::platform_ui_adapter)
 endif()
 
-add_executable(mujoco_node
-  main.cpp
-)
-target_link_libraries(mujoco_node
-  PUBLIC
-    ${PROJECT_NAME}
-  PRIVATE
-    project_option
-    project_warning
-)
-if (ROS_VERSION EQUAL "1")
-  target_link_libraries(mujoco_node PRIVATE Boost::program_options)
-endif()
-
-if (ROS_VERSION EQUAL "2")
-  target_link_libraries(${PROJECT_NAME}
-    PRIVATE
-      Boost::program_options
-  )
-
-  target_link_libraries(mujoco_node
-    PRIVATE
-      Boost::program_options
-  )
-
-endif()
-
 if(MJR_WITH_STUDIO)
   # Attaches the Middleware Core to a Studio-owned simulation.
   add_library(mujoco_ros_studio_adapter OBJECT
     studio/studio_adapter.cpp
     studio/studio_control_backend.cpp
     studio/initial_load.cpp
+    studio/studio_server.cpp
   )
   set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
   target_link_libraries(mujoco_ros_studio_adapter
@@ -250,5 +221,14 @@ if(MJR_WITH_STUDIO)
   target_link_libraries(mujoco_ros_studio
     PUBLIC ${PROJECT_NAME}
     PRIVATE mujoco::studio
+  )
+
+  # The ROS Simulation Server runs on the Studio host only.
+  add_executable(mujoco_server mujoco_server_main.cpp)
+  target_link_libraries(mujoco_server
+    PRIVATE
+      mujoco_ros_studio
+      project_option
+      project_warning
   )
 endif()

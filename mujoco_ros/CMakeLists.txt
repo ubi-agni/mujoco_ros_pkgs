@@ -49,7 +49,6 @@ if (ROS_VERSION EQUAL "1")
       rosgraph_msgs
       dynamic_reconfigure
   )
-  find_package(Boost REQUIRED COMPONENTS program_options)
 
   if(BUILD_PYTHON_BINDINGS)
     find_package(py_binding_tools QUIET)
@@ -91,7 +90,6 @@ else()
     endif()
   endif()
   find_package(pluginlib REQUIRED)
-  find_package(Boost REQUIRED COMPONENTS program_options)
   find_package(tf2 REQUIRED)
   find_package(tf2_ros REQUIRED)
   find_package(image_transport REQUIRED)
@@ -194,6 +192,11 @@ endif()
 set(MJR_STUDIO_LIBRARY_NAME "")
 if(MJR_WITH_STUDIO)
   set(MJR_STUDIO_LIBRARY_NAME mujoco_ros_studio)
+else()
+  message(WARNING
+    "mujoco_server is NOT built: the MuJoCo Studio host is off (WITH_STUDIO=${WITH_STUDIO}). "
+    "launch_server launch files will not start, and no desktop entry is installed. Run "
+    "mujoco_ros/third_party/mujoco_studio/install_studio_library.sh and rebuild.")
 endif()
 
 if (ROS_VERSION EQUAL "1")
@@ -317,9 +320,8 @@ if (ROS_VERSION EQUAL "1")
     DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
   )
 
-  install(TARGETS ${PROJECT_NAME} mujoco_node
+  install(TARGETS ${PROJECT_NAME}
     EXPORT export_${PROJECT_NAME}
-    RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
@@ -328,6 +330,7 @@ if (ROS_VERSION EQUAL "1")
       EXPORT export_${PROJECT_NAME}
       LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     )
+    install(TARGETS mujoco_server RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
   endif()
 
   install(EXPORT export_${PROJECT_NAME}
@@ -360,6 +363,7 @@ if (ROS_VERSION EQUAL "1")
     test/python/python_bindings_policy_test.py
     test/python/python_bindings_plugin_test.py
     test/python/description_converter_bindings_test.py
+    test/python/mujoco_server_clock_test.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
   )
 
@@ -461,16 +465,12 @@ else()
     DESTINATION share/${PROJECT_NAME}/cmake
   )
 
-  install(TARGETS mujoco_node
-    LIBRARY DESTINATION lib/${PROJECT_NAME}
-    RUNTIME DESTINATION lib/${PROJECT_NAME}
-    ARCHIVE DESTINATION lib/${PROJECT_NAME}
-  )
   if(MJR_WITH_STUDIO)
     install(TARGETS mujoco_ros_studio
       EXPORT export_${PROJECT_NAME}
       LIBRARY DESTINATION lib
     )
+    install(TARGETS mujoco_server RUNTIME DESTINATION lib/${PROJECT_NAME})
   endif()
 
   ament_package(
@@ -478,8 +478,8 @@ else()
   )
 endif()
 
-if(DEFINED ENV{HOME})
-  set(MUJOCO_ROS_EXEC "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/mujoco_node")
+if(DEFINED ENV{HOME} AND MJR_WITH_STUDIO)
+  set(MUJOCO_ROS_EXEC "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/mujoco_server")
   set(MUJOCO_ROS_ICON "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/assets/mj_ros_icon.png")
   configure_file(
     desktop/mujoco_ros.desktop.in

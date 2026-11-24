@@ -1,0 +1,95 @@
+#include <mujoco_ros/studio/studio_server.hpp>
+
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/studio/initial_load.hpp>
+#include <mujoco_ros/studio/studio_adapter.hpp>
+#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <studio/launcher.h>
+#include <studio/sim/sim_control.h>
+
+#include <csignal>
+#include <cstdio>
+#include <exception>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+namespace mujoco_ros::studio {
+
+namespace {
+
+// The plugin ABI still takes a MujocoEnv*, so no plugin can run on the Studio host yet.
+class NoPluginFactory : public IPluginAdapterFactory
+{
+public:
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override { return {}; }
+};
+
+struct TempFile
+{
+	std::string path;
+	~TempFile()
+	{
+		if (!path.empty()) {
+			std::remove(path.c_str());
+		}
+	}
+};
+
+} // namespace
+
+int RunStudioServer(const StudioServerOptions &options)
+{
+	if (options.config_source == nullptr || options.time_publisher == nullptr) {
+		throw std::invalid_argument("RunStudioServer: a config source and a time publisher are required");
+	}
+	const char *prefix = options.log_prefix.c_str();
+
+	InitialLoad load;
+	try {
+		load = ResolveInitialLoad(options.modelfile, options.bundle);
+	} catch (const std::exception &e) {
+		std::fprintf(stderr, "%s initial load failed: %s\n", prefix, e.what());
+		return 1;
+	}
+	const TempFile temp_file{ load.temp_file };
+
+	StudioControlBackend backend(options.eval_mode);
+	middleware::MiddlewareCore core(backend);
+	core.AttachPorts(*options.config_source, *options.time_publisher);
+	core.SetAdminHash(options.admin_hash);
+	NoPluginFactory factory;
+	core.AttachPluginFactory(factory);
+	StudioAdapter adapter(core, backend);
+	// Queued until the first physics update, which drains it before Studio's first step.
+	if (options.start_paused.has_value()) {
+		core.SetPaused(*options.start_paused, false);
+	}
+
+	mujoco::studio::LauncherConfig config;
+	config.gfx_mode       = options.gfx_mode;
+	config.model_file     = load.model_file;
+	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
+	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
+      // A paused start never steps, so nothing else would announce the loaded model's time.
+      if (options.start_paused.value_or(false) && !load.model_file.empty()) {
+         options.time_publisher->PublishSimTime(0);
+      }
+      std::printf("%s ready (%s)\n", prefix, load.model_file.empty() ? "empty scene" : load.model_file.c_str());
+      std::fflush(stdout);
+	};
+
+	// Studio's SDL window turns SIGINT/SIGTERM into a clean quit, but only installs its handlers
+	// when the signals have default disposition. Shells start background jobs with SIGINT ignored.
+	std::signal(SIGINT, SIG_DFL);
+	std::signal(SIGTERM, SIG_DFL);
+
+	char arg0[]  = "mujoco_server";
+	char *args[] = { arg0, nullptr };
+	const int rc = mujoco::studio::LaunchStudio(1, args, config);
+	adapter.Shutdown();
+	return rc;
+}
+
+} // namespace mujoco_ros::studio

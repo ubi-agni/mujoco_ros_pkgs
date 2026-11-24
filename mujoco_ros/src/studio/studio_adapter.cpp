@@ -123,6 +123,7 @@ void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *da
 	stepping_adapter = nullptr;
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self(self);
+	adapter.core_.time_publisher().PublishSimTime(data->time);
 	adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
 	adapter.backend_.OnStepCompleted();
 }

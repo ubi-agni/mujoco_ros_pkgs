@@ -85,7 +85,7 @@ colcon test-result --verbose
 Install-space builds should also be checked before release because header
 install regressions have previously only appeared there.
 
-The `mujoco_node` startup log reports the package version and configured Git
+The `mujoco_server` startup log reports the package version and configured Git
 description. C++ code can also include `mujoco_ros/version.hpp` for the generated
 `MJR_PROJECT_VERSION`, `MJR_GIT_DESCRIBE`, `MJR_GIT_COMMIT`, `MJR_GIT_BRANCH`,
 and `MJR_GIT_DIRTY` macros.

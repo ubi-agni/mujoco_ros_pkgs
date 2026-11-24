@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -54,6 +55,30 @@ struct PluginCounters
 	bool passive_written         = false;
 };
 PluginCounters plugin_counters;
+
+// Records the sim time pushed through the Core's time port (/clock in the ROS flavors).
+struct RecordingClock final : mujoco_ros::middleware::ITimePublisher
+{
+	void PublishSimTime(mjtNum sim_time) override
+	{
+		last.store(sim_time);
+		++pushes;
+	}
+	std::atomic<int> pushes{ 0 };
+	std::atomic<mjtNum> last{ -1 };
+	// LastStage plugins must already see the time of the step that just finished.
+	std::atomic<int> stale_at_last_stage{ 0 };
+};
+RecordingClock sim_clock;
+
+struct NoConfig final : mujoco_ros::middleware::IConfigSource
+{
+	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
+	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
+	std::optional<double> GetDouble(const std::string &) const override { return std::nullopt; }
+	std::optional<std::string> GetString(const std::string &) const override { return std::nullopt; }
+	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
+};
 
 // What Studio itself did, seen by a separate ModelPlugin that bypasses the Core. Also plays the Studio GUI.
 struct StudioProbe
@@ -97,6 +122,9 @@ public:
 	void LastStage(const mjModel *, mjData *data) override
 	{
 		Record('L', 'C', data);
+		if (data != nullptr && sim_clock.last.load() != data->time) {
+			++sim_clock.stale_at_last_stage;
+		}
 		if (plugin_counters.passive_written && data != nullptr) {
 			plugin_counters.passive_written = false;
 			++plugin_counters.passive_checked;
@@ -165,6 +193,8 @@ struct DriveResult
 	int last_stages_at_pause  = -1;
 	int steps_while_paused    = -1;
 	int controls_while_paused = -1;
+	int clock_pushes_at_pause = -1;
+	int clock_while_paused    = -1;
 	bool options_ok           = false;
 	double options_timestep   = -1;
 	bool step_accepted        = false;
@@ -215,15 +245,17 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	}
 	r.started = true;
 
-	r.pause_accepted       = core.TogglePaused(true, "", /*blocking=*/true);
-	r.snapshot_paused      = !core.GetControlSnapshot().running;
-	r.steps_at_pause       = studio.steps;
-	r.controls_at_pause    = plugin_counters.control;
-	r.passives_at_pause    = plugin_counters.passive;
-	r.last_stages_at_pause = plugin_counters.last_stage;
+	r.pause_accepted        = core.TogglePaused(true, "", /*blocking=*/true);
+	r.snapshot_paused       = !core.GetControlSnapshot().running;
+	r.steps_at_pause        = studio.steps;
+	r.controls_at_pause     = plugin_counters.control;
+	r.passives_at_pause     = plugin_counters.passive;
+	r.last_stages_at_pause  = plugin_counters.last_stage;
+	r.clock_pushes_at_pause = sim_clock.pushes;
 	std::this_thread::sleep_for(300ms);
 	r.steps_while_paused    = studio.steps - r.steps_at_pause;
 	r.controls_while_paused = plugin_counters.control - r.controls_at_pause;
+	r.clock_while_paused    = sim_clock.pushes - r.clock_pushes_at_pause;
 	r.studio_paused         = studio.paused;
 	if (!r.pause_accepted) {
 		return r;
@@ -317,6 +349,8 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 
 	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
 	mujoco_ros::studio::StudioAdapter adapter(core, backend);
@@ -422,6 +456,10 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_EQ(result.controls_at_pause, result.steps_at_pause);
 	EXPECT_EQ(result.passives_at_pause, result.steps_at_pause);
 	EXPECT_EQ(result.last_stages_at_pause, result.steps_at_pause);
+	// Each step pushes its sim time before LastStage; a paused Studio pushes none.
+	EXPECT_EQ(result.clock_pushes_at_pause, result.steps_at_pause);
+	EXPECT_EQ(result.clock_while_paused, 0);
+	EXPECT_EQ(sim_clock.stale_at_last_stage, 0);
 	EXPECT_EQ(result.null_data, 0);
 	EXPECT_EQ(result.out_of_order, 0);
 	EXPECT_TRUE(result.same_data);

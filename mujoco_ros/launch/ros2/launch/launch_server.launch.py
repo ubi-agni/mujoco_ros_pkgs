@@ -87,7 +87,7 @@ def _launch_setup(context, *args, **kwargs):
     def make_node(launch_prefix=None):
         return Node(
             package='mujoco_ros',
-            executable='mujoco_node',
+            executable='mujoco_server',
             output='screen',
             arguments=node_args,
             parameters=[params, *param_files],

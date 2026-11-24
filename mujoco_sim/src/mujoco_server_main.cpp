@@ -3,19 +3,12 @@
 
 #include <mujoco/mujoco.h>
 #include <mujoco_ros/description_bundle.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/studio/initial_load.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
-#include <studio/launcher.h>
-#include <studio/sim/sim_control.h>
+#include <mujoco_ros/studio/studio_server.hpp>
 
-#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <map>
-#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -79,11 +72,21 @@ bool ParseArgs(int argc, char **argv, Options &options)
 	return true;
 }
 
-// No plugins run in the plain server; flavors provide their own factories.
-class NoPluginFactory : public mujoco_ros::IPluginAdapterFactory
+// Without a middleware there is no parameter server and nobody to publish sim time to.
+class NoConfig final : public mujoco_ros::middleware::IConfigSource
 {
 public:
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
+	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
+	std::optional<double> GetDouble(const std::string &) const override { return std::nullopt; }
+	std::optional<std::string> GetString(const std::string &) const override { return std::nullopt; }
+	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
+};
+
+class NoClock final : public mujoco_ros::middleware::ITimePublisher
+{
+public:
+	void PublishSimTime(mjtNum) override {}
 };
 
 } // namespace
@@ -108,48 +111,19 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	mujoco_ros::studio::InitialLoad load;
+	NoConfig config;
+	NoClock clock;
+	mujoco_ros::studio::StudioServerOptions server;
+	server.gfx_mode       = options.gfx_mode;
+	server.modelfile      = options.model_file;
+	server.config_source  = &config;
+	server.time_publisher = &clock;
+	server.log_prefix     = kLogPrefix;
 	try {
-		load = mujoco_ros::studio::ResolveInitialLoad(options.model_file,
-		                                              mujoco_ros::TryParseDescriptionBundleFromMap(options.description));
+		server.bundle = mujoco_ros::TryParseDescriptionBundleFromMap(options.description);
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "%s initial load failed: %s\n", kLogPrefix, e.what());
 		return 1;
 	}
-	struct TempFile
-	{
-		std::string path;
-		~TempFile()
-		{
-			if (!path.empty()) {
-				std::remove(path.c_str());
-			}
-		}
-	} temp_file{ load.temp_file };
-
-	mujoco_ros::studio::StudioControlBackend backend(false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
-	NoPluginFactory factory;
-	core.AttachPluginFactory(factory);
-	mujoco_ros::studio::StudioAdapter adapter(core, backend);
-
-	mujoco::studio::LauncherConfig config;
-	config.gfx_mode     = options.gfx_mode;
-	config.model_file   = load.model_file;
-	config.on_app_ready = [&](mujoco::studio::SimControl &port) {
-		adapter.AttachSimControl(port);
-		std::printf("%s ready (%s)\n", kLogPrefix, load.model_file.empty() ? "empty scene" : load.model_file.c_str());
-		std::fflush(stdout);
-	};
-
-	// Studio's SDL window turns SIGINT/SIGTERM into a clean quit, but only installs its handlers
-	// when the signals have default disposition. Shells start background jobs with SIGINT ignored.
-	std::signal(SIGINT, SIG_DFL);
-	std::signal(SIGTERM, SIG_DFL);
-
-	char arg0[]  = "mujoco_server";
-	char *args[] = { argc > 0 ? argv[0] : arg0, nullptr };
-	const int rc = mujoco::studio::LaunchStudio(1, args, config);
-	adapter.Shutdown();
-	return rc;
+	return mujoco_ros::studio::RunStudioServer(server);
 }

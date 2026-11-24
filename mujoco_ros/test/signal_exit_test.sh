@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Start the unpaced mujoco_node, send a signal and require a clean exit within a deadline.
-# usage: signal_exit_test.sh <mujoco_node> <modelfile> <INT|TERM> [deadline_s]
+# Start the unpaused mujoco_server, send a signal and require a clean exit within a deadline.
+# usage: signal_exit_test.sh <ros_version> <mujoco_server> <modelfile> <INT|TERM> [deadline_s]
 set -u
-NODE=$1
-MODEL=$2
-SIG=$3
-DEADLINE=${4:-10}
+ROS_VER=$1
+NODE=$2
+MODEL=$3
+SIG=$4
+DEADLINE=${5:-10}
 
-"$NODE" --ros-args -p headless:=true -p no_render:=true -p unpause:=true -p realtime:=-1.0 \
-	-p modelfile:="$MODEL" >/dev/null 2>&1 &
+source "$(dirname "$0")/server_test_env.sh"
+server_command "$ROS_VER" "$NODE" headless:=true no_render:=true unpause:=true modelfile:="$MODEL"
+"${SERVER_CMD[@]}" >/dev/null 2>&1 &
 PID=$!
 sleep 4
 if ! kill -0 "$PID" 2>/dev/null; then
-	echo "FAIL: mujoco_node died before the signal was sent"
+	echo "FAIL: mujoco_server died before the signal was sent"
 	exit 1
 fi
 
@@ -26,6 +28,6 @@ for _ in $(seq 1 "$DEADLINE"); do
 	sleep 1
 done
 
-echo "FAIL: mujoco_node ignored SIG$SIG for ${DEADLINE}s"
+echo "FAIL: mujoco_server ignored SIG$SIG for ${DEADLINE}s"
 kill -9 "$PID" 2>/dev/null
 exit 1

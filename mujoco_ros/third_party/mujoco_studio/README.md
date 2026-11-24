@@ -26,6 +26,9 @@ and use the upstream API.
    distinction.
 4. `0004` — Headless graphics modes create the SDL window with
    `SDL_WINDOW_HIDDEN`, so local test runs do not pop up or steal focus.
+5. `0005` — `LauncherConfig::on_app_created` hands out the `SimControl` right
+   after the App is created, before the initial load. Embedders that decide the
+   pause state before the first step (start paused) attach there.
 
 ## Install
 
@@ -57,6 +60,8 @@ mujoco::studio::LaunchStudio(argc, argv, config);
 
 - `on_app_ready` runs on the main thread after the initial model load, while
   the physics thread is already running: store the reference only.
+  `on_app_created` hands out the same reference before the initial load, so
+  no step has run yet.
 - Call `SimControl` methods only from `ModelPlugin` callbacks. They run on the
   physics thread while the App holds its physics lock, which is the lock the
   GUI takes too.
