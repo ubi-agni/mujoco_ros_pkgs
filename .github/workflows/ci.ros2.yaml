@@ -97,6 +97,7 @@ jobs:
               - '.dockerignore'
               - '.github/workflows/docker.ros2.yaml'
               - '.github/workflows/*.ros2.rosinstall'
+              - 'mujoco_ros/third_party/mujoco_studio/**'
 
   docker-image:
     name: Refresh docker image
@@ -221,6 +222,7 @@ jobs:
         -DCMAKE_CXX_FLAGS="-Werror $CXXFLAGS${{ (matrix.check == 'clang_tidy' && ' -Wno-unknown-warning-option') || '' }}${{ (matrix.check == 'ccov' && ' --coverage -O2 -fno-omit-frame-pointer') || '' }}"
         -DBUILD_TESTING=${{ matrix.check == 'clang_tidy' && 'OFF' || 'ON' }}
         -DWITH_GUI=${{ matrix.gui_backend == 'GLFW' && 'ON' || 'OFF' }}
+        -DWITH_STUDIO=${{ (matrix.distro == 'jazzy' && matrix.gui_backend == 'GLFW') && 'ON' || 'OFF' }}
         -DOFFSCREEN_BACKEND=${{ matrix.offscreen_backend }}
         -DBUILD_PYTHON_BINDINGS=${{ matrix.bindings == 'on' && 'ON' || 'OFF' }}
       # UPSTREAM_CMAKE_ARGS: -DCMAKE_CXX_FLAGS= -DCMAKE_CXX_STANDARD=17

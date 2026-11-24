@@ -327,6 +327,36 @@ if(ROS_VERSION EQUAL 2)
   endforeach()
 endif()
 
+# Studio needs an X display even in opengl_headless mode. Studio persists its
+# settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
+if(MJR_WITH_STUDIO)
+  set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+  file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")
+
+  if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+    target_link_libraries(studio_sim_control_test gtest_main)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+  endif()
+  if(TARGET studio_sim_control_test)
+    target_compile_definitions(studio_sim_control_test PRIVATE
+      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    )
+    target_link_libraries(studio_sim_control_test mujoco::studio project_option)
+  endif()
+
+  add_test(NAME studio_host_smoke
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio_host_smoke_test.sh
+      $<TARGET_FILE:mujoco_studio_host> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml 20
+  )
+  set_tests_properties(studio_host_smoke PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+  )
+endif()
+
 if(ROS_VERSION EQUAL 1)
   add_test(NAME installed_export_uses_workspace_mujoco_prefix
     COMMAND ${CMAKE_COMMAND}

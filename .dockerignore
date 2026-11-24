@@ -1,6 +1,7 @@
 *
 
 !.docker/mujoco_installer.sh
+!mujoco_ros/third_party/mujoco_studio/**
 !.github/workflows/upstream.ros1.rosinstall
 !.github/workflows/upstream.ros2.rosinstall
 !.github/workflows/downstream.rosinstall

@@ -226,3 +226,16 @@ if (ROS_VERSION EQUAL "2")
   )
 
 endif()
+
+if(MJR_WITH_STUDIO)
+  # Middleware-free on purpose: middleware flavors attach through Studio plugins.
+  add_executable(mujoco_studio_host
+    studio/studio_host_main.cpp
+  )
+  target_link_libraries(mujoco_studio_host
+    PRIVATE
+      mujoco::studio
+      project_option
+      project_warning
+  )
+endif()

@@ -1,0 +1,61 @@
+# MuJoCo Studio overlay (MuJoCo 4.0.1)
+
+MuJoCo releases ship the `mujoco_studio` executable but no Studio library, and
+Studio's `App` keeps its `StepControl` private. This overlay patches the 4.0.1
+sources so our own executables can embed Studio and drive the same pause,
+speed, and single-step state the Studio GUI uses.
+
+Carry the patches until upstream has an equivalent; then delete this directory
+and use the upstream API.
+
+## Patches (`patches/series`)
+
+1. `0001` — `mujoco::studio::SimControl` (`studio/sim/sim_control.h`): pause
+   get/set, `RequestSingleStep`, speed get/set. `SetSpeed` snaps to the GUI's
+   speed presets so the GUI shows the effective speed. `App::sim_control()`
+   returns it; `LauncherConfig::on_app_ready` hands it to the `LaunchStudio`
+   caller. `launcher.h` no longer pulls in `app.h` (C++20, Filament headers).
+2. `0002` — `MUJOCO_BUILD_STUDIO_LIBRARY=ON` builds `libmujoco_studio.so` with
+   Studio's static dependencies linked in and only `mujoco::studio` symbols
+   exported. Install component `studio_library` installs the library, its
+   assets (`lib/assets`, found relative to the library), and the Studio headers.
+
+## Install
+
+```bash
+MUJOCO_DIR=$HOME/.mujoco/mujoco-4.0.1 ./install_studio_library.sh [work_dir]
+```
+
+`MUJOCO_DIR` must hold the MuJoCo 4.0.1 release. The script clones the 4.0.1
+tag, applies the series, builds the library against the release
+`libmujoco.so`, and installs it into `MUJOCO_DIR`. Pass `work_dir` to keep the
+build tree for fast reruns. CI images (`.docker/Dockerfile.ros2`, Noble) run the
+same script.
+
+`mujoco_ros` picks the library up through `WITH_STUDIO` (`AUTO` by default,
+`ON` fails when the library is missing) and builds `mujoco_studio_host`.
+
+## Using the port
+
+```cpp
+std::atomic<mujoco::studio::SimControl*> port{nullptr};
+
+mujoco::studio::LauncherConfig config;
+config.on_app_ready = [&](mujoco::studio::SimControl& p) { port.store(&p); };
+// Register ModelPlugins, then:
+mujoco::studio::LaunchStudio(argc, argv, config);
+```
+
+- `on_app_ready` runs on the main thread after the initial model load, while
+  the physics thread is already running: store the reference only.
+- Call `SimControl` methods only from `ModelPlugin` callbacks. They run on the
+  physics thread while the App holds its physics lock, which is the lock the
+  GUI takes too.
+- The reference is valid until `LaunchStudio` returns.
+
+## Rebasing on a new MuJoCo release
+
+Bump `MUJOCO_VERSION` in `install_studio_library.sh`, apply the series on the
+new tag (`git am patches/*.patch`), resolve conflicts, and regenerate the series
+with `git format-patch --no-signature --zero-commit -o patches <tag>..HEAD`
+(update `patches/series` if file names change).

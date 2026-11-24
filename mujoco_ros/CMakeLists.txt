@@ -176,6 +176,7 @@ else()
 endif()
 
 include(ConfigureRenderBackend)
+include(ConfigureStudio)
 
 configure_file(
   cmake/mujoco_ros-extras.cmake
@@ -316,6 +317,9 @@ if (ROS_VERSION EQUAL "1")
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
+  if(MJR_WITH_STUDIO)
+    install(TARGETS mujoco_studio_host RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+  endif()
 
   install(EXPORT export_${PROJECT_NAME}
     FILE ${PROJECT_NAME}Targets.cmake
@@ -451,6 +455,9 @@ else()
     RUNTIME DESTINATION lib/${PROJECT_NAME}
     ARCHIVE DESTINATION lib/${PROJECT_NAME}
   )
+  if(MJR_WITH_STUDIO)
+    install(TARGETS mujoco_studio_host RUNTIME DESTINATION lib/${PROJECT_NAME})
+  endif()
 
   ament_package(
     CONFIG_EXTRAS ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
