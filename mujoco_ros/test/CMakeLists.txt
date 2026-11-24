@@ -128,6 +128,17 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "middleware_core_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_middleware> ../src/runtime_options.cpp)
+    elseif(TEST_NAME STREQUAL "server_context_test")
+      set(MJR_UNIT_LINK_MAIN FALSE)
+      target_sources(${TEST_NAME} PRIVATE
+        $<TARGET_OBJECTS:mujoco_ros_middleware>
+        ../src/runtime_options.cpp
+        ../src/sensor_hub.cpp
+        ../src/server_context.cpp
+        ../src/plugin_control_api.cpp
+        ../src/offscreen_camera_publisher.cpp
+      )
+      target_link_libraries(${TEST_NAME} mujoco_ros_render_core)
     elseif(TEST_NAME STREQUAL "plugin_host_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/middleware/plugin_host.cpp)
@@ -241,6 +252,7 @@ add_mujoco_ros_unit_test(viewer_branding_test SOURCES viewer_branding_test.cpp)
 add_mujoco_ros_unit_test(runtime_options_test SOURCES runtime_options_test.cpp)
 add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host_test.cpp)
 add_mujoco_ros_unit_test(middleware_core_test SOURCES middleware_core_test.cpp)
+add_mujoco_ros_unit_test(server_context_test SOURCES server_context_test.cpp)
 add_mujoco_ros_unit_test(sensor_hub_test SOURCES sensor_hub_test.cpp)
 add_mujoco_ros_unit_test(offscreen_transport_test SOURCES offscreen_transport_test.cpp)
 add_mujoco_ros_unit_test(render_core_consumer_test SOURCES render_core_consumer_test.cpp)
@@ -253,9 +265,10 @@ if(ROS_VERSION EQUAL 1)
     ros1_plugin_adapter_test.cpp
   )
   # This unit invokes ROS 1 APIs directly, so do not rely on transitive
-  # linkage from a production target it intentionally does not use.
+  # linkage for them; mujoco_ros provides the ServerContext the plugin gets.
   target_link_libraries(ros1_plugin_adapter_test
     gtest_main
+    mujoco_ros
     ${catkin_LIBRARIES}
     ${MJR_ROS1_ROSCONSOLE_LIBRARY}
     ${MJR_ROS1_ROSLIB_LIBRARY}
@@ -281,6 +294,12 @@ if(ROS_VERSION EQUAL 1)
     ${${PROJECT_NAME}_EXPORTED_TARGETS}
     ${catkin_EXPORTED_TARGETS}
   )
+endif()
+
+if(ROS_VERSION EQUAL 2)
+  # Host-owned camera publication through the ROS 2 sink, against a GPU-free render backend.
+  ament_add_gtest(camera_stream_sink_test camera_stream_sink_test.cpp TIMEOUT 60)
+  target_link_libraries(camera_stream_sink_test ${PROJECT_NAME} project_option)
 endif()
 
 function(add_render_core_unit_test TEST_NAME TEST_SOURCE)
@@ -332,10 +351,28 @@ if(MJR_WITH_STUDIO)
         DEPENDENCIES mujoco_server
       )
     endforeach()
+    foreach(STUDIO_CHECK camera plugins)
+      add_rostest(launch/mujoco_server_${STUDIO_CHECK}.test
+        ARGS studio_home:=${MJR_STUDIO_TEST_HOME}
+        DEPENDENCIES mujoco_server mujoco_testplugin
+      )
+    endforeach()
   elseif(ROS_VERSION EQUAL 2)
     add_launch_test(launch/mujoco_server.test.py
       TARGET mujoco_server_launch_test
       ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+      TIMEOUT 120
+    )
+    add_launch_test(launch/mujoco_server_camera.test.py
+      TARGET mujoco_server_camera_launch_test
+      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+        "modelfile:=${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
+      TIMEOUT 120
+    )
+    add_launch_test(launch/mujoco_server_plugins.test.py
+      TARGET mujoco_server_plugins_launch_test
+      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+        "plugin_config:=${CMAKE_CURRENT_SOURCE_DIR}/launch/mujoco_server_plugins.params.yaml"
       TIMEOUT 120
     )
   endif()
@@ -358,8 +395,7 @@ if(MJR_WITH_STUDIO)
   else()
     set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
   endif()
-  set(MJR_REJECT_CASES plugins initial_state wait_for_xml num_steps missing_model)
-  set(MJR_REJECT_plugins "MujocoPlugins are configured" "MujocoPlugins/type:=some_plugin")
+  set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model)
   set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
   set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
   set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")

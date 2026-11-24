@@ -38,6 +38,8 @@ public:
 	virtual bool ControlVerifyAdminHash(const std::string &hash)             = 0;
 	virtual void ControlSetPaused(bool paused, bool notify_settings_changed) = 0;
 	virtual void ControlSetAdminHash(const std::string &hash)                = 0;
+	virtual std::string ControlAdminHash() const                             = 0;
+	virtual bool ControlEvalMode() const                                     = 0;
 	virtual bool ControlOnPhysicsThread() const                              = 0;
 	/// Blocks until physics released its lock after a pause; false on timeout.
 	virtual bool ControlWaitPhysicsQuiescent() = 0;

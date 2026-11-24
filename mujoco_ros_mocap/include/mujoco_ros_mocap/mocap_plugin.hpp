@@ -54,7 +54,6 @@
 #endif
 
 #include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
 
 #include <memory>
 

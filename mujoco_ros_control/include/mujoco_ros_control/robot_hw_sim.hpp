@@ -44,7 +44,7 @@
 #include <urdf/model.h>
 
 #include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_ros/server_context.hpp>
 
 namespace mujoco_ros::control {
 
@@ -77,7 +77,7 @@ public:
 	 * @return \c true if the simulated robot hardware is initialized successfully, \c false if not.
 	 */
 	virtual bool
-	InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::MujocoEnv *mujoco_env_ptr,
+	InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::ServerContext *server_context,
 	        const std::string &robot_namespace, ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
 	        std::vector<transmission_interface::TransmissionInfo> transmissions, bool ignore_actuators = false) = 0;
 
@@ -113,6 +113,6 @@ public:
 protected:
 	const mjModel *m_ptr_;
 	mjData *d_ptr_;
-	mujoco_ros::MujocoEnv *mujoco_env_ptr_;
+	mujoco_ros::ServerContext *server_context_;
 };
 } // namespace mujoco_ros::control

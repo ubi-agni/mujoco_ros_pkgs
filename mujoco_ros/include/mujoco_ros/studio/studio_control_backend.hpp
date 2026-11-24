@@ -70,6 +70,8 @@ public:
 	bool ControlVerifyAdminHash(const std::string &hash) override;
 	void ControlSetPaused(bool paused, bool notify_settings_changed) override;
 	void ControlSetAdminHash(const std::string &hash) override;
+	std::string ControlAdminHash() const override;
+	bool ControlEvalMode() const override;
 	bool ControlOnPhysicsThread() const override;
 	bool ControlWaitPhysicsQuiescent() override;
 

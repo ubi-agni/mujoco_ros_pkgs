@@ -23,6 +23,20 @@ if(ROS_VERSION EQUAL 1)
       ${catkin_INCLUDE_DIRS}
       ${mujoco_ros_testing_utils_INCLUDE_DIRS}
   )
+
+  add_rostest_gtest(mocap_context_test
+    launch/mocap_context_test.test
+    mocap_context_test.cpp
+  )
+  add_dependencies(mocap_context_test
+    ${${PROJECT_NAME}_EXPORTED_TARGETS}
+    ${catkin_EXPORTED_TARGETS}
+  )
+  target_link_libraries(mocap_context_test
+    ${PROJECT_NAME}
+    ${catkin_LIBRARIES}
+  )
+  target_include_directories(mocap_context_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
 elseif(ROS_VERSION EQUAL 2)
   ament_add_gtest_executable(mocap_test
     mocap_test.cpp
@@ -39,6 +53,10 @@ elseif(ROS_VERSION EQUAL 2)
     mujoco_ros_testing_utils
     rclcpp
   )
+
+  ament_add_gtest(mocap_context_test mocap_context_test.cpp)
+  target_link_libraries(mocap_context_test ${PROJECT_NAME})
+  ament_target_dependencies(mocap_context_test mujoco_ros rclcpp)
 
   add_launch_test(launch/mocap_test.test.py
     TARGET mocap_test_launch

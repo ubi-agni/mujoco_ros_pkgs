@@ -43,14 +43,22 @@
 #include <mujoco_ros/ros_version.hpp>
 #include <mujoco_ros/logging.hpp>
 #include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/ros_two/server_context.hpp>
 
 #include <pluginlib/class_loader.hpp>
 
 namespace mujoco_ros {
 using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
 
+/**
+ * Base class of ROS 2 MuJoCo plugins.
+ *
+ * ABI: a plugin receives the RosServerContext of its server in Init and nothing else of the host. Model and data reach
+ * it only as callback arguments. Control and Passive run on the physics thread inside mj_step (from the
+ * mjcb_control/mjcb_passive trampolines), LastStage after the step, Load on the physics thread when a model is bound.
+ * The context outlives the plugin; the plugin must not keep model/data pointers past its own generation.
+ */
 class MujocoPlugin : public rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface
 {
 public:
@@ -66,28 +74,25 @@ public:
 		    rclcpp::ok()) {
 			RCLCPP_DEBUG_STREAM(rclcpp::get_logger(plugin_name_), "Removing node from executor");
 			auto node_base = node_->get_node_base_interface();
-			if (env_ptr_ != nullptr && node_base != nullptr && node_base->get_associated_with_executor_atomic().load()) {
-				env_ptr_->RemoveNodeFromExecutor(node_base);
+			if (context_ != nullptr && node_base != nullptr && node_base->get_associated_with_executor_atomic().load()) {
+				context_->RemoveNodeFromExecutor(node_base);
 			}
 			node_->shutdown();
 		}
 	}
 
-	// Called directly after plugin creation
-	void Init(const std::string &name, MujocoEnv *env_ptr, const std::string &type)
+	/// Called directly after plugin creation. The plugin node is created under the server namespace.
+	void Init(const std::string &name, ros_two::RosServerContext &context, const std::string &type)
 	{
-		env_ptr_     = env_ptr;
+		context_     = &context;
 		plugin_name_ = name;
 		type_        = type;
-		// std::string ns(env_ptr->get_name());
-		// ns.append("/"+name);
-		// RCLCPP_ERROR_STREAM(rclcpp::get_logger("MujocoPlugin"), "Namespace: " << ns << "(" << env_ptr->get_name() << "
-		// + /" << name << ")");
 		auto options = rclcpp::NodeOptions();
 		options.allow_undeclared_parameters(true);
 		options.automatically_declare_parameters_from_overrides(true);
 
-		const std::string plugin_namespace = std::string("/") + env_ptr_->get_name();
+		// Plugin nodes live at /<server name>, independent of the namespace the server itself runs in.
+		const std::string plugin_namespace = std::string("/") + context.name();
 		node_ = std::make_shared<rclcpp_lifecycle::LifecycleNode>(name, plugin_namespace, options, false);
 
 		node_->register_on_configure(std::bind(&MujocoPlugin::on_configure, this, std::placeholders::_1));
@@ -313,7 +318,19 @@ private:
 
 protected:
 	MujocoPlugin() = default;
-	MujocoEnvPtr env_ptr_;
+
+	ros_two::RosServerContext &context() const
+	{
+		if (context_ == nullptr) {
+			throw std::runtime_error("Plugin has no server context yet. Call Init() on plugins first");
+		}
+		return *context_;
+	}
+
+private:
+	ros_two::RosServerContext *context_ = nullptr;
+
+protected:
 	// Plugin instance name
 	std::string plugin_name_;
 	// Plugin type as string
@@ -389,30 +406,21 @@ private:
 class RosPluginAdapterFactory final : public IPluginAdapterFactory
 {
 public:
-	explicit RosPluginAdapterFactory(MujocoEnv *env) : env_(env) {}
+	/// Holds a reference on the shared plugin class loader for its lifetime. Plugins must be destroyed first.
+	explicit RosPluginAdapterFactory(ros_two::RosServerContext &context);
 	~RosPluginAdapterFactory() override;
 	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override;
 
 private:
-	MujocoEnv *env_;
+	ros_two::RosServerContext &context_;
 };
 
 /**
- * @brief Searches for plugins to load in the nodes parameters and stores the names in \c plugin_names.
- * @param[in] env_ptr Pointer to the current MujocoEnv (inheriting from ros2 node) used to fetch plugin parameters.
+ * @brief Searches for plugins to load in the server node's parameters and stores the names in \c plugin_names.
+ * @param[in] node Server node whose parameters configure the plugins.
  * @param[inout] plugin_names If any plugin names are configured to be loaded, they are stored in this variable.
  */
-bool ParsePlugins(MujocoEnv *env_ptr, std::vector<std::string> &plugin_names);
-
-/**
- * @brief Tries to load each plugin defined in \c plugin_names using the name as path to load its respective
- * configuration.
- *
- * @param[in] plugin_names nodehandle namespace.
- * @param[inout] plugins vector of plugins. If successfully initialized, each plugin is appended to the vector.
- */
-void RegisterPlugins(const std::vector<std::string> &plugin_names, std::vector<MujocoPluginPtr> &plugins,
-                     MujocoEnv *env_ptr);
+bool ParsePlugins(rclcpp::Node &node, std::vector<std::string> &plugin_names);
 
 void UnloadPluginloader();
 void InitPluginLoader();

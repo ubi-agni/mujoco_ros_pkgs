@@ -40,7 +40,12 @@
 #include <ros/ros.h>
 #include <XmlRpcValue.h>
 
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_ros/ros_one/server_context.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
+
+#include "middleware_fakes.hpp"
 
 namespace {
 
@@ -86,8 +91,13 @@ TEST(RosPluginAdapter, TypeRemainsStableAcrossPluginLoad)
 
 	XmlRpc::XmlRpcValue config;
 	config["type"] = kConfiguredType;
-	auto plugin    = std::make_unique<LifetimeTestPlugin>();
-	plugin->Init(config, "~", nullptr);
+	mujoco_ros::middleware::test_support::FakeControlBackend backend;
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_ros::SensorHub sensors;
+	ros::NodeHandle node_handle("~");
+	mujoco_ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
+	auto plugin = std::make_unique<LifetimeTestPlugin>();
+	plugin->Init(config, "~", context);
 	mujoco_ros::plugin_utils::RosPluginAdapter adapter(std::move(plugin));
 
 	std::string error;

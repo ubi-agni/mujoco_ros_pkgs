@@ -101,52 +101,9 @@ bool ParsePlugins(const ros::NodeHandle *nh, XmlRpc::XmlRpcValue &plugin_config_
 	return true;
 }
 
-void RegisterPlugins(const std::string &nh_namespace, const XmlRpc::XmlRpcValue &config_rpc,
-                     std::vector<MujocoPluginPtr> &plugins, MujocoEnv *env)
+RosPluginAdapterFactory::RosPluginAdapterFactory(ros_one::RosServerContext &context) : context_(context)
 {
-	for (int8_t i = 0; i < config_rpc.size(); i++) {
-		if (config_rpc[i].getType() != XmlRpc::XmlRpcValue::TypeStruct) {
-			ROS_ERROR_STREAM_NAMED("mujoco_ros_plugin_loader", "Error while parsing MujocoPlugins rosparam: wrong type.");
-			ROS_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader", "Children of 'MujocoPlugins' should be of type '"
-			                                                       << XmlRpc::XmlRpcValue::TypeStruct
-			                                                       << "', but got type '" << config_rpc.getType()
-			                                                       << "'. Skipping " << config_rpc[i]);
-			continue;
-		}
-		// TODO: handle failed registration somehow?
-		RegisterPlugin(nh_namespace, config_rpc[i], plugins, env);
-	}
-}
-
-bool RegisterPlugin(const std::string &nh_namespace, const XmlRpc::XmlRpcValue &config,
-                    std::vector<MujocoPluginPtr> &plugins, MujocoEnv *env)
-{
-	ROS_ASSERT(config.getType() == XmlRpc::XmlRpcValue::TypeStruct);
-	std::string type;
-
-	if (!config.hasMember("type")) {
-		ROS_ERROR_NAMED("mujoco_ros_plugin_loader", "Error while parsing MujocoPlugins rosparam: Every listed plugin "
-		                                            "should provide a 'type' member!");
-		return false;
-	}
-	type = static_cast<std::string>(config["type"]);
-
-	ROS_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader", "Registering plugin of type " << type);
-
-	try {
-		MujocoPlugin *mjplugin_ptr = plugin_loader_ptr_->createUnmanagedInstance(type);
-		mjplugin_ptr->Init(config, nh_namespace, env);
-		plugins.emplace_back(std::unique_ptr<MujocoPlugin>(mjplugin_ptr));
-		ROS_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader",
-		                       "Added " << type << " to the list of loaded plugins in namespace '" << nh_namespace
-		                                << "'. List now contains " << plugins.size() << " plugin(s)");
-	} catch (const pluginlib::PluginlibException &ex) {
-		ROS_ERROR_STREAM_NAMED("mujoco_ros_plugin_loader",
-		                       "The plugin failed to load (for namespace " << nh_namespace << " ): " << ex.what());
-		return false;
-	}
-
-	return true;
+	InitPluginLoader();
 }
 
 RosPluginAdapterFactory::~RosPluginAdapterFactory()
@@ -158,7 +115,7 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 {
 	std::vector<std::unique_ptr<IPluginAdapter>> adapters;
 	XmlRpc::XmlRpcValue config;
-	if (!ParsePlugins(node_handle_, config)) {
+	if (!ParsePlugins(&context_.node_handle(), config)) {
 		return adapters;
 	}
 
@@ -173,7 +130,7 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 		const std::string type = static_cast<std::string>(config[index]["type"]);
 		try {
 			auto plugin = MujocoPluginPtr(plugin_loader_ptr_->createUnmanagedInstance(type));
-			plugin->Init(config[index], node_handle_->getNamespace(), env_);
+			plugin->Init(config[index], context_.node_handle().getNamespace(), context_);
 			adapters.emplace_back(std::make_unique<RosPluginAdapter>(std::move(plugin)));
 		} catch (const pluginlib::PluginlibException &ex) {
 			adapters.emplace_back(std::make_unique<FailedPluginAdapter>(name, type, ex.what()));
@@ -184,9 +141,8 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 
 void InitPluginLoader()
 {
-	// Refcount: overlapping MujocoEnv lifetimes (e.g. unique_ptr reassignment constructs
-	// the new env before destroying the old) must not replace/destroy the ClassLoader
-	// while plugins from another env still reference it.
+	// Refcount: overlapping factory lifetimes (e.g. unique_ptr reassignment constructs the new server before
+	// destroying the old) must not replace/destroy the ClassLoader while plugins of another factory still use it.
 	if (plugin_loader_refcount_ == 0) {
 		// NOLINTBEGIN(clang-analyzer-optin.cplusplus.VirtualCall)
 		plugin_loader_ptr_ =

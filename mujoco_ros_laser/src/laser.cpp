@@ -260,12 +260,12 @@ bool LaserPlugin::Load(const mjModel *model, mjData *data)
 	}
 #else
 	const std::string sensors_param = "MujocoPlugins." + get_name() + ".sensors";
-	if (!env_ptr_->has_parameter(sensors_param)) {
+	if (!context().node().has_parameter(sensors_param)) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Laser plugin needs sensor names in parameter '" << sensors_param << "'");
 		return false;
 	}
 
-	const auto sensor_names = env_ptr_->get_parameter(sensors_param).as_string_array();
+	const auto sensor_names = context().node().get_parameter(sensors_param).as_string_array();
 	for (const auto &sensor_name : sensor_names) {
 		if (!InitSensor(model, sensor_name)) {
 			return false;
@@ -311,7 +311,7 @@ bool LaserPlugin::Load(const mjModel *model, mjData *data)
 	// A public name already taken by a native stream (or another provider) must fail the load loudly: silently
 	// shadowing a stream would make hub lookups ambiguous.
 	try {
-		env_ptr_->sensors().RegisterProvider(*this);
+		context().sensors().RegisterProvider(*this);
 		hub_registered_ = true;
 	} catch (const std::exception &e) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Could not register laser streams on the sensor hub: " << e.what());
@@ -335,14 +335,14 @@ bool LaserPlugin::InitSensor(const mjModel *model, const XmlRpc::XmlRpcValue &co
 bool LaserPlugin::InitSensor(const mjModel *model, const std::string &sensor_name)
 {
 	const std::string site_param = SensorParamName(get_name(), sensor_name, "site_attached");
-	if (!env_ptr_->has_parameter(site_param)) {
+	if (!context().node().has_parameter(site_param)) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Laser sensor '" << sensor_name << "' needs a 'site_attached' parameter!");
 		return false;
 	}
 
-	const std::string site_attached = env_ptr_->get_parameter(site_param).as_string();
+	const std::string site_attached = context().node().get_parameter(site_param).as_string();
 	const std::string topic_name =
-	    GetStringParam(env_ptr_, SensorParamName(get_name(), sensor_name, "name"), sensor_name);
+	    GetStringParam(&context().node(), SensorParamName(get_name(), sensor_name, "name"), sensor_name);
 #endif
 
 	int site_id = mj_name2id(const_cast<mjModel *>(model), mjOBJ_SITE, site_attached.c_str());
@@ -357,19 +357,20 @@ bool LaserPlugin::InitSensor(const mjModel *model, const std::string &sensor_nam
 	LaserConfig laser_config(config, body_frame, topic_name, site_id);
 #else
 	const std::string frame_id =
-	    GetStringParam(env_ptr_, SensorParamName(get_name(), sensor_name, "frame_id"), body_frame);
+	    GetStringParam(&context().node(), SensorParamName(get_name(), sensor_name, "frame_id"), body_frame);
 	LaserConfig laser_config(
 	    frame_id, topic_name, site_id,
-	    GetBoolParam(env_ptr_, SensorParamName(get_name(), sensor_name, "visualize"), DEFAULT_VISUALIZE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "update_rate"), DEFAULT_UPDATE_RATE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "min_range"), DEFAULT_MIN_RANGE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "max_range"), DEFAULT_MAX_RANGE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "range_resolution"), DEFAULT_RANGE_RESOLUTION),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "angular_resolution"),
+	    GetBoolParam(&context().node(), SensorParamName(get_name(), sensor_name, "visualize"), DEFAULT_VISUALIZE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "update_rate"), DEFAULT_UPDATE_RATE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "min_range"), DEFAULT_MIN_RANGE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "max_range"), DEFAULT_MAX_RANGE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "range_resolution"),
+	                   DEFAULT_RANGE_RESOLUTION),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "angular_resolution"),
 	                   DEFAULT_ANGULAR_RESOLUTION),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "min_angle"), DEFAULT_MIN_ANGLE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "max_angle"), DEFAULT_MAX_ANGLE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "sensor_std"), DEFAULT_SENSOR_STD));
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "min_angle"), DEFAULT_MIN_ANGLE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "max_angle"), DEFAULT_MAX_ANGLE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "sensor_std"), DEFAULT_SENSOR_STD));
 #endif
 
 	laser_config.RegisterPub(CreatePublisher<LaserScan>(lasers_nh_, topic_name));
@@ -586,7 +587,7 @@ std::vector<std::string> LaserPlugin::PublicNames() const
 LaserPlugin::~LaserPlugin()
 {
 	if (hub_registered_) {
-		env_ptr_->sensors().UnregisterProvider(*this);
+		context().sensors().UnregisterProvider(*this);
 	}
 	streams_.clear();
 	delete[] laser_geoms_;

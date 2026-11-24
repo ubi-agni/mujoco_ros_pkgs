@@ -1,0 +1,84 @@
+#include <mujoco_ros/server_context.hpp>
+
+#include <mujoco_ros/middleware/middleware_core.hpp>
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace mujoco_ros {
+
+OffscreenCameraHandle::OffscreenCameraHandle(rendering::OffscreenHost &host, std::string camera_name,
+                                             std::chrono::nanoseconds cadence, rendering::PlaneMask planes)
+    : host_(host)
+    , camera_name_(std::move(camera_name))
+    , planes_(planes)
+    , consumer_(host_.OpenCamera(camera_name_, cadence, planes))
+{
+}
+
+OffscreenCameraHandle::~OffscreenCameraHandle()
+{
+	host_.CloseCamera(consumer_);
+}
+
+std::optional<rendering::FrameLease> OffscreenCameraHandle::AcquireLatest(rendering::PlaneKind plane) const
+{
+	return host_.AcquireLatest(consumer_, plane);
+}
+
+ServerContext::ServerContext(std::string name, std::string server_namespace, middleware::MiddlewareCore &core,
+                             SensorHub &sensors, rendering::OffscreenHost *offscreen)
+    : name_(std::move(name))
+    , server_namespace_(std::move(server_namespace))
+    , core_(core)
+    , control_api_(core)
+    , sensors_(sensors)
+    , offscreen_(offscreen)
+{
+}
+
+ModelGeneration ServerContext::model_generation() const
+{
+	return core_.plugin_model_generation();
+}
+
+PluginGeneration ServerContext::plugin_generation() const
+{
+	return core_.plugin_generation();
+}
+
+std::string ServerContext::admin_hash() const
+{
+	return core_.admin_hash();
+}
+
+bool ServerContext::eval_mode() const
+{
+	return core_.eval_mode();
+}
+
+std::unique_ptr<OffscreenCameraHandle> ServerContext::open_offscreen_camera(const std::string &camera_name,
+                                                                            std::chrono::nanoseconds cadence,
+                                                                            rendering::PlaneMask planes)
+{
+	if (offscreen_ == nullptr) {
+		throw std::logic_error("server '" + name_ + "' has no host-owned offscreen cameras");
+	}
+	return std::make_unique<OffscreenCameraHandle>(*offscreen_, camera_name, cadence, planes);
+}
+
+void ServerContext::register_static_tf(const StaticTransform &transform)
+{
+	std::lock_guard<std::mutex> lock(static_tf_mutex_);
+	const auto existing = std::find_if(static_tfs_.begin(), static_tfs_.end(), [&](const StaticTransform &recorded) {
+		return recorded.child_frame == transform.child_frame;
+	});
+	if (existing != static_tfs_.end()) {
+		*existing = transform;
+	} else {
+		static_tfs_.push_back(transform);
+	}
+	PublishStaticTransforms(static_tfs_, transform);
+}
+
+} // namespace mujoco_ros

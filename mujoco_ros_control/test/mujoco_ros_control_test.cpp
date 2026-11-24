@@ -455,7 +455,7 @@ public:
 		registerInterface(&js_);
 	}
 
-	bool InitSim(const mjModel *, mjData *, mujoco_ros::MujocoEnv *, const std::string &, ros::NodeHandle,
+	bool InitSim(const mjModel *, mjData *, mujoco_ros::ServerContext *, const std::string &, ros::NodeHandle,
 	             const urdf::Model *const, std::vector<transmission_interface::TransmissionInfo>, bool) override
 	{
 		return true;

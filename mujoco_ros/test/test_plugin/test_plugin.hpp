@@ -40,16 +40,17 @@
 
 #if MJR_ROS_VERSION == ROS_1
 #include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <rosgraph_msgs/Clock.h>
 #else // MJR_ROS_VERSION == ROS_2
 #include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <rosgraph_msgs/msg/clock.hpp>
 #endif
 #include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/offscreen_camera_config.hpp>
+#include <mujoco_ros/server_context.hpp>
 
 #include <atomic>
 #include <cstdint>
-#include <optional>
+#include <memory>
 
 using namespace mujoco_ros;
 namespace mujoco_ros {
@@ -66,7 +67,7 @@ public:
 	void LastStageCallback(const mjModel *model, mjData *data) override;
 	void OnGeomChanged(const mjModel *model, mjData *data, const int geom_id) override;
 
-	// The env_ptr_ (shared_ptr) in the parent class ensures mjModel and mjData are not destroyed
+	// Valid for the plugin's own generation only.
 	const mjModel *m_;
 	mjData *d_;
 
@@ -83,12 +84,20 @@ public:
 	std::atomic_int got_lvl2_nested_struct = { false };
 	std::atomic_int should_fail            = { false };
 
-	std::optional<OffscreenCameraConfig> offscreen_camera_;
+	std::unique_ptr<OffscreenCameraHandle> offscreen_camera_;
+	std::atomic_bool offscreen_open_failed{ false };
 	std::atomic_bool saw_lease{ false };
 	std::atomic_uint64_t capture_id{ 0 };
 	std::atomic_int64_t simulation_time_ns{ 0 };
-	std::atomic_bool second_take_empty{ false };
-	std::atomic_bool test_cam_geom_group_2_enabled{ true };
+
+	// With the `report_control` plugin parameter, the first Control callback publishes its sim time on the latched
+	// `<server>/test_plugin/control_ran`, so out-of-process tests can see that the host dispatched Control.
+#if MJR_ROS_VERSION == ROS_1
+	ros::Publisher control_ran_pub_;
+#else
+	rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr control_ran_pub_;
+#endif
+	std::atomic_bool reported_control_{ false };
 
 	static std::atomic_int load_count;
 	static std::atomic_int destruction_count;

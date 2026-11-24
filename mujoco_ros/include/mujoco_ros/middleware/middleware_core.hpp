@@ -9,6 +9,8 @@
 #include <mujoco_ros/runtime_options.hpp>
 #include <mujoco_ros/simulation_control_state.hpp>
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -42,8 +44,7 @@ struct ManualStepRequest
  *
  * Residual: `mj_copyBack` of a live mjSpec is not performed; reload recompiles from source and the spec is
  * owned by the host.
- * Residual physics-only callbacks: the factory the flavor injects still hands plugins a MujocoEnv* (the
- * plugin ABI), and physics stepping stays on MujocoEnv.
+ * Plugins reach the server through a ServerContext the flavor's factory hands them, never through the host.
  */
 class MiddlewareCore
 {
@@ -69,6 +70,8 @@ public:
 	/// Parameter-driven pause (no unauthorized-pause check; callers are the parameter/reconfigure surfaces).
 	void SetPaused(bool paused, bool notify_settings_changed = true);
 	void SetAdminHash(const std::string &admin_hash);
+	std::string admin_hash() const;
+	bool eval_mode() const;
 	bool Step(int num_steps = 1, bool blocking = true);
 	bool RequestManualSteps(int num_steps);
 	ManualStepRequest RequestManualStepsWithToken(int num_steps);
@@ -106,7 +109,9 @@ public:
 	void QuiescePlugins();
 	/// Invalidates outstanding PluginHandles (host teardown).
 	void InvalidatePluginHandles();
-	PluginGeneration plugin_generation() const { return plugin_generation_; }
+	/// Both are published before the plugins of a rebind load, so a plugin's Load already sees its own generations.
+	PluginGeneration plugin_generation() const { return PluginGeneration(plugin_generation_.load()); }
+	ModelGeneration plugin_model_generation() const { return ModelGeneration(plugin_model_generation_.load()); }
 
 	void DispatchControl(ModelGeneration, const mjModel *, mjData *);
 	void DispatchPassive(ModelGeneration, const mjModel *, mjData *);
@@ -178,7 +183,8 @@ private:
 	// Plugin Host. Declared last so plugins are destroyed first.
 	IPluginAdapterFactory *plugin_factory_ = nullptr;
 	std::shared_ptr<void> plugin_lifetime_ = std::make_shared<int>(0);
-	PluginGeneration plugin_generation_;
+	std::atomic<std::uint64_t> plugin_generation_{ 0 };
+	std::atomic<std::uint64_t> plugin_model_generation_{ 0 };
 	std::unique_ptr<PluginHost> plugin_host_;
 };
 

@@ -21,7 +21,6 @@ namespace mujoco_ros::studio {
 
 namespace {
 
-// The plugin ABI still takes a MujocoEnv*, so no plugin can run on the Studio host yet.
 class NoPluginFactory : public IPluginAdapterFactory
 {
 public:
@@ -58,13 +57,18 @@ int RunStudioServer(const StudioServerOptions &options)
 	const TempFile temp_file{ load.temp_file };
 
 	StudioControlBackend backend(options.eval_mode);
+	// Plugins hold offscreen cameras and come from the factory, so both outlive the Core that owns the plugins.
+	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
+	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());
+	std::unique_ptr<IPluginAdapterFactory> factory;
 	middleware::MiddlewareCore core(backend);
 	core.AttachPorts(*options.config_source, *options.time_publisher);
 	core.SetAdminHash(options.admin_hash);
-	NoPluginFactory factory;
-	core.AttachPluginFactory(factory);
-	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
-	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());
+	factory = options.plugin_factory ? options.plugin_factory(core, offscreen) : std::make_unique<NoPluginFactory>();
+	if (!factory) {
+		throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
+	}
+	core.AttachPluginFactory(*factory);
 	StudioAdapter adapter(core, backend, offscreen);
 	// Queued until the first physics update, which drains it before Studio's first step.
 	if (options.start_paused.has_value()) {

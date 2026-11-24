@@ -1347,6 +1347,16 @@ void EnvControlBackend::ControlSetAdminHash(const std::string &hash)
 	mju::strcpy_arr(env_.settings_.admin_hash, hash.c_str());
 }
 
+std::string EnvControlBackend::ControlAdminHash() const
+{
+	return env_.settings_.admin_hash;
+}
+
+bool EnvControlBackend::ControlEvalMode() const
+{
+	return env_.settings_.eval_mode;
+}
+
 bool EnvControlBackend::ControlOnPhysicsThread() const
 {
 	return std::this_thread::get_id() == env_.physics_thread_handle_.get_id();

@@ -137,7 +137,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 
 		ROS_DEBUG_STREAM_NAMED("mujoco_ros_control",
 		                       "Trying to initialize robot hw sim of type '" << robot_hw_sim_type_str_ << "'");
-		if (!robot_hw_sim_->InitSim(m, d, env_ptr_, robot_namespace_, robot_nh_, urdf_model_ptr, transmissions_,
+		if (!robot_hw_sim_->InitSim(m, d, &context(), robot_namespace_, robot_nh_, urdf_model_ptr, transmissions_,
 		                            ignore_actuators)) {
 			ROS_FATAL_NAMED("mujoco_ros_control", "Could not initialize robot simulation interface");
 			return false;

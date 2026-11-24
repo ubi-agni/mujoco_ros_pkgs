@@ -1,19 +1,28 @@
 // ROS flavor Simulation Server: Studio owns model, data and stepping. The Simulation Middleware Core is attached
-// through the Studio adapter with the ROS parameter and /clock ports.
+// through the Studio adapter with the ROS parameter and /clock ports, and runs the configured MuJoCo ROS plugins plus,
+// with render_offscreen, the host-owned offscreen camera publisher.
 
 #include <mujoco/mujoco.h>
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/logging.hpp>
+#include <mujoco_ros/offscreen_camera_publisher.hpp>
 #include <mujoco_ros/ros_version.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
 #include <mujoco_ros/studio/studio_server.hpp>
 #include <mujoco_ros/util.hpp>
 #include <mujoco_ros/version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
+#include <mujoco_ros/ros_one/camera_stream_sink.hpp>
 #include <mujoco_ros/ros_one/middleware_ports.hpp>
+#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_ros/ros_one/server_context.hpp>
 #include <rosgraph_msgs/Clock.h>
 #else
+#include <mujoco_ros/ros_two/camera_stream_sink.hpp>
 #include <mujoco_ros/ros_two/middleware_ports.hpp>
+#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_ros/ros_two/server_context.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #endif
 
@@ -21,6 +30,7 @@
 #include <cstdio>
 #include <exception>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -56,7 +66,6 @@ struct ServerParams
 	std::string modelfile;
 	std::map<std::string, std::string> bundle;
 	// Configured features the Studio host cannot honor yet.
-	bool has_plugins       = false;
 	bool has_initial_state = false;
 };
 
@@ -74,9 +83,6 @@ std::string AdminHashArg(int argc, char **argv)
 // Starting would silently drop configured robot behavior, so these fail the startup instead.
 void RejectUnsupported(const ServerParams &params)
 {
-	if (params.has_plugins) {
-		throw std::runtime_error("MujocoPlugins are configured, but plugins cannot run on the Studio host yet");
-	}
 	if (params.has_initial_state) {
 		throw std::runtime_error("initial joint states/velocities are configured, but the Studio host cannot apply "
 		                         "them yet");
@@ -90,11 +96,49 @@ void RejectUnsupported(const ServerParams &params)
 	if (params.realtime.has_value() && *params.realtime != 1.0) {
 		MJR_WARN("realtime=%g is ignored: Studio paces the simulation from its own speed setting", *params.realtime);
 	}
-	if (params.render_offscreen && !params.no_render) {
-		MJR_WARN("render_offscreen is ignored: the Studio host has no offscreen cameras yet");
-	}
-	MJR_WARN("The Studio host only publishes /clock yet: no ROS services, plugins, sensors or ros_control");
+	MJR_WARN("The Studio host serves no ROS services yet");
 }
+
+bool PublishesCameras(const ServerParams &params)
+{
+	return params.render_offscreen && !params.no_render;
+}
+
+#if MJR_ROS_VERSION == ROS_1
+namespace flavor = mujoco_ros::ros_one;
+#else
+namespace flavor = mujoco_ros::ros_two;
+#endif
+
+// Owns the plugins' ServerContext and sensor registry, so it must outlive every adapter it creates.
+class ServerPluginFactory final : public mujoco_ros::IPluginAdapterFactory
+{
+public:
+	template <typename... NodeArgs>
+	ServerPluginFactory(bool publish_cameras, mujoco_ros::middleware::MiddlewareCore &core,
+	                    mujoco_ros::rendering::OffscreenHost &offscreen, NodeArgs &&...node_args)
+	    : context_(std::forward<NodeArgs>(node_args)..., core, sensors_, &offscreen)
+	    , plugins_(context_)
+	    , publish_cameras_(publish_cameras)
+	{
+	}
+
+	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	{
+		auto adapters = plugins_.CreateAdapters();
+		if (publish_cameras_) {
+			adapters.push_back(std::make_unique<mujoco_ros::OffscreenCameraPublisher>(
+			    context_, [this] { return std::make_unique<flavor::CameraStreamSink>(context_); }));
+		}
+		return adapters;
+	}
+
+private:
+	mujoco_ros::SensorHub sensors_;
+	flavor::RosServerContext context_;
+	mujoco_ros::plugin_utils::RosPluginAdapterFactory plugins_;
+	bool publish_cameras_;
+};
 
 mujoco_ros::studio::StudioServerOptions ToServerOptions(const ServerParams &params, const std::string &admin_hash)
 {
@@ -151,8 +195,6 @@ ServerParams ReadParams(const ros::NodeHandle &nh)
 			p.bundle[canonical] = value;
 		}
 	}
-	std::string unused;
-	p.has_plugins = nh.searchParam("MujocoPlugins", unused);
 	p.has_initial_state =
 	    nh.hasParam("initial_joint_positions/joint_map") || nh.hasParam("initial_joint_velocities/joint_map");
 	return p;
@@ -174,7 +216,11 @@ int RunServer(int argc, char **argv)
 		auto options           = ToServerOptions(params, AdminHashArg(argc, argv));
 		options.config_source  = &config;
 		options.time_publisher = &clock;
-		rc                     = mujoco_ros::studio::RunStudioServer(options);
+		options.plugin_factory = [&nh, &params](mujoco_ros::middleware::MiddlewareCore &core,
+		                                        mujoco_ros::rendering::OffscreenHost &offscreen) {
+			return std::make_unique<ServerPluginFactory>(PublishesCameras(params), core, offscreen, nh);
+		};
+		rc = mujoco_ros::studio::RunStudioServer(options);
 	} catch (const std::exception &e) {
 		MJR_ERROR("MuJoCo ROS server failed to start: %s", e.what());
 	}
@@ -241,7 +287,6 @@ ServerParams ReadParams(const rclcpp::Node &node)
 			p.bundle[key] = value;
 		}
 	}
-	p.has_plugins       = !node.list_parameters({ "MujocoPlugins" }, 0).names.empty();
 	p.has_initial_state = !node.list_parameters({ "initial_joint_states", "initial_joint_velocities" }, 0).names.empty();
 	return p;
 }
@@ -252,9 +297,10 @@ int RunServer(int argc, char **argv)
 	rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
 	auto node = std::make_shared<rclcpp::Node>(
 	    kNodeName, rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
-	rclcpp::executors::SingleThreadedExecutor executor;
-	executor.add_node(node);
-	std::thread spin_thread([&executor] { executor.spin(); });
+	// Shared, as plugins add their own nodes to it through the ServerContext.
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+	std::thread spin_thread([&executor] { executor->spin(); });
 
 	int rc = 1;
 	try {
@@ -265,7 +311,11 @@ int RunServer(int argc, char **argv)
 		auto options           = ToServerOptions(params, AdminHashArg(argc, argv));
 		options.config_source  = &config;
 		options.time_publisher = &clock;
-		rc                     = mujoco_ros::studio::RunStudioServer(options);
+		options.plugin_factory = [&node, &executor, &params](mujoco_ros::middleware::MiddlewareCore &core,
+		                                                     mujoco_ros::rendering::OffscreenHost &offscreen) {
+			return std::make_unique<ServerPluginFactory>(PublishesCameras(params), core, offscreen, *node, executor);
+		};
+		rc = mujoco_ros::studio::RunStudioServer(options);
 	} catch (const std::exception &e) {
 		MJR_ERROR("MuJoCo ROS server failed to start: %s", e.what());
 	}

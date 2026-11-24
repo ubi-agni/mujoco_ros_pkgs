@@ -38,6 +38,7 @@
 
 #include <mujoco_ros/ros_version.hpp>
 
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/plugin_host.hpp>
 #if MJR_ROS_VERSION == ROS_1
 #include <mujoco_ros/ros_one/plugin_utils.hpp>

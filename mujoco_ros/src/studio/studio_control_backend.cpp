@@ -194,6 +194,17 @@ void StudioControlBackend::ControlSetAdminHash(const std::string &hash)
 	admin_hash_ = hash;
 }
 
+std::string StudioControlBackend::ControlAdminHash() const
+{
+	std::lock_guard<std::mutex> lock(admin_hash_mutex_);
+	return admin_hash_;
+}
+
+bool StudioControlBackend::ControlEvalMode() const
+{
+	return eval_mode_;
+}
+
 bool StudioControlBackend::ControlOnPhysicsThread() const
 {
 	return in_physics_callback;

@@ -1,0 +1,438 @@
+#include <gtest/gtest.h>
+
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/offscreen_camera_publisher.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/rendering/offscreen_host.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_ros/server_context.hpp>
+
+#include "middleware_fakes.hpp"
+#include "offscreen_probe_backend.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace mujoco_ros {
+namespace {
+
+using middleware::MiddlewareCore;
+using middleware::test_support::FakeControlBackend;
+using rendering::OffscreenHost;
+using rendering::PlaneKind;
+using rendering::PlaneMask;
+using rendering::test_support::BackendProbe;
+using rendering::test_support::ModelAndData;
+using rendering::test_support::ProbeBackend;
+
+class RecordingContext final : public ServerContext
+{
+public:
+	using ServerContext::ServerContext;
+
+	std::vector<std::vector<StaticTransform>> published;
+	std::string last_registered;
+
+protected:
+	void PublishStaticTransforms(const std::vector<StaticTransform> &transforms,
+	                             const StaticTransform &registered) override
+	{
+		published.push_back(transforms);
+		last_registered = registered.child_frame;
+	}
+};
+
+struct SeenGenerations
+{
+	ModelGeneration model;
+	PluginGeneration plugin;
+};
+
+// Records what the context reports while the Plugin Host is loading it.
+class GenerationProbeAdapter final : public IPluginAdapter
+{
+public:
+	GenerationProbeAdapter(ServerContext &context, std::vector<SeenGenerations> &seen) : context_(context), seen_(seen)
+	{
+	}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		seen_.push_back({ context_.model_generation(), context_.plugin_generation() });
+		return true;
+	}
+	void Control(const mjModel *, mjData *) override {}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	ServerContext &context_;
+	std::vector<SeenGenerations> &seen_;
+	std::string name_ = "probe";
+	std::string type_ = "test/GenerationProbe";
+};
+
+class GenerationProbeFactory final : public IPluginAdapterFactory
+{
+public:
+	GenerationProbeFactory(ServerContext &context, std::vector<SeenGenerations> &seen) : context_(context), seen_(seen)
+	{
+	}
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<GenerationProbeAdapter>(context_, seen_));
+		return adapters;
+	}
+
+private:
+	ServerContext &context_;
+	std::vector<SeenGenerations> &seen_;
+};
+
+TEST(ServerContext, PluginLoadSeesItsOwnGenerations)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("mujoco_server", "/mujoco_server", core, sensors, nullptr);
+	std::vector<SeenGenerations> seen;
+	GenerationProbeFactory factory(context, seen);
+	core.AttachPluginFactory(factory);
+
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(7));
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(8));
+
+	ASSERT_EQ(seen.size(), 2u);
+	EXPECT_EQ(seen[0].model.value(), 7u);
+	EXPECT_EQ(seen[0].plugin.value(), 1u);
+	EXPECT_EQ(seen[1].model.value(), 8u);
+	EXPECT_EQ(seen[1].plugin.value(), 2u);
+	EXPECT_EQ(context.model_generation().value(), 8u);
+	EXPECT_EQ(context.plugin_generation().value(), 2u);
+	core.QuiescePlugins();
+}
+
+TEST(ServerContext, ControlApiAndRuntimeFlagsComeFromTheCore)
+{
+	FakeControlBackend backend;
+	backend.eval_mode = true;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/ns/srv", core, sensors, nullptr);
+
+	EXPECT_EQ(context.name(), "srv");
+	EXPECT_EQ(context.server_namespace(), "/ns/srv");
+	EXPECT_EQ(&context.sensors(), &sensors);
+	EXPECT_TRUE(context.eval_mode());
+	core.SetAdminHash("hunter2");
+	EXPECT_EQ(context.admin_hash(), "hunter2");
+}
+
+// The plugin-facing Control API must not reach Plugin Host lifecycle or dispatch: a plugin could destroy itself
+// mid-callback or wait on its own physics thread.
+template <typename T, typename = void>
+struct ExposesRebind : std::false_type
+{};
+template <typename T>
+struct ExposesRebind<T, std::void_t<decltype(std::declval<T &>().RebindPlugins(nullptr, nullptr, ModelGeneration()))>>
+    : std::true_type
+{};
+template <typename T, typename = void>
+struct ExposesQuiesce : std::false_type
+{};
+template <typename T>
+struct ExposesQuiesce<T, std::void_t<decltype(std::declval<T &>().QuiescePlugins())>> : std::true_type
+{};
+template <typename T, typename = void>
+struct ExposesBlockingStep : std::false_type
+{};
+template <typename T>
+struct ExposesBlockingStep<T, std::void_t<decltype(std::declval<T &>().Step(1, true))>> : std::true_type
+{};
+template <typename T, typename = void>
+struct ExposesSetAdminHash : std::false_type
+{};
+template <typename T>
+struct ExposesSetAdminHash<T, std::void_t<decltype(std::declval<T &>().SetAdminHash(std::string()))>> : std::true_type
+{};
+using PluginApi = std::remove_reference_t<decltype(std::declval<ServerContext &>().control_api())>;
+static_assert(ExposesRebind<MiddlewareCore>::value && !ExposesRebind<PluginApi>::value);
+static_assert(ExposesQuiesce<MiddlewareCore>::value && !ExposesQuiesce<PluginApi>::value);
+static_assert(ExposesBlockingStep<MiddlewareCore>::value && !ExposesBlockingStep<PluginApi>::value);
+static_assert(ExposesSetAdminHash<MiddlewareCore>::value && !ExposesSetAdminHash<PluginApi>::value);
+
+TEST(ServerContext, ControlApiQueuesRequestsWithTheCoreRules)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	auto &control = context.control_api();
+
+	EXPECT_FALSE(control.RequestPause(true, "wrong")) << "pausing still needs the admin hash";
+	EXPECT_TRUE(backend.running);
+	EXPECT_TRUE(control.RequestPause(true, "secret"));
+	EXPECT_FALSE(backend.running);
+	EXPECT_FALSE(control.GetControlSnapshot().running);
+
+	backend.admit_steps = true;
+	EXPECT_TRUE(control.RequestManualSteps(3));
+	EXPECT_EQ(backend.admitted_steps, 3);
+	control.RequestReset();
+	control.RequestReload();
+	EXPECT_EQ(backend.reset_requests, 1);
+	EXPECT_EQ(backend.reload_requests, 1);
+
+	EXPECT_TRUE(control.GetRuntimeOptions().ok());
+	backend.lifecycle = ModelLifecyclePhase::kLoading;
+	EXPECT_FALSE(control.ApplyRuntimeOptions({}).ok()) << "the Loading Window still rejects option writes";
+}
+
+TEST(ServerContext, OpenCameraWithoutHostFailsLoud)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	EXPECT_THROW(context.open_offscreen_camera("cam", std::chrono::milliseconds(10), PlaneMask::kRgb), std::logic_error);
+}
+
+TEST(ServerContext, OpenCameraHandleGatesHostRenders)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+
+	sim.data->time = 0.001;
+	ASSERT_TRUE(host.Submit(*sim.data).ok());
+	EXPECT_EQ(probe->Renders(), 0) << "no open camera, no render";
+
+	EXPECT_THROW(context.open_offscreen_camera("nope", std::chrono::nanoseconds(1), PlaneMask::kRgb),
+	             std::invalid_argument);
+
+	auto handle = context.open_offscreen_camera("cam", std::chrono::nanoseconds(1), PlaneMask::kRgb);
+	ASSERT_NE(handle, nullptr);
+	EXPECT_EQ(handle->camera_name(), "cam");
+	sim.data->time = 0.002;
+	ASSERT_TRUE(host.Submit(*sim.data).ok());
+	ASSERT_TRUE(probe->WaitForRenders(1));
+	// The next submit waits for the turn above, so its frame is committed when this returns.
+	sim.data->time = 0.003;
+	ASSERT_TRUE(host.Submit(*sim.data).ok());
+	const auto lease = handle->AcquireLatest(PlaneKind::kRgb);
+	ASSERT_TRUE(lease.has_value());
+	EXPECT_GT(lease->simulation_time_ns(), 0);
+	EXPECT_FALSE(handle->AcquireLatest(PlaneKind::kDepth).has_value());
+
+	handle.reset();
+	ASSERT_TRUE(probe->WaitForRenders(2));
+	const int renders = probe->Renders();
+	sim.data->time    = 0.004;
+	host.Submit(*sim.data);
+	sim.data->time = 0.005;
+	host.Submit(*sim.data);
+	EXPECT_EQ(probe->Renders(), renders) << "closing the handle must end its render demand";
+	host.Shutdown();
+}
+
+TEST(ServerContext, StaticTransformsAccumulateAndReplaceByChildFrame)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+
+	StaticTransform link{ "world", "cam_link", { 1.0, 2.0, 3.0 }, { 1.0, 0.0, 0.0, 0.0 } };
+	StaticTransform optical{ "cam_link", "cam_optical_frame", { 0.0, 0.0, 0.0 }, { 0.0, -1.0, 0.0, 0.0 } };
+	context.register_static_tf(link);
+	context.register_static_tf(optical);
+	link.position = { 4.0, 5.0, 6.0 };
+	context.register_static_tf(link);
+
+	ASSERT_EQ(context.published.size(), 3u);
+	const auto &last = context.published.back();
+	ASSERT_EQ(last.size(), 2u);
+	EXPECT_EQ(last[0].child_frame, "cam_link");
+	EXPECT_DOUBLE_EQ(last[0].position[0], 4.0);
+	EXPECT_EQ(last[1].child_frame, "cam_optical_frame");
+	EXPECT_DOUBLE_EQ(last[1].orientation[1], -1.0);
+	EXPECT_EQ(context.last_registered, "cam_link");
+}
+
+struct SinkRecord
+{
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<ServerCamera> advertised;
+	PlaneMask subscribed = PlaneMask::kNone;
+	std::vector<std::pair<PlaneKind, std::uint64_t>> published;
+	std::vector<std::size_t> published_bytes;
+
+	void Subscribe(PlaneMask planes)
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		subscribed = planes;
+	}
+	std::size_t Published()
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		return published.size();
+	}
+};
+
+class RecordingSink final : public CameraStreamSink
+{
+public:
+	explicit RecordingSink(std::shared_ptr<SinkRecord> record) : record_(std::move(record)) {}
+
+	Stream Advertise(const ServerCamera &camera) override
+	{
+		std::lock_guard<std::mutex> lock(record_->mutex);
+		record_->advertised.push_back(camera);
+		return { PlaneMask::kRgb | PlaneMask::kDepth, std::chrono::nanoseconds(1) };
+	}
+	PlaneMask SubscribedPlanes(std::size_t) const override
+	{
+		std::lock_guard<std::mutex> lock(record_->mutex);
+		return record_->subscribed;
+	}
+	void Publish(std::size_t, PlaneKind plane, const rendering::FrameLease &lease) override
+	{
+		std::lock_guard<std::mutex> lock(record_->mutex);
+		record_->published.emplace_back(plane, lease.capture_id());
+		record_->published_bytes.push_back(lease.bytes().size());
+		record_->changed.notify_all();
+	}
+
+private:
+	std::shared_ptr<SinkRecord> record_;
+};
+
+// Steps the simulation until `done` holds, as a running physics loop would.
+template <typename Done>
+bool SubmitUntil(OffscreenHost &host, mjData &data, Done done)
+{
+	const auto deadline = std::chrono::steady_clock::now() + rendering::test_support::kWakeBound;
+	while (std::chrono::steady_clock::now() < deadline) {
+		data.time += 0.001;
+		host.Submit(data);
+		if (done()) {
+			return true;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return false;
+}
+
+TEST(OffscreenCameraPublisher, LoadRegistersCameraFramesAndAdvertises)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+	auto record = std::make_shared<SinkRecord>();
+
+	{
+		OffscreenCameraPublisher publisher(context, [record] { return std::make_unique<RecordingSink>(record); });
+		std::string error;
+		ASSERT_TRUE(publisher.Load(sim.model, sim.data, error)) << error;
+
+		ASSERT_EQ(record->advertised.size(), 1u);
+		EXPECT_EQ(record->advertised[0].name, "cam");
+		EXPECT_EQ(record->advertised[0].body_frame, "arm");
+		EXPECT_EQ(record->advertised[0].width, 8);
+		EXPECT_EQ(record->advertised[0].height, 6);
+		ASSERT_FALSE(context.published.empty());
+		const auto &frames = context.published.back();
+		ASSERT_EQ(frames.size(), 2u);
+		EXPECT_EQ(frames[0].parent_frame, "arm");
+		EXPECT_EQ(frames[0].child_frame, "cam_link");
+		EXPECT_EQ(frames[1].parent_frame, "cam_link");
+		EXPECT_EQ(frames[1].child_frame, "cam_optical_frame");
+	}
+	host.Shutdown();
+}
+
+TEST(OffscreenCameraPublisher, PublishesEachCaptureOnceAndOnlyWhileSubscribed)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+	auto record = std::make_shared<SinkRecord>();
+
+	{
+		OffscreenCameraPublisher publisher(
+		    context, [record] { return std::make_unique<RecordingSink>(record); }, std::chrono::milliseconds(1));
+		std::string error;
+		ASSERT_TRUE(publisher.Load(sim.model, sim.data, error)) << error;
+
+		for (int step = 0; step < 20; ++step) {
+			sim.data->time += 0.001;
+			host.Submit(*sim.data);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		EXPECT_EQ(probe->Renders(), 0) << "no subscriber, no render";
+		EXPECT_EQ(record->Published(), 0u);
+
+		record->Subscribe(PlaneMask::kRgb);
+		ASSERT_TRUE(SubmitUntil(host, *sim.data, [&] { return record->Published() >= 3; }));
+		record->Subscribe(PlaneMask::kNone);
+		{
+			std::lock_guard<std::mutex> lock(record->mutex);
+			std::vector<std::uint64_t> captures;
+			for (const auto &[plane, capture] : record->published) {
+				EXPECT_EQ(plane, PlaneKind::kRgb) << "only the subscribed plane is published";
+				captures.push_back(capture);
+			}
+			EXPECT_TRUE(std::is_sorted(captures.begin(), captures.end()));
+			EXPECT_EQ(std::adjacent_find(captures.begin(), captures.end()), captures.end())
+			    << "a capture is published once";
+			EXPECT_EQ(record->published_bytes.front(), 8u * 6u * 3u);
+		}
+
+		// The worker closes the camera within a poll period; afterwards physics no longer causes renders.
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		host.Submit(*sim.data);
+		const int renders = probe->Renders();
+		for (int step = 0; step < 10; ++step) {
+			sim.data->time += 0.001;
+			host.Submit(*sim.data);
+		}
+		EXPECT_EQ(probe->Renders(), renders) << "unsubscribing must end the render demand";
+	}
+	host.Shutdown();
+}
+
+} // namespace
+} // namespace mujoco_ros

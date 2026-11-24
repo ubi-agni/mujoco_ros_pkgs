@@ -60,7 +60,7 @@ namespace mujoco_ros::control {
 class DefaultRobotHWSim : public mujoco_ros::control::RobotHWSim
 {
 public:
-	bool InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::MujocoEnv *mujoco_env_ptr,
+	bool InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::ServerContext *server_context,
 	             const std::string &robot_namespace, ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
 	             std::vector<transmission_interface::TransmissionInfo> transmissions,
 	             bool ignore_actuators = false) override;

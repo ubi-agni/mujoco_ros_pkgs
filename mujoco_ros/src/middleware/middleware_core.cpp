@@ -96,6 +96,16 @@ void MiddlewareCore::SetAdminHash(const std::string &admin_hash)
 	Backend().ControlSetAdminHash(admin_hash);
 }
 
+std::string MiddlewareCore::admin_hash() const
+{
+	return Backend().ControlAdminHash();
+}
+
+bool MiddlewareCore::eval_mode() const
+{
+	return Backend().ControlEvalMode();
+}
+
 bool MiddlewareCore::Step(int num_steps, bool blocking)
 {
 	auto &backend       = Backend();
@@ -317,10 +327,9 @@ PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *dat
 		throw std::logic_error("MiddlewareCore: no plugin factory attached");
 	}
 	// LoadGeneration quiesces the previous Plugin Generation first; the factory then rebuilds plugins by name.
-	const auto next    = PluginGeneration(plugin_generation_.value() + 1);
-	auto report        = plugin_host_->LoadGeneration(model, data, model_generation, next);
-	plugin_generation_ = report.generation;
-	return report;
+	plugin_model_generation_.store(model_generation.value());
+	const auto next = plugin_generation_.fetch_add(1) + 1;
+	return plugin_host_->LoadGeneration(model, data, model_generation, PluginGeneration(next));
 }
 
 void MiddlewareCore::QuiescePlugins()

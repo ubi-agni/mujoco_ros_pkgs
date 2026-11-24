@@ -40,13 +40,21 @@
 #include <mujoco_ros/logging.hpp>
 #include <ros/ros.h>
 #include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/ros_one/server_context.hpp>
 
 #include <pluginlib/class_loader.h>
 
 namespace mujoco_ros {
 
+/**
+ * Base class of ROS 1 MuJoCo plugins.
+ *
+ * ABI: a plugin receives the RosServerContext of its server in Init and nothing else of the host. Model and data reach
+ * it only as callback arguments. Control and Passive run on the physics thread inside mj_step (from the
+ * mjcb_control/mjcb_passive trampolines), LastStage after the step, Load on the physics thread when a model is bound.
+ * The context outlives the plugin; the plugin must not keep model/data pointers past its own generation.
+ */
 class MujocoPlugin
 {
 public:
@@ -55,12 +63,12 @@ public:
 		ROS_DEBUG_STREAM_NAMED("MujocoPlugin", "Deleted plugin of type " << rosparam_config_["type"]);
 	}
 
-	// Called directly after plugin creation
-	void Init(const XmlRpc::XmlRpcValue &config, const std::string &nh_namespace, MujocoEnvPtr env_ptr)
+	/// Called directly after plugin creation.
+	void Init(const XmlRpc::XmlRpcValue &config, const std::string &nh_namespace, ros_one::RosServerContext &context)
 	{
 		rosparam_config_ = config;
 		node_handle_     = ros::NodeHandle(nh_namespace);
-		env_ptr_         = env_ptr;
+		context_         = &context;
 		type_            = static_cast<std::string>(rosparam_config_["type"]);
 	};
 
@@ -255,11 +263,21 @@ protected:
 private:
 	bool loading_successful_ = false;
 
+	ros_one::RosServerContext *context_ = nullptr;
+
 protected:
 	MujocoPlugin() = default;
+
+	ros_one::RosServerContext &context() const
+	{
+		if (context_ == nullptr) {
+			throw std::runtime_error("Plugin has no server context yet. Call Init() on plugins first");
+		}
+		return *context_;
+	}
+
 	XmlRpc::XmlRpcValue rosparam_config_;
 	ros::NodeHandle node_handle_;
-	MujocoEnvPtr env_ptr_;
 
 	// Plugin type as string
 	std::string type_;
@@ -334,13 +352,13 @@ private:
 class RosPluginAdapterFactory final : public IPluginAdapterFactory
 {
 public:
-	RosPluginAdapterFactory(ros::NodeHandle *node_handle, MujocoEnv *env) : node_handle_(node_handle), env_(env) {}
+	/// Holds a reference on the shared plugin class loader for its lifetime. Plugins must be destroyed first.
+	explicit RosPluginAdapterFactory(ros_one::RosServerContext &context);
 	~RosPluginAdapterFactory() override;
 	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override;
 
 private:
-	ros::NodeHandle *node_handle_;
-	MujocoEnv *env_;
+	ros_one::RosServerContext &context_;
 };
 
 /**
@@ -350,28 +368,6 @@ private:
  * @param[inout] plugin_config_rpc If any configuration is found, it is stored in this variable.
  */
 bool ParsePlugins(const ros::NodeHandle *nh, XmlRpc::XmlRpcValue &plugin_config_rpc);
-
-/**
- * @brief Calls registerPlugin for each plugin defined in \c config_rpc.
- *
- * @param[in] nh_namespace nodehandle namespace.
- * @param[in] config_rpc config of at least one plugin to load.
- * @param[inout] plugins vector of plugins. If successfully initialized, the plugins are appended to the vector.
- */
-void RegisterPlugins(const std::string &nh_namespace, const XmlRpc::XmlRpcValue &config_rpc,
-                     std::vector<MujocoPluginPtr> &plugins, MujocoEnv *env);
-
-/**
- * @brief Loads a MujocoPlugin defined in \c config_rpc via pluginlib and registers it in the passed plugin vector for
- * further usage.
- *
- * @param[in] nh_namespace nodehandle namespace.
- * @param[in] config_rpc config of the plugin to load.
- * @param[inout] plugins vector of plugins. If successfully initialized, the plugin is appended to the vector.
- * @return true if initializing the plugin was successful, false otherwise.
- */
-bool RegisterPlugin(const std::string &nh_namespace, const XmlRpc::XmlRpcValue &config_rpc,
-                    std::vector<MujocoPluginPtr> &plugins, MujocoEnv *env);
 
 void UnloadPluginloader();
 void InitPluginLoader();

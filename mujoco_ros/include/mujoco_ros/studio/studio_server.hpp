@@ -3,11 +3,27 @@
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
 
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
+namespace mujoco_ros {
+namespace middleware {
+class MiddlewareCore;
+} // namespace middleware
+namespace rendering {
+class OffscreenHost;
+} // namespace rendering
+} // namespace mujoco_ros
+
 namespace mujoco_ros::studio {
+
+/// Builds the server's plugin factory from what its ServerContext needs. Called once, before Studio starts.
+using PluginFactoryBuilder = std::function<std::unique_ptr<IPluginAdapterFactory>(middleware::MiddlewareCore &core,
+                                                                                  rendering::OffscreenHost &offscreen)>;
 
 struct StudioServerOptions
 {
@@ -23,6 +39,9 @@ struct StudioServerOptions
 	/// Flavor ports; both must outlive the call.
 	middleware::IConfigSource *config_source   = nullptr;
 	middleware::ITimePublisher *time_publisher = nullptr;
+	/// Unset: the server runs no plugins. Studio has stopped stepping when the plugins are destroyed; the factory
+	/// outlives them and is destroyed before the offscreen host.
+	PluginFactoryBuilder plugin_factory;
 	/// Prefix of the server's own log lines.
 	std::string log_prefix = "[mujoco_server]";
 };

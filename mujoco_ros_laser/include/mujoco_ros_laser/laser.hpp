@@ -52,7 +52,6 @@
 #include <sensor_msgs/msg/laser_scan.hpp>
 #endif
 
-#include <mujoco_ros/mujoco_env.hpp>
 #include <mujoco_ros/sensor_hub.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>

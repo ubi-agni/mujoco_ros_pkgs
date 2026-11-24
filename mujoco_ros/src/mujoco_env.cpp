@@ -82,6 +82,56 @@ namespace roscpp = rclcpp;
 
 namespace mujoco_ros {
 
+namespace detail {
+
+#if MJR_ROS_VERSION == ROS_1
+using EnvServerContextBase = ros_one::RosServerContext;
+#else
+using EnvServerContextBase = ros_two::RosServerContext;
+#endif
+
+// MujocoEnv already owns the /tf_static broadcaster of its node; a second one would compete with it.
+class EnvServerContext final : public EnvServerContextBase
+{
+public:
+#if MJR_ROS_VERSION == ROS_1
+	EnvServerContext(MujocoEnv &env, ros::NodeHandle &node_handle, middleware::MiddlewareCore &core)
+	    : EnvServerContextBase(node_handle, core, env.sensors(), nullptr), env_(env)
+#else
+	EnvServerContext(MujocoEnv &env, rclcpp::Executor::SharedPtr executor, middleware::MiddlewareCore &core)
+	    : EnvServerContextBase(env, std::move(executor), core, env.sensors(), nullptr), env_(env)
+#endif
+	{
+	}
+
+protected:
+	void PublishStaticTransforms(const std::vector<StaticTransform> & /*transforms*/,
+	                             const StaticTransform &registered) override
+	{
+		TransformStamped message;
+#if MJR_ROS_VERSION == ROS_1
+		message.header.stamp = ros::Time::now();
+#else
+		message.header.stamp = env_.now();
+#endif
+		message.header.frame_id         = registered.parent_frame;
+		message.child_frame_id          = registered.child_frame;
+		message.transform.translation.x = registered.position[0];
+		message.transform.translation.y = registered.position[1];
+		message.transform.translation.z = registered.position[2];
+		message.transform.rotation.w    = registered.orientation[0];
+		message.transform.rotation.x    = registered.orientation[1];
+		message.transform.rotation.y    = registered.orientation[2];
+		message.transform.rotation.z    = registered.orientation[3];
+		env_.RegisterStaticTransform(message);
+	}
+
+private:
+	MujocoEnv &env_;
+};
+
+} // namespace detail
+
 void HandleMujocoLog(const mjLogMessage *message)
 {
 	std::string text = message->subject;
@@ -230,13 +280,13 @@ MujocoEnv::MujocoEnv(const std::string &admin_hash /* = std::string()*/, bool py
 		settings_.admin_hash[0] = '\0';
 	}
 
-	nh_      = std::make_shared<ros::NodeHandle>("~");
-	ros_api_ = std::make_unique<RosAPI>(nh_, this);
-	plugin_utils::InitPluginLoader();
+	nh_                  = std::make_shared<ros::NodeHandle>("~");
+	ros_api_             = std::make_unique<RosAPI>(nh_, this);
 	config_source_port_  = std::make_unique<ros_one::RosConfigSource>(*nh_);
 	time_publisher_port_ = std::make_unique<ros_one::RosTimePublisher>(*ros_api_);
 	middleware_core_->AttachPorts(*config_source_port_, *time_publisher_port_);
-	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(nh_.get(), this);
+	server_context_ = std::make_unique<detail::EnvServerContext>(*this, *nh_, *middleware_core_);
+	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(*server_context_);
 	middleware_core_->AttachPluginFactory(*plugin_factory_);
 	Configure();
 }
@@ -288,12 +338,12 @@ MujocoEnv::MujocoEnv(rclcpp::Executor::SharedPtr executor, const std::string &ad
 		settings_.admin_hash[0] = '\0';
 	}
 
-	ros_api_ = std::make_unique<RosAPI>(this);
-	plugin_utils::InitPluginLoader();
+	ros_api_             = std::make_unique<RosAPI>(this);
 	config_source_port_  = std::make_unique<ros_two::RosConfigSource>(*this);
 	time_publisher_port_ = std::make_unique<ros_two::RosTimePublisher>(*ros_api_);
 	middleware_core_->AttachPorts(*config_source_port_, *time_publisher_port_);
-	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(this);
+	server_context_ = std::make_unique<detail::EnvServerContext>(*this, executor_, *middleware_core_);
+	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(*server_context_);
 	middleware_core_->AttachPluginFactory(*plugin_factory_);
 	if (auto_configure) {
 		Configure();

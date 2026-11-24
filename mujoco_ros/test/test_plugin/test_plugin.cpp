@@ -37,6 +37,10 @@
 #include "test_plugin.hpp"
 
 #include <mujoco_ros/rendering/frame_boundary.hpp>
+#include <mujoco_ros/util.hpp>
+
+#include <chrono>
+#include <stdexcept>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <pluginlib/class_list_macros.h>
@@ -128,37 +132,58 @@ bool TestPlugin::Load(const mjModel *m, mjData *d)
 #else // MJR_ROS_VERSION == ROS_2
 	if (get_node()->has_parameter("should_fail")) {
 		tmp_fail = get_node()->get_parameter("should_fail").as_bool();
-	} else if (env_ptr_ != nullptr && env_ptr_->has_parameter("should_fail")) {
-		tmp_fail = env_ptr_->get_parameter("should_fail").as_bool();
+	} else if (context().node().has_parameter("should_fail")) {
+		tmp_fail = context().node().get_parameter("should_fail").as_bool();
 	}
 #endif
 
 	should_fail.store(tmp_fail);
 	const bool loaded_ok = !tmp_fail;
+
+	bool report_control = false;
+#if MJR_ROS_VERSION == ROS_1
+	report_control =
+	    rosparam_config_.hasMember("report_control") && static_cast<bool>(rosparam_config_["report_control"]);
+	if (report_control) {
+		control_ran_pub_ = node_handle_.advertise<rosgraph_msgs::Clock>("test_plugin/control_ran", 1, true);
+	}
+#else
+	report_control =
+	    get_node()->has_parameter("report_control") && get_node()->get_parameter("report_control").as_bool();
+	if (report_control) {
+		// A plain publisher: lifecycle publishers stay silent until the node is activated.
+		control_ran_pub_ = rclcpp::create_publisher<rosgraph_msgs::msg::Clock>(*get_node(), "~/control_ran",
+		                                                                       rclcpp::QoS(1).transient_local());
+	}
+#endif
+	reported_control_.store(false);
 	if (loaded_ok) {
 		m_ = m;
 		d_ = d;
 	}
 
+	offscreen_open_failed.store(false);
 	saw_lease.store(false);
 	capture_id.store(0);
 	simulation_time_ns.store(0);
-	second_take_empty.store(false);
 	offscreen_camera_.reset();
 
 	bool enable_offscreen_frames = false;
 #if MJR_ROS_VERSION == ROS_1
 	node_handle_.param<bool>("test_plugin_offscreen_frames", enable_offscreen_frames, false);
 #else
-	if (env_ptr_ != nullptr && env_ptr_->has_parameter("test_plugin_offscreen_frames")) {
-		enable_offscreen_frames = env_ptr_->get_parameter("test_plugin_offscreen_frames").as_bool();
+	if (context().node().has_parameter("test_plugin_offscreen_frames")) {
+		enable_offscreen_frames = context().node().get_parameter("test_plugin_offscreen_frames").as_bool();
 	}
 #endif
 
-	if (loaded_ok && enable_offscreen_frames && env_ptr_ != nullptr) {
-		offscreen_camera_.emplace(env_ptr_->OpenOffscreenCamera("test_cam"));
-		offscreen_camera_->SetGeomGroup(2, false);
-		offscreen_camera_->EnableFrames(1);
+	if (loaded_ok && enable_offscreen_frames) {
+		try {
+			offscreen_camera_ =
+			    context().open_offscreen_camera("test_cam", std::chrono::nanoseconds(1), rendering::PlaneMask::kRgb);
+		} catch (const std::logic_error &) {
+			offscreen_open_failed.store(true);
+		}
 	}
 
 	return loaded_ok;
@@ -169,9 +194,20 @@ void TestPlugin::Reset()
 	ran_reset.store(true);
 }
 
-void TestPlugin::ControlCallback(const mjModel * /*model*/, mjData * /*data*/)
+void TestPlugin::ControlCallback(const mjModel * /*model*/, mjData *data)
 {
 	ran_control_cb.store(true);
+	if (control_ran_pub_ && !reported_control_.exchange(true)) {
+#if MJR_ROS_VERSION == ROS_1
+		rosgraph_msgs::Clock msg;
+		msg.clock = util::toRosTime(data->time);
+		control_ran_pub_.publish(msg);
+#else
+		rosgraph_msgs::msg::Clock msg;
+		msg.clock = util::toRosTime(data->time);
+		control_ran_pub_->publish(msg);
+#endif
+	}
 }
 
 void TestPlugin::PassiveCallback(const mjModel * /*model*/, mjData * /*data*/)
@@ -188,14 +224,10 @@ void TestPlugin::LastStageCallback(const mjModel * /*model*/, mjData * /*data*/)
 {
 	ran_last_cb.store(true);
 	if (offscreen_camera_) {
-		test_cam_geom_group_2_enabled.store(offscreen_camera_->GeomGroupEnabled(2));
-		if (const auto lease = offscreen_camera_->TakeLatest(rendering::PlaneKind::kRgb)) {
+		if (const auto lease = offscreen_camera_->AcquireLatest(rendering::PlaneKind::kRgb)) {
 			saw_lease.store(true);
 			capture_id.store(lease->capture_id());
 			simulation_time_ns.store(lease->simulation_time_ns());
-		}
-		if (!offscreen_camera_->TakeLatest(rendering::PlaneKind::kRgb).has_value()) {
-			second_take_empty.store(true);
 		}
 	}
 }

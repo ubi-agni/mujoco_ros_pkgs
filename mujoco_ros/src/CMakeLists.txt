@@ -52,9 +52,14 @@ if(ROS_VERSION EQUAL "1")
     ros_one/ros_api.cpp
     ros_one/parameter_interface.cpp
     ros_one/plugin_utils.cpp
+    ros_one/server_context.cpp
+    ros_one/camera_stream_sink.cpp
     physics.cpp
     runtime_options.cpp
     sensor_hub.cpp
+    server_context.cpp
+    plugin_control_api.cpp
+    offscreen_camera_publisher.cpp
     interface.cpp
     loading.cpp
     threading.cpp
@@ -78,9 +83,14 @@ else()
     ros_two/ros_api.cpp
     ros_two/parameter_interface.cpp
     ros_two/plugin_utils.cpp
+    ros_two/server_context.cpp
+    ros_two/camera_stream_sink.cpp
     physics.cpp
     runtime_options.cpp
     sensor_hub.cpp
+    server_context.cpp
+    plugin_control_api.cpp
+    offscreen_camera_publisher.cpp
     interface.cpp
     loading.cpp
     threading.cpp

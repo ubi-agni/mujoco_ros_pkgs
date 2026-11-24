@@ -41,6 +41,7 @@
 #endif
 #include <lifecycle_msgs/msg/state.hpp>
 #include <mujoco_ros/logging.hpp>
+#include <mujoco_ros/ros_two/ros_api.hpp>
 
 namespace mujoco_ros {
 namespace control {
@@ -115,7 +116,7 @@ MujocoRosControlPlugin::~MujocoRosControlPlugin()
 	if (!this->dataPtr_->controller_manager_) {
 		return;
 	}
-	env_ptr_->RemoveNodeFromExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
+	context().RemoveNodeFromExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
 	// this->dataPtr_->executor_->cancel();
 	// this->dataPtr_->thread_executor_spin_.join();
 }
@@ -205,7 +206,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 	                          << this->dataPtr_->node_->get_node_base_interface()->get_fully_qualified_name());
 
 	// executor creation
-	this->dataPtr_->executor_ = env_ptr_->GetExecutorPtr();
+	this->dataPtr_->executor_ = context().executor();
 	// Read urdf from ros parameter server then
 	// setup actuators and mechanism control node.
 	// This call will block if ROS is not properly initialized.
@@ -302,7 +303,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 	// This part sometimes breaks with error munmap_chunk(): invalid pointer
 	this->dataPtr_->controller_manager_.reset(new controller_manager::ControllerManager(
 	    std::move(resource_manager_), this->dataPtr_->executor_, controllerManagerNodeName, ns, cm_options));
-	env_ptr_->AddNodeToExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
+	context().AddNodeToExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
 	MJR_WARN_STREAM_NAMED("mujoco_ros_control", this->dataPtr_->controller_manager_->get_fully_qualified_name()
 	                                                << ns << controllerManagerNodeName);
 	if (!this->dataPtr_->controller_manager_->has_parameter("update_rate")) {

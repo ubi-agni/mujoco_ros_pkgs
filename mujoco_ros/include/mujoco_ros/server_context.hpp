@@ -1,0 +1,113 @@
+#pragma once
+
+#include <mujoco_ros/generation.hpp>
+#include <mujoco_ros/plugin_control_api.hpp>
+#include <mujoco_ros/rendering/offscreen_host.hpp>
+
+#include <array>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mujoco_ros {
+
+class SensorHub;
+
+namespace middleware {
+class MiddlewareCore;
+} // namespace middleware
+
+/// A fixed transform from `parent_frame` to `child_frame`. The quaternion is in MuJoCo order (w, x, y, z).
+struct StaticTransform
+{
+	std::string parent_frame;
+	std::string child_frame;
+	std::array<double, 3> position{};
+	std::array<double, 4> orientation{ 1.0, 0.0, 0.0, 0.0 };
+};
+
+/// One open consumer of a host-owned offscreen camera. Destruction closes it, which ends its render demand.
+class OffscreenCameraHandle
+{
+public:
+	/// Throws like OffscreenHost::OpenCamera. The host must outlive the handle.
+	OffscreenCameraHandle(rendering::OffscreenHost &host, std::string camera_name, std::chrono::nanoseconds cadence,
+	                      rendering::PlaneMask planes);
+	~OffscreenCameraHandle();
+
+	OffscreenCameraHandle(const OffscreenCameraHandle &)            = delete;
+	OffscreenCameraHandle &operator=(const OffscreenCameraHandle &) = delete;
+
+	const std::string &camera_name() const { return camera_name_; }
+	rendering::PlaneMask planes() const { return planes_; }
+	/// Latest rendered frame of `plane`, if any. Throws std::logic_error once the host bound another model.
+	std::optional<rendering::FrameLease> AcquireLatest(rendering::PlaneKind plane) const;
+
+private:
+	rendering::OffscreenHost &host_;
+	std::string camera_name_;
+	rendering::PlaneMask planes_;
+	rendering::OffscreenHost::Consumer consumer_;
+};
+
+/**
+ * What a Simulation Server hands to its plugins. Non-owning: the server keeps everything it refers to alive while
+ * plugins exist, and a plugin must not use it after its Plugin Generation is quiesced.
+ *
+ * Plugins run on the physics thread inside the step (Control/Passive from mjcb_control/mjcb_passive, LastStage after
+ * the step). Model and data reach them only through those callbacks; there is deliberately no model/data getter, no
+ * physics lock and no way to run work on the physics thread from elsewhere.
+ *
+ * A flavor subclass adds the middleware handles (node, executor, parameters) and publishes the static transforms.
+ */
+class ServerContext
+{
+public:
+	/// `offscreen` is null on a server without host-owned offscreen cameras.
+	ServerContext(std::string name, std::string server_namespace, middleware::MiddlewareCore &core, SensorHub &sensors,
+	              rendering::OffscreenHost *offscreen);
+	virtual ~ServerContext() = default;
+
+	ServerContext(const ServerContext &)            = delete;
+	ServerContext &operator=(const ServerContext &) = delete;
+
+	const std::string &name() const { return name_; }
+	const std::string &server_namespace() const { return server_namespace_; }
+	/// Generations of the current plugin bind; valid from inside a plugin's Load onwards.
+	ModelGeneration model_generation() const;
+	PluginGeneration plugin_generation() const;
+	/// Simulation Control API and Runtime Options requests; see PluginControlApi for what is applied when.
+	PluginControlApi &control_api() { return control_api_; }
+	std::string admin_hash() const;
+	bool eval_mode() const;
+	/// Registry for plugin-owned sensor streams.
+	SensorHub &sensors() const { return sensors_; }
+
+	/// Opens a demand-gated consumer of a camera of the bound model. Throws std::logic_error when the server has no
+	/// host-owned offscreen cameras or no bound model, std::invalid_argument for an unknown camera or empty planes.
+	std::unique_ptr<OffscreenCameraHandle>
+	open_offscreen_camera(const std::string &camera_name, std::chrono::nanoseconds cadence, rendering::PlaneMask planes);
+	/// Records `transform`; a repeated child frame replaces the earlier entry. The flavor publishes the full set.
+	void register_static_tf(const StaticTransform &transform);
+
+protected:
+	/// Called after each registration with the full recorded set and the transform just registered, serialized.
+	virtual void PublishStaticTransforms(const std::vector<StaticTransform> &transforms,
+	                                     const StaticTransform &registered) = 0;
+
+private:
+	std::string name_;
+	std::string server_namespace_;
+	middleware::MiddlewareCore &core_;
+	PluginControlApi control_api_;
+	SensorHub &sensors_;
+	rendering::OffscreenHost *offscreen_;
+
+	std::mutex static_tf_mutex_;
+	std::vector<StaticTransform> static_tfs_;
+};
+
+} // namespace mujoco_ros

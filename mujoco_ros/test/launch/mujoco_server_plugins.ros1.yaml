@@ -1,0 +1,3 @@
+MujocoPlugins:
+  - type: mujoco_ros/TestPlugin
+    report_control: true

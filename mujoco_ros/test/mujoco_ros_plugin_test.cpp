@@ -319,7 +319,7 @@ TEST_F(BaseEnvFixture, DueRosDemandRunsPluginRenderCallbackAndPublishesCapture)
 #endif
 }
 
-TEST_F(BaseEnvFixture, PluginReadsNewOffscreenLeaseFromLastStage)
+TEST_F(BaseEnvFixture, PluginOffscreenCameraWithoutHostFailsLoud)
 {
 	nh->setParam("no_render", false);
 	nh->setParam("unpause", false);
@@ -331,26 +331,11 @@ TEST_F(BaseEnvFixture, PluginReadsNewOffscreenLeaseFromLastStage)
 	env_ptr = std::make_unique<MujocoEnvTestWrapper>(nh.get());
 	env_ptr->StartWithXML(testing::get_test_model_path("camera_world.xml"));
 	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
-	auto *offscreen = env_ptr->getCameraPublicationTransport();
-	if (!offscreen->ActiveRenderCore()) {
-		GTEST_SKIP() << "offscreen RenderCore is unavailable for this backend";
-	}
 
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) {
-		plugin->saw_lease.store(false);
-		plugin->capture_id.store(0);
-		plugin->simulation_time_ns.store(0);
-		plugin->second_take_empty.store(false);
-		return true;
-	}));
+	// MujocoEnv publishes its own cameras and hands plugins no offscreen host: opening one must throw, not fall back.
+	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->offscreen_open_failed.load(); }));
 	ASSERT_TRUE(env_ptr->step(2));
-
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->saw_lease.load(); }));
-	EXPECT_GT(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->capture_id.load(); }), 0U);
-	EXPECT_GT(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->simulation_time_ns.load(); }), 0);
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->second_take_empty.load(); }));
-	EXPECT_FALSE(
-	    WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->test_cam_geom_group_2_enabled.load(); }));
+	EXPECT_FALSE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->saw_lease.load(); }));
 
 	env_ptr->shutdown();
 }
@@ -825,7 +810,9 @@ TEST_F(BaseEnvFixture, RosPluginAdapterFactoryMissingTypeAndUnknownTypeBecomeFai
 	    << " reset=" << env_ptr->isResetRequested() << " status=" << env_ptr->GetOperationalStatus();
 	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
 
-	plugin_utils::RosPluginAdapterFactory factory(env_ptr.get());
+	ros_two::RosServerContext context(*env_ptr, env_ptr->GetExecutorPtr(), env_ptr->middleware_core(),
+	                                  env_ptr->sensors(), nullptr);
+	plugin_utils::RosPluginAdapterFactory factory(context);
 	const auto adapters = factory.CreateAdapters();
 	ASSERT_EQ(adapters.size(), 2u);
 

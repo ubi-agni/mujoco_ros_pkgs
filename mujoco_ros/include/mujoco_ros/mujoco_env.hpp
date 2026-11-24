@@ -79,6 +79,7 @@
 
 #include <mujoco_ros/ros_one/ros_api.hpp>
 #include <mujoco_ros/ros_one/middleware_ports.hpp>
+#include <mujoco_ros/ros_one/server_context.hpp>
 
 #include <dynamic_reconfigure/server.h>
 #include <mujoco_ros/SimParamsConfig.h>
@@ -94,6 +95,7 @@ using TransformStamped = geometry_msgs::TransformStamped;
 
 #include <mujoco_ros/ros_two/ros_api.hpp>
 #include <mujoco_ros/ros_two/middleware_ports.hpp>
+#include <mujoco_ros/ros_two/server_context.hpp>
 
 using TransformStamped = geometry_msgs::msg::TransformStamped;
 
@@ -127,6 +129,10 @@ using TransformStamped = geometry_msgs::msg::TransformStamped;
 #endif
 
 namespace mujoco_ros {
+
+namespace detail {
+class EnvServerContext;
+} // namespace detail
 
 /**
  * @brief Log handler routing MuJoCo log messages to the MJR_* logging macros.
@@ -320,6 +326,7 @@ public:
 	// Friend declaration of RosAPI for access to private members
 	friend class RosAPI;
 	friend class detail::EnvControlBackend;
+	friend class detail::EnvServerContext;
 	friend class Viewer;
 	friend class ConnectedViewersLease;
 	friend class OffscreenCameraConfig;
@@ -611,9 +618,15 @@ protected:
 		return batch_snapshot_assembly_count_.load(std::memory_order_relaxed);
 	}
 
-	// Declared before middleware_core_ (which hosts the Plugin Host) so it outlives plugins that unregister in
-	// their destructors. plugin_factory_ is flavor-private and also outlives the Core.
+	// Declared before middleware_core_ (which hosts the Plugin Host) so they outlive plugins that use them in
+	// their destructors. server_context_ is what plugins see (no offscreen host: MujocoEnv publishes its cameras
+	// itself); plugin_factory_ is flavor-private.
 	SensorHub sensor_hub_;
+#if MJR_ROS_VERSION == ROS_1
+	std::unique_ptr<ros_one::RosServerContext> server_context_;
+#else
+	std::unique_ptr<ros_two::RosServerContext> server_context_;
+#endif
 	std::unique_ptr<IPluginAdapterFactory> plugin_factory_;
 #if MJR_ROS_VERSION == ROS_1
 	XmlRpc::XmlRpcValue rpc_plugin_config_;

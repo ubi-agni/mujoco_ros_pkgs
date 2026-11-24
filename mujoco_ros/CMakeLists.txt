@@ -364,6 +364,7 @@ if (ROS_VERSION EQUAL "1")
     test/python/python_bindings_plugin_test.py
     test/python/description_converter_bindings_test.py
     test/python/mujoco_server_clock_test.py
+    test/python/mujoco_server_studio_test.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
   )
 

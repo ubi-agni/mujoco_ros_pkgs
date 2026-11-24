@@ -1,0 +1,46 @@
+#pragma once
+
+#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_ros/simulation_control_state.hpp>
+
+#include <string>
+#include <vector>
+
+namespace mujoco_ros {
+
+namespace middleware {
+class MiddlewareCore;
+} // namespace middleware
+
+/**
+ * The Simulation Control API and Runtime Options as plugins see them. Only requests that never wait for their effect,
+ * so every call is safe from inside a plugin callback on the physics thread. Pause, steps, reset and reload are taken
+ * up by the physics loop after the current step. Runtime Options reads and writes run under the physics lock, inline
+ * when the caller already is a physics callback, and follow the Loading Window rules.
+ *
+ * Plugin Host lifecycle and dispatch (rebind, quiesce, attach, dispatch, plugin access) are not reachable from here.
+ */
+class PluginControlApi
+{
+public:
+	explicit PluginControlApi(middleware::MiddlewareCore &core) : core_(core) {}
+
+	PluginControlApi(const PluginControlApi &)            = delete;
+	PluginControlApi &operator=(const PluginControlApi &) = delete;
+
+	SimulationControlSnapshot GetControlSnapshot() const;
+	/// Pausing requires the admin hash; false when it is rejected.
+	bool RequestPause(bool paused, const std::string &admin_hash = std::string());
+	/// Steps a paused simulation `num_steps` times; false when the request is not admitted.
+	bool RequestManualSteps(int num_steps);
+	void RequestReset();
+	void RequestReload();
+
+	RuntimeOptionsTransactionResult GetRuntimeOptions();
+	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);
+
+private:
+	middleware::MiddlewareCore &core_;
+};
+
+} // namespace mujoco_ros

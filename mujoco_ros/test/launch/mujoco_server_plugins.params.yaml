@@ -1,0 +1,9 @@
+/mujoco_server:
+  ros__parameters:
+    MujocoPlugins.names:
+      - test_plugin
+    MujocoPlugins.test_plugin.type: mujoco_ros/TestPlugin
+
+/mujoco_server/test_plugin:
+  ros__parameters:
+    report_control: true
