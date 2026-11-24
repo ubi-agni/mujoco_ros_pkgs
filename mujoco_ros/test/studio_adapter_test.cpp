@@ -224,6 +224,11 @@ struct DriveResult
 	int passive_wiped   = -1;
 	bool same_data      = false;
 
+	// Recompile requested through the adapter.
+	bool recompile_rebound         = false;
+	bool recompile_steps_continue  = false;
+	std::uint64_t generation_delta = 0;
+
 	// Failed Studio load.
 	bool failed_load_replaced_model = false;
 	bool options_after_failed_load  = false;
@@ -238,7 +243,8 @@ double SecondsSince(Clock::time_point start)
 }
 
 // Plays a middleware thread: only talks to the Core (and, for the abandoned-work check, its backend).
-DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::studio::StudioControlBackend &backend)
+DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::studio::StudioControlBackend &backend,
+                  mujoco_ros::studio::StudioAdapter &adapter)
 {
 	DriveResult r;
 	if (!WaitFor([] { return studio.port.load() != nullptr && plugin_counters.control >= kStepsBeforeDriving; })) {
@@ -322,6 +328,14 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	r.passive_checked = plugin_counters.passive_checked;
 	r.passive_wiped   = plugin_counters.passive_wiped;
 	r.same_data       = plugin_counters.data.load() != nullptr && plugin_counters.data.load() == studio.data.load();
+
+	// A requested recompile rebinds the plugins to a new Plugin Generation and stepping continues.
+	const auto generation_mark = core.plugin_generation().value();
+	adapter.RequestRecompile();
+	r.recompile_rebound        = WaitFor([&] { return core.plugin_generation().value() > generation_mark; });
+	r.generation_delta         = core.plugin_generation().value() - generation_mark;
+	steps_mark                 = studio.steps;
+	r.recompile_steps_continue = WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
 
 	// Studio fails to load a model: the Control API must keep answering within a bound, on the model Studio has now.
 	const int models_mark        = studio.models_loaded;
@@ -408,7 +422,7 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 
 	DriveResult result;
 	std::thread driver([&] {
-		result = Drive(core, backend);
+		result = Drive(core, backend, adapter);
 		// Studio's SDL window turns SIGINT into a regular quit, so LaunchStudio returns normally.
 		kill(getpid(), SIGINT);
 	});
@@ -467,6 +481,11 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.same_data);
 	EXPECT_GT(result.passive_checked, 0);
 	EXPECT_EQ(result.passive_wiped, 0);
+
+	EXPECT_TRUE(result.recompile_rebound);
+	EXPECT_EQ(result.generation_delta, 1u);
+	EXPECT_TRUE(result.recompile_steps_continue);
+	EXPECT_EQ(plugin_counters.out_of_order, 0);
 
 	// Studio replaces a failed load with its empty model; the Core follows it instead of a stale model and answers
 	// within a bound.

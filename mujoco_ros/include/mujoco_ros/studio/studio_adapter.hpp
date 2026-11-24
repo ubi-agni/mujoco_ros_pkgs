@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/rendering/offscreen_host.hpp>
@@ -7,6 +9,7 @@
 
 namespace mujoco::studio {
 struct ModelPlugin;
+struct SpecEditorPlugin;
 } // namespace mujoco::studio
 
 namespace mujoco_ros::studio {
@@ -14,7 +17,7 @@ namespace mujoco_ros::studio {
 /**
  * Attaches the Simulation Middleware Core to a Studio App that owns model, data and stepping.
  *
- * Registers one Studio ModelPlugin (and an empty SpecEditorPlugin) that, per physics update:
+ * Registers one Studio ModelPlugin (and a SpecEditorPlugin) that, per physics update:
  *   - post_model_loaded: quiesces plugins, starts a new Model Generation and binds it to the offscreen host,
  *   - do_update:         rebinds plugins once per Model Generation, drains the Control API into the sim control
  *                        port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
@@ -22,6 +25,10 @@ namespace mujoco_ros::studio {
  *                        Studio's mj_step (paused mj_forward calls do not dispatch),
  *   - post_step:         disarms them, publishes the new sim time, DispatchLastStage, submits the step to the
  *                        offscreen host (which may block until the previous render turn ends), then records the step.
+ * The SpecEditorPlugin is the recompile hook, not a second editor: stock SpecEditor edits go through Studio's own
+ * reload, which already ends in post_model_loaded. Only a recompile requested via RequestRecompile() runs
+ * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
+ * MiddlewareCore::AfterRecompile.
  *
  * Studio plugins are registered process-wide and cannot be unregistered, so only one adapter may exist per process.
  * The adapter owns the global mjcb_passive / mjcb_control while registered.
@@ -41,12 +48,19 @@ public:
 	/// For LauncherConfig::on_app_ready.
 	void AttachSimControl(mujoco::studio::SimControl &port);
 	void Shutdown();
+	/// Any thread: Studio recompiles its model in place on its next update.
+	void RequestRecompile() { recompile_requested_ = true; }
 
 private:
+	static bool PreCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec, const mjModel *model,
+	                       const mjData *data, const mjvCamera *camera);
+	static void PostCompile(mujoco::studio::SpecEditorPlugin *self, const mjSpec *spec, const mjModel *model,
+	                        mjData *data);
 	static void PostModelLoaded(mujoco::studio::ModelPlugin *self, const mjModel *model, const char *model_path);
 	static bool DoUpdate(mujoco::studio::ModelPlugin *self, mjModel *model, mjData *data);
 	static void PreStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
 	static void PostStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
+	void BindOffscreen(const mjModel &model);
 	static void PassiveInStep(const mjModel *model, mjData *data);
 	static void ControlInStep(const mjModel *model, mjData *data);
 
@@ -56,7 +70,8 @@ private:
 
 	// Physics lock held.
 	ModelGeneration model_generation_;
-	bool rebind_pending_                             = false;
+	bool rebind_pending_ = false;
+	std::atomic<bool> recompile_requested_{ false };
 	rendering::FrameStatusCode last_offscreen_error_ = rendering::FrameStatusCode::kOk;
 };
 

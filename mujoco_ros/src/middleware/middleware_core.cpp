@@ -332,6 +332,20 @@ PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *dat
 	return plugin_host_->LoadGeneration(model, data, model_generation, PluginGeneration(next));
 }
 
+void MiddlewareCore::PrepareRecompile() {}
+
+MiddlewareCore::AfterRecompileResult MiddlewareCore::AfterRecompile(mjModel *model, mjData *data,
+                                                                    ModelGeneration model_generation)
+{
+	if (model == nullptr) {
+		throw std::logic_error("MiddlewareCore: AfterRecompile needs the recompiled model");
+	}
+	AfterRecompileResult result;
+	result.plugins       = RebindPlugins(model, data, model_generation);
+	result.options_error = ApplyPendingRuntimeOptions(model->opt);
+	return result;
+}
+
 void MiddlewareCore::QuiescePlugins()
 {
 	if (plugin_host_) {

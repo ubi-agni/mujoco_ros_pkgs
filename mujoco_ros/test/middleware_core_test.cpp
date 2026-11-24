@@ -187,6 +187,35 @@ TEST(MiddlewareCore, RebindPluginsBumpsPluginGenerationAndDropsCrossGenerationSt
 	EXPECT_EQ(core.ReadyPluginCount(), 0u);
 }
 
+TEST(MiddlewareCore, AfterRecompileRebindsPluginsAndReappliesRuntimeOptions)
+{
+	FakeControlBackend backend;
+	CountingFactory factory;
+	MiddlewareCore core(backend);
+	core.AttachPluginFactory(factory);
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+	const auto before = core.plugin_generation().value();
+
+	mjModel model{};
+	mj_defaultOption(&model.opt);
+	RuntimeOptionsPatch patch;
+	patch.timestep = 0.004;
+	core.SetPendingRuntimeOptionsPatch(patch);
+
+	core.PrepareRecompile();
+	EXPECT_EQ(core.plugin_generation().value(), before) << "Prepare must not rebind";
+
+	const auto result = core.AfterRecompile(&model, nullptr, ModelGeneration(2));
+	EXPECT_EQ(result.plugins.generation.value(), before + 1);
+	EXPECT_EQ(core.plugin_generation().value(), before + 1);
+	EXPECT_EQ(core.plugin_model_generation().value(), 2u);
+	EXPECT_EQ(factory.live, 1);
+	EXPECT_FALSE(result.options_error.has_value());
+	EXPECT_DOUBLE_EQ(model.opt.timestep, 0.004);
+
+	EXPECT_THROW(core.AfterRecompile(nullptr, nullptr, ModelGeneration(3)), std::logic_error);
+}
+
 TEST(MiddlewareCore, PluginApiWithoutFactoryFailsLoud)
 {
 	FakeControlBackend backend;

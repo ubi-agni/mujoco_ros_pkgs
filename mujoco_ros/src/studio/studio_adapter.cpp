@@ -16,6 +16,11 @@ using mujoco::studio::SpecEditorPlugin;
 
 std::atomic<bool> registered{ false };
 
+StudioAdapter &Self(SpecEditorPlugin *plugin)
+{
+	return *static_cast<StudioAdapter *>(plugin->data);
+}
+
 // Set between pre_step and post_step on the stepping thread only, so the global MuJoCo callbacks dispatch for
 // Studio's mj_step but not for paused mj_forward calls or any other thread's MuJoCo work.
 thread_local StudioAdapter *stepping_adapter = nullptr;
@@ -50,10 +55,11 @@ StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBack
 	model_plugin.data              = this;
 	mujoco::studio::RegisterPlugin(model_plugin);
 
-	// Recompile hooks attach here; without callbacks Studio skips it.
 	SpecEditorPlugin spec_editor;
-	spec_editor.name = "mujoco_ros.spec_editor";
-	spec_editor.data = this;
+	spec_editor.name         = "mujoco_ros.spec_editor";
+	spec_editor.pre_compile  = &StudioAdapter::PreCompile;
+	spec_editor.post_compile = &StudioAdapter::PostCompile;
+	spec_editor.data         = this;
 	mujoco::studio::RegisterPlugin(spec_editor);
 }
 
@@ -93,13 +99,18 @@ void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel *model, con
 		adapter.offscreen_.Quiesce();
 		return;
 	}
+	adapter.BindOffscreen(*model);
+}
+
+void StudioAdapter::BindOffscreen(const mjModel &model)
+{
 	try {
-		const auto status = adapter.offscreen_.BindModel(*model, adapter.model_generation_);
+		const auto status = offscreen_.BindModel(model, model_generation_);
 		if (!status.ok()) {
-			adapter.backend_.ControlLogError("Offscreen cameras unavailable for this model: " + status.message);
+			backend_.ControlLogError("Offscreen cameras unavailable for this model: " + status.message);
 		}
 	} catch (const std::exception &e) {
-		adapter.backend_.ControlLogError(std::string("Offscreen cameras unavailable for this model: ") + e.what());
+		backend_.ControlLogError(std::string("Offscreen cameras unavailable for this model: ") + e.what());
 	}
 }
 
@@ -123,6 +134,40 @@ bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
 	}
 	adapter.backend_.Drain();
 	return false;
+}
+
+bool StudioAdapter::PreCompile(SpecEditorPlugin *self, mjSpec * /*spec*/, const mjModel * /*model*/,
+                               const mjData * /*data*/, const mjvCamera * /*camera*/)
+{
+	auto &adapter = Self(self);
+	if (!adapter.recompile_requested_.exchange(false)) {
+		return false;
+	}
+	StudioControlBackend::PhysicsScope scope;
+	adapter.core_.PrepareRecompile();
+	return true;
+}
+
+void StudioAdapter::PostCompile(SpecEditorPlugin *self, const mjSpec * /*spec*/, const mjModel *model, mjData *data)
+{
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self(self);
+	// The recompiled model keeps its address but its contents changed, so the old plugins must not run again.
+	adapter.core_.QuiescePlugins();
+	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
+	// A pending DoUpdate rebind would bind the same generation a second time.
+	adapter.rebind_pending_ = false;
+	adapter.BindOffscreen(*model);
+	// Studio hands the live, mutable model out as const here.
+	const auto result = adapter.core_.AfterRecompile(const_cast<mjModel *>(model), data, adapter.model_generation_);
+	for (const auto &failure : result.plugins.failures) {
+		adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
+		                                 "' failed: " + failure.error);
+	}
+	if (result.options_error) {
+		adapter.backend_.ControlLogError("Runtime Options rejected after recompile: " + result.options_error->message);
+	}
+	adapter.backend_.OnModelBound(const_cast<mjModel *>(model));
 }
 
 void StudioAdapter::PreStep(ModelPlugin *self, const mjModel * /*model*/, mjData * /*data*/)

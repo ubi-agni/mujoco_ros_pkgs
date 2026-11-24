@@ -105,6 +105,19 @@ public:
 	/// Rebind hook for a model generation change: new Plugin Generation, fresh plugins by name.
 	/// Throws std::logic_error when no factory is attached.
 	PluginLoadReport RebindPlugins(const mjModel *model, mjData *data, ModelGeneration model_generation);
+	/// Result of AfterRecompile: plugin load outcome and the Runtime Options re-apply outcome.
+	struct AfterRecompileResult
+	{
+		PluginLoadReport plugins;
+		std::optional<RuntimeOptionsError> options_error;
+	};
+	/// Called before a spec recompile. Nothing to persist yet: model-side runtime edits are not copied back into the
+	/// spec until a spec editing product needs them.
+	void PrepareRecompile();
+	/// Called with the recompiled model: new Plugin Generation (RebindPlugins) and Runtime Options re-apply.
+	/// `model_generation` must be newer than the one the plugins are bound to.
+	/// Throws std::logic_error without a Plugin Host or `model`.
+	AfterRecompileResult AfterRecompile(mjModel *model, mjData *data, ModelGeneration model_generation);
 	/// Destroys the active Plugin Generation. No-op without a Plugin Host.
 	void QuiescePlugins();
 	/// Invalidates outstanding PluginHandles (host teardown).
