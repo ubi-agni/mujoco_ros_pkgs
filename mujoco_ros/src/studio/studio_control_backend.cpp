@@ -1,0 +1,291 @@
+#include <mujoco_ros/studio/studio_control_backend.hpp>
+
+#include <studio/sim/sim_control.h>
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace mujoco_ros::studio {
+
+namespace {
+
+using PauseState = mujoco::studio::StepControl::PauseState;
+
+constexpr char kLogPrefix[] = "[mujoco_ros studio]";
+
+// Long enough for an in-flight physics update to finish; Studio skips physics updates entirely while e.g. a file
+// dialog is open, so waits must be bounded.
+constexpr auto kPhysicsTimeout = std::chrono::seconds(2);
+
+thread_local bool in_physics_callback = false;
+
+[[noreturn]] void ThrowUnsupported(const char *operation)
+{
+	throw std::logic_error(std::string(operation) + " is not supported by the Studio host yet");
+}
+
+} // namespace
+
+StudioControlBackend::StudioControlBackend(bool eval_mode) : eval_mode_(eval_mode) {}
+
+StudioControlBackend::PhysicsScope::PhysicsScope() : previous_(in_physics_callback)
+{
+	in_physics_callback = true;
+}
+
+StudioControlBackend::PhysicsScope::~PhysicsScope()
+{
+	in_physics_callback = previous_;
+}
+
+void StudioControlBackend::AttachSimControl(mujoco::studio::SimControl &port)
+{
+	port_.store(&port);
+}
+
+void StudioControlBackend::OnModelLoaded()
+{
+	model_.store(nullptr);
+	++admission_epoch_;
+	control_state_.SetLifecyclePhase(ModelLifecyclePhase::kLoading);
+	control_state_.CancelPendingSteps();
+	single_step_outstanding_ = false;
+}
+
+void StudioControlBackend::OnModelBound(mjModel *model)
+{
+	model_.store(model);
+	control_state_.PublishOperationalIdle();
+}
+
+void StudioControlBackend::Drain()
+{
+	mujoco::studio::SimControl *port = port_.load();
+	if (port == nullptr) {
+		return;
+	}
+	std::deque<Request> requests;
+	{
+		std::lock_guard<std::mutex> lock(queue_mutex_);
+		requests.swap(queue_);
+	}
+	for (auto &request : requests) {
+		request(*port);
+	}
+
+	// Only port-side changes (GUI, history scrub, divergence) are mirrored, so a pause requested through the Core
+	// but not yet drained is not overwritten by the stale port state.
+	const bool paused = port->GetPauseState() == PauseState::kNormalPaused;
+	if (port_paused_ != paused) {
+		port_paused_ = paused;
+		control_state_.SetPaused(paused);
+	}
+	if (paused && !single_step_outstanding_ && control_state_.HasPendingSteps()) {
+		port->RequestSingleStep();
+		single_step_outstanding_ = true;
+	}
+}
+
+void StudioControlBackend::OnStepCompleted()
+{
+	if (single_step_outstanding_) {
+		single_step_outstanding_ = false;
+		control_state_.RecordCompletedStep();
+	}
+}
+
+void StudioControlBackend::Close()
+{
+	std::deque<Request> abandoned;
+	{
+		std::lock_guard<std::mutex> lock(queue_mutex_);
+		closed_ = true;
+		abandoned.swap(queue_);
+	}
+	// Destroying unrun requests makes their waiters throw std::future_error (broken promise).
+	abandoned.clear();
+	model_.store(nullptr);
+	control_state_.RequestShutdown();
+}
+
+std::future<void> StudioControlBackend::Submit(std::function<void(mujoco::studio::SimControl &)> apply)
+{
+	Request request(std::move(apply));
+	auto done = request.get_future();
+	std::lock_guard<std::mutex> lock(queue_mutex_);
+	if (closed_) {
+		throw std::logic_error("Studio host has shut down");
+	}
+	queue_.push_back(std::move(request));
+	return done;
+}
+
+void StudioControlBackend::ControlWithPhysicsLock(const std::function<void()> &func)
+{
+	if (in_physics_callback) {
+		func();
+		return;
+	}
+	// Whoever flips `claimed` first decides: the physics thread runs func, or the timed-out caller abandons it.
+	// func may capture the caller's stack, so it must never run after the caller has returned.
+	auto claimed = std::make_shared<std::atomic<bool>>(false);
+	auto done    = Submit([claimed, &func](mujoco::studio::SimControl &) {
+      if (!claimed->exchange(true)) {
+         func();
+      }
+   });
+	if (done.wait_for(kPhysicsTimeout) != std::future_status::ready && !claimed->exchange(true)) {
+		throw std::runtime_error("Timed out waiting for the Studio physics thread");
+	}
+	done.get();
+}
+
+std::uint64_t StudioControlBackend::ControlAdmissionEpoch() const
+{
+	return admission_epoch_.load();
+}
+
+SimulationControlSnapshot StudioControlBackend::ControlSnapshot() const
+{
+	return control_state_.Snapshot();
+}
+
+mjOption *StudioControlBackend::ControlModelOption()
+{
+	mjModel *model = model_.load();
+	return model != nullptr ? &model->opt : nullptr;
+}
+
+bool StudioControlBackend::ControlHasModel() const
+{
+	return model_.load() != nullptr;
+}
+
+void StudioControlBackend::ControlNotifySettingsChanged()
+{
+	// The Studio GUI reads model options and pause state live every frame.
+}
+
+bool StudioControlBackend::ControlVerifyAdminHash(const std::string &hash)
+{
+	if (!eval_mode_) {
+		return true;
+	}
+	std::lock_guard<std::mutex> lock(admin_hash_mutex_);
+	return hash == admin_hash_;
+}
+
+void StudioControlBackend::ControlSetPaused(bool paused, bool /*notify_settings_changed*/)
+{
+	control_state_.SetPaused(paused);
+	Submit([this, paused](mujoco::studio::SimControl &port) {
+		port.SetPauseState(paused ? PauseState::kNormalPaused : PauseState::kUnpaused);
+		port_paused_ = paused;
+		control_state_.SetPaused(paused);
+	});
+}
+
+void StudioControlBackend::ControlSetAdminHash(const std::string &hash)
+{
+	std::lock_guard<std::mutex> lock(admin_hash_mutex_);
+	admin_hash_ = hash;
+}
+
+bool StudioControlBackend::ControlOnPhysicsThread() const
+{
+	return in_physics_callback;
+}
+
+bool StudioControlBackend::ControlWaitPhysicsQuiescent()
+{
+	// Requests drain in order, so once this one ran, every earlier pause has reached StepControl and Studio will
+	// not start another step.
+	return Submit([](mujoco::studio::SimControl &) {}).wait_for(kPhysicsTimeout) == std::future_status::ready;
+}
+
+bool StudioControlBackend::ControlAdmitManualSteps(int num_steps, ManualStepToken *token)
+{
+	const auto epoch = admission_epoch_.load();
+	if (!ControlHasModel()) {
+		ControlLogError("No model loaded. Cannot admit manual steps");
+		return false;
+	}
+	if (!control_state_.RequestSteps(num_steps, token)) {
+		return false;
+	}
+	// A model replacement between the check and the request must not carry steps over to the new model.
+	if (epoch != admission_epoch_.load()) {
+		control_state_.CancelPendingSteps(token != nullptr ? *token : 0);
+		ControlLogWarn("Model changed while admitting manual steps. Ignoring request");
+		return false;
+	}
+	return true;
+}
+
+ManualStepSnapshot StudioControlBackend::ControlManualStepSnapshot(ManualStepToken token) const
+{
+	return control_state_.GetManualStepSnapshot(token);
+}
+
+ManualStepSnapshot StudioControlBackend::ControlWaitManualStepUpdate(ManualStepToken token, int observed) const
+{
+	return control_state_.WaitForManualStepUpdate(token, observed);
+}
+
+bool StudioControlBackend::ControlCancelManualSteps(ManualStepToken token)
+{
+	// A single step already handed to Studio still runs; it is no longer counted.
+	return control_state_.CancelPendingSteps(token);
+}
+
+void StudioControlBackend::ControlAcknowledgeManualStep(ManualStepToken token)
+{
+	control_state_.AcknowledgeManualStep(token);
+}
+
+void StudioControlBackend::ControlRequestReset()
+{
+	ThrowUnsupported("Reset");
+}
+
+void StudioControlBackend::ControlRequestReload()
+{
+	ThrowUnsupported("Reload");
+}
+
+int StudioControlBackend::ControlOperationalStatus()
+{
+	ThrowUnsupported("Operational status");
+}
+
+std::size_t StudioControlBackend::ControlMaxModelStringLength() const
+{
+	ThrowUnsupported("Loading a model from string");
+}
+
+void StudioControlBackend::ControlQueueModelStringLoad(const std::string & /*model*/)
+{
+	ThrowUnsupported("Loading a model from string");
+}
+
+bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_sz*/)
+{
+	ThrowUnsupported("Model load result");
+}
+
+void StudioControlBackend::ControlLogDebug(const std::string & /*message*/) {}
+
+void StudioControlBackend::ControlLogWarn(const std::string &message)
+{
+	std::fprintf(stderr, "%s WARN: %s\n", kLogPrefix, message.c_str());
+}
+
+void StudioControlBackend::ControlLogError(const std::string &message)
+{
+	std::fprintf(stderr, "%s ERROR: %s\n", kLogPrefix, message.c_str());
+}
+
+} // namespace mujoco_ros::studio

@@ -1,0 +1,116 @@
+#pragma once
+
+#include <mujoco_ros/middleware/detail/i_control_backend.hpp>
+#include <mujoco_ros/simulation_control_state.hpp>
+
+#include <atomic>
+#include <deque>
+#include <future>
+#include <mutex>
+#include <optional>
+#include <string>
+
+namespace mujoco::studio {
+class SimControl;
+} // namespace mujoco::studio
+
+namespace mujoco_ros::studio {
+
+/**
+ * IControlBackend for a Studio-owned simulation.
+ *
+ * Studio's physics lock is private, so off-thread Control API calls enqueue work that the Studio adapter drains
+ * on the physics thread (ModelPlugin::do_update) into the sim control port. Pause and manual steps go through the
+ * same StepControl the Studio GUI edits; GUI pause changes are mirrored back into the control snapshot.
+ * Off-thread waits on the physics thread are bounded: ControlWithPhysicsLock throws std::runtime_error when Studio
+ * runs no physics update in time (the abandoned work is never run later).
+ *
+ * Model reset, reload and string loads are not available on the Studio host yet and throw std::logic_error.
+ */
+class StudioControlBackend : public middleware::IControlBackend
+{
+public:
+	/// `eval_mode` enables admin_hash checks for pause requests (see ControlSetAdminHash).
+	explicit StudioControlBackend(bool eval_mode);
+
+	// --- Studio adapter side ---
+	/// Main thread, from LauncherConfig::on_app_ready while physics may already run: store only.
+	void AttachSimControl(mujoco::studio::SimControl &port);
+	/// Physics lock held: a new model replaced the previous one, whose pointers are now dangling.
+	void OnModelLoaded();
+	/// Physics lock held: plugins are bound to `model`; the model is operational.
+	void OnModelBound(mjModel *model);
+	/// Physics lock held: applies queued requests through the port and mirrors GUI pause changes.
+	void Drain();
+	/// Physics lock held: one Studio step completed.
+	void OnStepCompleted();
+	/// After LaunchStudio returned: fails queued and future requests loudly.
+	void Close();
+
+	/// Marks the current thread as running inside a Studio ModelPlugin callback (physics lock held).
+	class PhysicsScope
+	{
+	public:
+		PhysicsScope();
+		~PhysicsScope();
+		PhysicsScope(const PhysicsScope &)            = delete;
+		PhysicsScope &operator=(const PhysicsScope &) = delete;
+
+	private:
+		bool previous_;
+	};
+
+	// --- IControlBackend ---
+	void ControlWithPhysicsLock(const std::function<void()> &func) override;
+	std::uint64_t ControlAdmissionEpoch() const override;
+	SimulationControlSnapshot ControlSnapshot() const override;
+	mjOption *ControlModelOption() override;
+	bool ControlHasModel() const override;
+	void ControlNotifySettingsChanged() override;
+	bool ControlVerifyAdminHash(const std::string &hash) override;
+	void ControlSetPaused(bool paused, bool notify_settings_changed) override;
+	void ControlSetAdminHash(const std::string &hash) override;
+	bool ControlOnPhysicsThread() const override;
+	bool ControlWaitPhysicsQuiescent() override;
+
+	bool ControlAdmitManualSteps(int num_steps, ManualStepToken *token) override;
+	ManualStepSnapshot ControlManualStepSnapshot(ManualStepToken token) const override;
+	ManualStepSnapshot ControlWaitManualStepUpdate(ManualStepToken token, int observed) const override;
+	bool ControlCancelManualSteps(ManualStepToken token) override;
+	void ControlAcknowledgeManualStep(ManualStepToken token) override;
+
+	void ControlRequestReset() override;
+	void ControlRequestReload() override;
+	int ControlOperationalStatus() override;
+	std::size_t ControlMaxModelStringLength() const override;
+	void ControlQueueModelStringLoad(const std::string &model) override;
+	bool ControlLoadResult(char *load_error, int error_sz) override;
+
+	void ControlLogDebug(const std::string &message) override;
+	void ControlLogWarn(const std::string &message) override;
+	void ControlLogError(const std::string &message) override;
+
+private:
+	using Request = std::packaged_task<void(mujoco::studio::SimControl &)>;
+
+	std::future<void> Submit(std::function<void(mujoco::studio::SimControl &)> apply);
+
+	const bool eval_mode_;
+	mutable std::mutex admin_hash_mutex_;
+	std::string admin_hash_;
+
+	std::atomic<mujoco::studio::SimControl *> port_{ nullptr };
+	std::atomic<mjModel *> model_{ nullptr };
+	std::atomic<std::uint64_t> admission_epoch_{ 0 };
+	SimulationControlState control_state_;
+
+	std::mutex queue_mutex_;
+	std::deque<Request> queue_;
+	bool closed_ = false;
+
+	// Physics lock held.
+	std::optional<bool> port_paused_;
+	bool single_step_outstanding_ = false;
+};
+
+} // namespace mujoco_ros::studio

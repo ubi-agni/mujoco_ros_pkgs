@@ -1,0 +1,146 @@
+#include <mujoco_ros/studio/studio_adapter.hpp>
+
+#include <studio/ux/plugin.h>
+
+#include <atomic>
+#include <stdexcept>
+
+namespace mujoco_ros::studio {
+
+namespace {
+
+using mujoco::studio::ModelPlugin;
+using mujoco::studio::SpecEditorPlugin;
+
+std::atomic<bool> registered{ false };
+
+// Set between pre_step and post_step on the stepping thread only, so the global MuJoCo callbacks dispatch for
+// Studio's mj_step but not for paused mj_forward calls or any other thread's MuJoCo work.
+thread_local StudioAdapter *stepping_adapter = nullptr;
+
+StudioAdapter &Self(ModelPlugin *plugin)
+{
+	return *static_cast<StudioAdapter *>(plugin->data);
+}
+
+} // namespace
+
+StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend)
+    : core_(core), backend_(backend)
+{
+	if (!core_.HasPluginHost()) {
+		throw std::logic_error("StudioAdapter: attach a plugin factory to the Middleware Core first");
+	}
+	if (mjcb_passive != nullptr || mjcb_control != nullptr) {
+		throw std::logic_error("StudioAdapter: mjcb_passive/mjcb_control are already installed by someone else");
+	}
+	if (registered.exchange(true)) {
+		throw std::logic_error("StudioAdapter: only one adapter may be registered with Studio per process");
+	}
+
+	ModelPlugin model_plugin;
+	model_plugin.name              = "mujoco_ros.middleware";
+	model_plugin.post_model_loaded = &StudioAdapter::PostModelLoaded;
+	model_plugin.do_update         = &StudioAdapter::DoUpdate;
+	model_plugin.pre_step          = &StudioAdapter::PreStep;
+	model_plugin.post_step         = &StudioAdapter::PostStep;
+	model_plugin.data              = this;
+	mujoco::studio::RegisterPlugin(model_plugin);
+
+	// Recompile hooks attach here; without callbacks Studio skips it.
+	SpecEditorPlugin spec_editor;
+	spec_editor.name = "mujoco_ros.spec_editor";
+	spec_editor.data = this;
+	mujoco::studio::RegisterPlugin(spec_editor);
+}
+
+StudioAdapter::~StudioAdapter()
+{
+	Shutdown();
+}
+
+void StudioAdapter::AttachSimControl(mujoco::studio::SimControl &port)
+{
+	backend_.AttachSimControl(port);
+}
+
+void StudioAdapter::Shutdown()
+{
+	if (mjcb_passive == &StudioAdapter::PassiveInStep) {
+		mjcb_passive = nullptr;
+	}
+	if (mjcb_control == &StudioAdapter::ControlInStep) {
+		mjcb_control = nullptr;
+	}
+	backend_.Close();
+	core_.QuiescePlugins();
+}
+
+void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel * /*model*/, const char * /*model_path*/)
+{
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self(self);
+	// Studio has already freed the previous model; its plugins must not run again.
+	adapter.core_.QuiescePlugins();
+	adapter.backend_.OnModelLoaded();
+	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
+	adapter.rebind_pending_   = true;
+}
+
+bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
+{
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self(self);
+	// post_model_loaded has no mjData, so plugins bind on the first update of a Model Generation, before its first
+	// step.
+	if (adapter.rebind_pending_) {
+		adapter.rebind_pending_ = false;
+		const auto report       = adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
+		for (const auto &failure : report.failures) {
+			adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
+			                                 "' failed: " + failure.error);
+		}
+		if (const auto error = adapter.core_.ApplyPendingRuntimeOptions(model->opt)) {
+			adapter.backend_.ControlLogError("Startup Runtime Options rejected: " + error->message);
+		}
+		adapter.backend_.OnModelBound(model);
+	}
+	adapter.backend_.Drain();
+	return false;
+}
+
+void StudioAdapter::PreStep(ModelPlugin *self, const mjModel * /*model*/, mjData * /*data*/)
+{
+	// Passive and Control run inside mj_step (after passive forces, before actuation), so plugins see current
+	// derived state and their qfrc_passive additions are not recomputed away.
+	mjcb_passive     = &StudioAdapter::PassiveInStep;
+	mjcb_control     = &StudioAdapter::ControlInStep;
+	stepping_adapter = &Self(self);
+}
+
+void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *data)
+{
+	stepping_adapter = nullptr;
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self(self);
+	adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
+	adapter.backend_.OnStepCompleted();
+}
+
+void StudioAdapter::PassiveInStep(const mjModel *model, mjData *data)
+{
+	if (stepping_adapter != nullptr) {
+		StudioControlBackend::PhysicsScope scope;
+		stepping_adapter->core_.DispatchPassive(stepping_adapter->model_generation_, model, data);
+	}
+}
+
+void StudioAdapter::ControlInStep(const mjModel *model, mjData *data)
+{
+	if (stepping_adapter != nullptr) {
+		StudioControlBackend::PhysicsScope scope;
+		stepping_adapter->core_.DispatchControl(stepping_adapter->model_generation_, model, data);
+	}
+}
+
+} // namespace mujoco_ros::studio

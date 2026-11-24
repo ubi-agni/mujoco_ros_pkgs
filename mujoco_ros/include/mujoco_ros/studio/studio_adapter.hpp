@@ -1,0 +1,57 @@
+#pragma once
+
+#include <mujoco_ros/generation.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/studio/studio_control_backend.hpp>
+
+namespace mujoco::studio {
+struct ModelPlugin;
+} // namespace mujoco::studio
+
+namespace mujoco_ros::studio {
+
+/**
+ * Attaches the Simulation Middleware Core to a Studio App that owns model, data and stepping.
+ *
+ * Registers one Studio ModelPlugin (and an empty SpecEditorPlugin) that, per physics update:
+ *   - post_model_loaded: quiesces plugins and starts a new Model Generation,
+ *   - do_update:         rebinds plugins once per Model Generation, drains the Control API into the sim control
+ *                        port, and returns false so Studio keeps stepping (pause and pacing stay with Studio),
+ *   - pre_step:          arms mjcb_passive / mjcb_control, which dispatch DispatchPassive / DispatchControl inside
+ *                        Studio's mj_step (paused mj_forward calls do not dispatch),
+ *   - post_step:         disarms them, DispatchLastStage, then records the completed step.
+ *
+ * Studio plugins are registered process-wide and cannot be unregistered, so only one adapter may exist per process.
+ * The adapter owns the global mjcb_passive / mjcb_control while registered.
+ * The Core needs a plugin factory attached before construction. Call Shutdown() after LaunchStudio returns.
+ */
+class StudioAdapter
+{
+public:
+	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend);
+	~StudioAdapter();
+
+	StudioAdapter(const StudioAdapter &)            = delete;
+	StudioAdapter &operator=(const StudioAdapter &) = delete;
+
+	/// For LauncherConfig::on_app_ready.
+	void AttachSimControl(mujoco::studio::SimControl &port);
+	void Shutdown();
+
+private:
+	static void PostModelLoaded(mujoco::studio::ModelPlugin *self, const mjModel *model, const char *model_path);
+	static bool DoUpdate(mujoco::studio::ModelPlugin *self, mjModel *model, mjData *data);
+	static void PreStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
+	static void PostStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
+	static void PassiveInStep(const mjModel *model, mjData *data);
+	static void ControlInStep(const mjModel *model, mjData *data);
+
+	middleware::MiddlewareCore &core_;
+	StudioControlBackend &backend_;
+
+	// Physics lock held.
+	ModelGeneration model_generation_;
+	bool rebind_pending_ = false;
+};
+
+} // namespace mujoco_ros::studio

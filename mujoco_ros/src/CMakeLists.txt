@@ -238,4 +238,19 @@ if(MJR_WITH_STUDIO)
       project_option
       project_warning
   )
+
+  # Attaches the Middleware Core to a Studio-owned simulation.
+  add_library(mujoco_ros_studio_adapter OBJECT
+    studio/studio_adapter.cpp
+    studio/studio_control_backend.cpp
+  )
+  set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(mujoco_ros_studio_adapter
+    PUBLIC
+      mujoco_ros_middleware
+      mujoco::studio
+    PRIVATE
+      project_option
+      project_warning
+  )
 endif()

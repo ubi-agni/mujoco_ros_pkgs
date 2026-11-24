@@ -347,6 +347,25 @@ if(MJR_WITH_STUDIO)
     target_link_libraries(studio_sim_control_test mujoco::studio project_option)
   endif()
 
+  if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+    target_link_libraries(studio_adapter_test gtest_main)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+  endif()
+  if(TARGET studio_adapter_test)
+    target_sources(studio_adapter_test PRIVATE
+      $<TARGET_OBJECTS:mujoco_ros_middleware>
+      $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+      ../src/runtime_options.cpp
+    )
+    target_compile_definitions(studio_adapter_test PRIVATE
+      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    )
+    target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
+  endif()
+
   add_test(NAME studio_host_smoke
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio_host_smoke_test.sh
       $<TARGET_FILE:mujoco_studio_host> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml 20
