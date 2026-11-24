@@ -24,6 +24,8 @@ and use the upstream API.
    a failed load (`App::SetLoadError`), which an embedding executable cannot tell
    apart from an intended empty scene; `App::load_failed()` exposes the
    distinction.
+4. `0004` — Headless graphics modes create the SDL window with
+   `SDL_WINDOW_HIDDEN`, so local test runs do not pop up or steal focus.
 
 ## Install
 
