@@ -36,8 +36,9 @@ namespace mujoco_ros::studio {
  * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
  * MiddlewareCore::AfterRecompile.
  *
- * Studio plugins are registered process-wide and cannot be unregistered, so only one adapter may exist per process.
- * The adapter owns the global mjcb_passive / mjcb_control while registered.
+ * Studio plugins are registered process-wide and cannot be unregistered, so they are registered once and dispatch to
+ * the one adapter that exists at a time; sequential adapters (sequential servers) are fine.
+ * The adapter owns the global mjcb_passive / mjcb_control while it exists.
  * The Core needs its ports and a plugin factory attached before construction. Call Shutdown() after LaunchStudio
  * returns.
  */
@@ -59,6 +60,7 @@ public:
 	void RequestRecompile() { recompile_requested_ = true; }
 
 private:
+	static void RegisterWithStudio();
 	static bool PreCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec, const mjModel *model,
 	                       const mjData *data, const mjvCamera *camera);
 	static void PostCompile(mujoco::studio::SpecEditorPlugin *self, const mjSpec *spec, const mjModel *model,

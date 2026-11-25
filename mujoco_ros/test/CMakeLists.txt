@@ -487,6 +487,20 @@ if(MJR_WITH_STUDIO)
   endif()
 
   if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+    target_link_libraries(studio_server_embed_test gtest_main)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+  endif()
+  if(TARGET studio_server_embed_test)
+    target_compile_definitions(studio_server_embed_test PRIVATE
+      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    )
+    target_link_libraries(studio_server_embed_test mujoco_ros_studio project_option)
+  endif()
+
+  if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
     target_link_libraries(initial_load_test gtest_main)
   elseif(ROS_VERSION EQUAL 2)

@@ -4,6 +4,7 @@
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/runtime_options.hpp>
 
 #include <functional>
 #include <memory>
@@ -21,9 +22,31 @@ class OffscreenHost;
 
 namespace mujoco_ros::studio {
 
+class StudioControlBackend;
+
 /// Builds the server's plugin factory from what its ServerContext needs. Called once, before Studio starts.
 using PluginFactoryBuilder = std::function<std::unique_ptr<IPluginAdapterFactory>(middleware::MiddlewareCore &core,
                                                                                   rendering::OffscreenHost &offscreen)>;
+
+/// What an embedding process may drive while the server runs. Valid from StudioServerOptions::on_ready until
+/// StudioServerOptions::on_quitting returns.
+class StudioServerHandle
+{
+public:
+	StudioServerHandle(middleware::MiddlewareCore &core, StudioControlBackend &backend) : core_(core), backend_(backend)
+	{
+	}
+	middleware::MiddlewareCore &core() const { return core_; }
+	/// Studio's own speed setting, which the Core does not cover. Studio snaps it to its GUI presets, so the
+	/// effective factor is in (0, 1]. Throws std::invalid_argument outside (0, 1], std::runtime_error when Studio's
+	/// physics thread does not apply it in time.
+	void SetRealTimeFactor(double rt_factor);
+	double RealTimeFactor() const;
+
+private:
+	middleware::MiddlewareCore &core_;
+	StudioControlBackend &backend_;
+};
 
 struct StudioServerOptions
 {
@@ -47,11 +70,25 @@ struct StudioServerOptions
 	PluginFactoryBuilder plugin_factory;
 	/// Prefix of the server's own log lines.
 	std::string log_prefix = "[mujoco_server]";
+	/// Startup Runtime Options patch, applied to the initial model before its first step.
+	std::optional<RuntimeOptionsPatch> runtime_options;
+
+	// Embedding: the server runs inside a larger process, e.g. on a worker thread of a Python interpreter. Studio's
+	// main thread is the thread that calls RunStudioServer; all three hooks run on it.
+	/// Polled every Studio frame once ready; true quits Studio like closing its window.
+	std::function<bool()> quit_requested;
+	/// Once the initial model is loaded. Not called when the initial load fails.
+	std::function<void(StudioServerHandle &)> on_ready;
+	/// After Studio's main loop exited, before the handle becomes invalid. Called only after on_ready.
+	std::function<void()> on_quitting;
+	/// False leaves SIGINT/SIGTERM to the embedding process; it stops Studio through quit_requested.
+	bool handle_signals = true;
 };
 
 /**
  * Runs a Simulation Server: Studio owns model, data and stepping, and the Simulation Middleware Core is attached
- * through the Studio adapter. Blocks until Studio quits (window closed, SIGINT or SIGTERM).
+ * through the Studio adapter. Blocks until Studio quits (window closed, quit_requested, or SIGINT/SIGTERM while
+ * handle_signals is set). Only one server may run per process at a time; sequential servers are fine.
  *
  * Prints "<log_prefix> ready" once the initial model is loaded. A paused start also publishes sim time 0 then.
  * Returns non-zero, without "ready", when the initial load fails; nothing falls back to an empty scene.

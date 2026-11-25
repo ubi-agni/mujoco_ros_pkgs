@@ -3,7 +3,10 @@
 #include <studio/ux/plugin.h>
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -14,21 +17,25 @@ namespace {
 using mujoco::studio::ModelPlugin;
 using mujoco::studio::SpecEditorPlugin;
 
-std::atomic<bool> registered{ false };
+// Studio cannot unregister plugins, so they are registered once per process and dispatch to the adapter of the
+// server that is running.
+std::once_flag registered;
+std::atomic<StudioAdapter *> active{ nullptr };
 
-StudioAdapter &Self(SpecEditorPlugin *plugin)
+// Studio runs plugins only inside RunStudioServer, while its adapter exists.
+StudioAdapter &Self()
 {
-	return *static_cast<StudioAdapter *>(plugin->data);
+	StudioAdapter *adapter = active.load();
+	if (adapter == nullptr) {
+		std::fprintf(stderr, "[mujoco_ros studio] Studio ran a mujoco_ros plugin without an attached adapter\n");
+		std::abort();
+	}
+	return *adapter;
 }
 
 // Set between pre_step and post_step on the stepping thread only, so the global MuJoCo callbacks dispatch for
 // Studio's mj_step but not for paused mj_forward calls or any other thread's MuJoCo work.
 thread_local StudioAdapter *stepping_adapter = nullptr;
-
-StudioAdapter &Self(ModelPlugin *plugin)
-{
-	return *static_cast<StudioAdapter *>(plugin->data);
-}
 
 } // namespace
 
@@ -42,10 +49,15 @@ StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBack
 	if (mjcb_passive != nullptr || mjcb_control != nullptr) {
 		throw std::logic_error("StudioAdapter: mjcb_passive/mjcb_control are already installed by someone else");
 	}
-	if (registered.exchange(true)) {
-		throw std::logic_error("StudioAdapter: only one adapter may be registered with Studio per process");
+	StudioAdapter *expected = nullptr;
+	if (!active.compare_exchange_strong(expected, this)) {
+		throw std::logic_error("StudioAdapter: only one adapter may be attached to Studio at a time");
 	}
+	std::call_once(registered, &StudioAdapter::RegisterWithStudio);
+}
 
+void StudioAdapter::RegisterWithStudio()
+{
 	ModelPlugin model_plugin;
 	model_plugin.name              = "mujoco_ros.middleware";
 	model_plugin.post_model_loaded = &StudioAdapter::PostModelLoaded;
@@ -53,20 +65,19 @@ StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBack
 	model_plugin.pre_step          = &StudioAdapter::PreStep;
 	model_plugin.post_step         = &StudioAdapter::PostStep;
 	model_plugin.post_reset        = &StudioAdapter::PostReset;
-	model_plugin.data              = this;
 	mujoco::studio::RegisterPlugin(model_plugin);
 
 	SpecEditorPlugin spec_editor;
 	spec_editor.name         = "mujoco_ros.spec_editor";
 	spec_editor.pre_compile  = &StudioAdapter::PreCompile;
 	spec_editor.post_compile = &StudioAdapter::PostCompile;
-	spec_editor.data         = this;
 	mujoco::studio::RegisterPlugin(spec_editor);
 }
 
 StudioAdapter::~StudioAdapter()
 {
 	Shutdown();
+	active.store(nullptr);
 }
 
 void StudioAdapter::AttachSimControl(mujoco::studio::SimControl &port)
@@ -86,10 +97,10 @@ void StudioAdapter::Shutdown()
 	core_.QuiescePlugins();
 }
 
-void StudioAdapter::PostModelLoaded(ModelPlugin *self, const mjModel *model, const char * /*model_path*/)
+void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model, const char * /*model_path*/)
 {
 	StudioControlBackend::PhysicsScope scope;
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	// Studio has already freed the previous model; its plugins must not run again.
 	adapter.core_.QuiescePlugins();
 	adapter.backend_.OnModelLoaded();
@@ -115,10 +126,10 @@ void StudioAdapter::BindOffscreen(const mjModel &model)
 	}
 }
 
-bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
+bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *data)
 {
 	StudioControlBackend::PhysicsScope scope;
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	// post_model_loaded has no mjData, so plugins bind on the first update of a Model Generation, before its first
 	// step.
 	if (adapter.rebind_pending_) {
@@ -139,10 +150,10 @@ bool StudioAdapter::DoUpdate(ModelPlugin *self, mjModel *model, mjData *data)
 	return false;
 }
 
-bool StudioAdapter::PreCompile(SpecEditorPlugin *self, mjSpec * /*spec*/, const mjModel * /*model*/,
+bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec * /*spec*/, const mjModel * /*model*/,
                                const mjData * /*data*/, const mjvCamera * /*camera*/)
 {
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	if (!adapter.recompile_requested_.exchange(false)) {
 		return false;
 	}
@@ -151,10 +162,11 @@ bool StudioAdapter::PreCompile(SpecEditorPlugin *self, mjSpec * /*spec*/, const 
 	return true;
 }
 
-void StudioAdapter::PostCompile(SpecEditorPlugin *self, const mjSpec * /*spec*/, const mjModel *model, mjData *data)
+void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*spec*/, const mjModel *model,
+                                mjData *data)
 {
 	StudioControlBackend::PhysicsScope scope;
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	// The recompiled model keeps its address but its contents changed, so the old plugins must not run again.
 	adapter.core_.QuiescePlugins();
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
@@ -173,9 +185,9 @@ void StudioAdapter::PostCompile(SpecEditorPlugin *self, const mjSpec * /*spec*/,
 	adapter.backend_.OnModelBound(const_cast<mjModel *>(model));
 }
 
-void StudioAdapter::PreStep(ModelPlugin *self, const mjModel *model, mjData *data)
+void StudioAdapter::PreStep(ModelPlugin * /*self*/, const mjModel *model, mjData *data)
 {
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	// Another ModelPlugin's do_update may have changed the state after ours.
 	adapter.time_policy_.OnUpdate(*model, *data);
 	// Passive and Control run inside mj_step (after passive forces, before actuation), so plugins see current
@@ -185,11 +197,11 @@ void StudioAdapter::PreStep(ModelPlugin *self, const mjModel *model, mjData *dat
 	stepping_adapter = &adapter;
 }
 
-void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *data)
+void StudioAdapter::PostStep(ModelPlugin * /*self*/, const mjModel *model, mjData *data)
 {
 	stepping_adapter = nullptr;
 	StudioControlBackend::PhysicsScope scope;
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	// Passive and Control catch the reset of a diverged step first. MuJoCo skips both callbacks when springs,
 	// dampers and actuation are disabled; then only this catches it.
 	if (adapter.time_policy_.OnStep(*data)) {
@@ -204,10 +216,10 @@ void StudioAdapter::PostStep(ModelPlugin *self, const mjModel *model, mjData *da
 	adapter.backend_.OnStepCompleted();
 }
 
-void StudioAdapter::PostReset(ModelPlugin *self, const mjModel * /*model*/, mjData *data)
+void StudioAdapter::PostReset(ModelPlugin * /*self*/, const mjModel * /*model*/, mjData *data)
 {
 	StudioControlBackend::PhysicsScope scope;
-	auto &adapter = Self(self);
+	auto &adapter = Self();
 	adapter.time_policy_.OnReset(*data);
 	adapter.core_.ResetPlugins(adapter.model_generation_);
 }

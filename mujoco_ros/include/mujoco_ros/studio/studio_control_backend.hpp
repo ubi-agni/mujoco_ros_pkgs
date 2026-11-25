@@ -47,6 +47,14 @@ public:
 	/// After LaunchStudio returned: fails queued and future requests loudly.
 	void Close();
 
+	// --- Embedding process side (StudioServerHandle) ---
+	/// Off-thread: Studio speed as a fraction of real time, snapped to Studio's GUI presets. Throws
+	/// std::invalid_argument outside (0, 1], std::runtime_error when no physics update applies it in time (it is
+	/// then never applied).
+	void SetRealTimeFactor(double rt_factor);
+	/// Effective factor as of the last physics update, including GUI changes.
+	double RealTimeFactor() const;
+
 	/// Marks the current thread as running inside a Studio ModelPlugin callback (physics lock held).
 	class PhysicsScope
 	{
@@ -104,6 +112,7 @@ private:
 	std::atomic<mujoco::studio::SimControl *> port_{ nullptr };
 	std::atomic<mjModel *> model_{ nullptr };
 	std::atomic<std::uint64_t> admission_epoch_{ 0 };
+	std::atomic<double> real_time_factor_{ 1.0 };
 	SimulationControlState control_state_;
 
 	std::mutex queue_mutex_;

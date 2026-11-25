@@ -38,6 +38,10 @@ and use the upstream API.
    model does not call it; `post_model_loaded` covers that. Embedders keep
    state derived from `mjData`, such as the published sim time, consistent
    with the reset there.
+8. `0008` — `LauncherConfig::quit_requested` is polled every frame of the main
+   loop; true quits like closing the window. `handle_signals = false` sets
+   `SDL_HINT_NO_SIGNAL_HANDLERS`, so SDL leaves SIGINT/SIGTERM to the embedding
+   process (e.g. a Python interpreter running Studio on a worker thread).
 
 ## Install
 

@@ -40,6 +40,16 @@ struct TempFile
 
 } // namespace
 
+void StudioServerHandle::SetRealTimeFactor(double rt_factor)
+{
+	backend_.SetRealTimeFactor(rt_factor);
+}
+
+double StudioServerHandle::RealTimeFactor() const
+{
+	return backend_.RealTimeFactor();
+}
+
 int RunStudioServer(const StudioServerOptions &options)
 {
 	if (options.config_source == nullptr || options.time_publisher == nullptr) {
@@ -76,6 +86,9 @@ int RunStudioServer(const StudioServerOptions &options)
 	middleware::MiddlewareCore core(backend);
 	core.AttachPorts(*options.config_source, *options.time_publisher);
 	core.SetAdminHash(options.admin_hash);
+	if (options.runtime_options) {
+		core.SetPendingRuntimeOptionsPatch(*options.runtime_options);
+	}
 	factory = options.plugin_factory ? options.plugin_factory(core, offscreen) : std::make_unique<NoPluginFactory>();
 	if (!factory) {
 		throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
@@ -87,9 +100,13 @@ int RunStudioServer(const StudioServerOptions &options)
 		core.SetPaused(*options.start_paused, false);
 	}
 
+	StudioServerHandle handle(core, backend);
+	bool ready = false;
 	mujoco::studio::LauncherConfig config;
 	config.gfx_mode       = options.gfx_mode;
 	config.model_file     = load.model_file;
+	config.handle_signals = options.handle_signals;
+	config.quit_requested = options.quit_requested;
 	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
 	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
       // A paused start never steps, so nothing else would announce the loaded model's time.
@@ -98,14 +115,25 @@ int RunStudioServer(const StudioServerOptions &options)
       }
       std::printf("%s ready (%s)\n", prefix, load.model_file.empty() ? "empty scene" : load.model_file.c_str());
       std::fflush(stdout);
+      ready = true;
+      if (options.on_ready) {
+         options.on_ready(handle);
+      }
 	};
-	// Studio joins its physics thread after this; a physics step blocked on a render turn must wake first.
-	config.on_app_quitting = [&offscreen] { offscreen.Shutdown(); };
+	config.on_app_quitting = [&] {
+		// Studio joins its physics thread after this; a physics step blocked on a render turn must wake first.
+		offscreen.Shutdown();
+		if (ready && options.on_quitting) {
+			options.on_quitting();
+		}
+	};
 
-	// Studio's SDL window turns SIGINT/SIGTERM into a clean quit, but only installs its handlers
-	// when the signals have default disposition. Shells start background jobs with SIGINT ignored.
-	std::signal(SIGINT, SIG_DFL);
-	std::signal(SIGTERM, SIG_DFL);
+	if (options.handle_signals) {
+		// Studio's SDL window turns SIGINT/SIGTERM into a clean quit, but only installs its handlers
+		// when the signals have default disposition. Shells start background jobs with SIGINT ignored.
+		std::signal(SIGINT, SIG_DFL);
+		std::signal(SIGTERM, SIG_DFL);
+	}
 
 	char arg0[]  = "mujoco_server";
 	char *args[] = { arg0, nullptr };

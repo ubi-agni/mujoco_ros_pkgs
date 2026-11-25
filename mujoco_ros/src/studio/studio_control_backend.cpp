@@ -3,6 +3,7 @@
 #include <studio/sim/sim_control.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
@@ -75,6 +76,7 @@ void StudioControlBackend::Drain()
 	for (auto &request : requests) {
 		request(*port);
 	}
+	real_time_factor_.store(port->GetSpeed() / 100.0);
 
 	// Only port-side changes (GUI, history scrub, divergence) are mirrored, so a pause requested through the Core
 	// but not yet drained is not overwritten by the stale port state.
@@ -141,6 +143,38 @@ void StudioControlBackend::ControlWithPhysicsLock(const std::function<void()> &f
 		throw std::runtime_error("Timed out waiting for the Studio physics thread");
 	}
 	done.get();
+}
+
+void StudioControlBackend::SetRealTimeFactor(double rt_factor)
+{
+	if (!(rt_factor > 0.0 && rt_factor <= 1.0)) {
+		throw std::invalid_argument("Real-time factor must be in (0, 1], got " + std::to_string(rt_factor));
+	}
+	auto claimed = std::make_shared<std::atomic<bool>>(false);
+	auto done    = Submit([this, claimed, rt_factor](mujoco::studio::SimControl &port) {
+      if (claimed->exchange(true)) {
+         return;
+      }
+      // Studio snaps to its GUI presets; a caller must never run at a factor it did not ask for.
+      const float previous = port.GetSpeed();
+      port.SetSpeed(static_cast<float>(rt_factor * 100.0));
+      const double applied = port.GetSpeed() / 100.0;
+      if (std::abs(applied - rt_factor) > 1e-4 * rt_factor) {
+         port.SetSpeed(previous);
+         throw std::invalid_argument("Real-time factor " + std::to_string(rt_factor) +
+			                               " is not a Studio speed preset; the nearest preset is " + std::to_string(applied));
+      }
+      real_time_factor_.store(applied);
+   });
+	if (done.wait_for(kPhysicsTimeout) != std::future_status::ready && !claimed->exchange(true)) {
+		throw std::runtime_error("Timed out waiting for the Studio physics thread to apply the real-time factor");
+	}
+	done.get();
+}
+
+double StudioControlBackend::RealTimeFactor() const
+{
+	return real_time_factor_.load();
 }
 
 std::uint64_t StudioControlBackend::ControlAdmissionEpoch() const
