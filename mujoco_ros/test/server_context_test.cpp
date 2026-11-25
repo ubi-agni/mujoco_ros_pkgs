@@ -195,14 +195,79 @@ TEST(ServerContext, ControlApiQueuesRequestsWithTheCoreRules)
 	backend.admit_steps = true;
 	EXPECT_TRUE(control.RequestManualSteps(3));
 	EXPECT_EQ(backend.admitted_steps, 3);
-	control.RequestReset();
-	control.RequestReload();
+	EXPECT_TRUE(control.RequestReset());
+	EXPECT_TRUE(control.RequestReload());
 	EXPECT_EQ(backend.reset_requests, 1);
 	EXPECT_EQ(backend.reload_requests, 1);
 
 	EXPECT_TRUE(control.GetRuntimeOptions().ok());
 	backend.lifecycle = ModelLifecyclePhase::kLoading;
 	EXPECT_FALSE(control.ApplyRuntimeOptions({}).ok()) << "the Loading Window still rejects option writes";
+}
+
+class ResetRequestingAdapter final : public IPluginAdapter
+{
+public:
+	ResetRequestingAdapter(ServerContext &context, std::vector<bool> &results) : context_(context), results_(results) {}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override { return true; }
+	void Control(const mjModel *, mjData *) override
+	{
+		results_.push_back(context_.control_api().RequestReset());
+		results_.push_back(context_.control_api().RequestReload());
+	}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	ServerContext &context_;
+	std::vector<bool> &results_;
+	std::string name_ = "resetter";
+	std::string type_ = "test/ResetRequester";
+};
+
+class ResetRequestingFactory final : public IPluginAdapterFactory
+{
+public:
+	ResetRequestingFactory(ServerContext &context, std::vector<bool> &results) : context_(context), results_(results) {}
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<ResetRequestingAdapter>(context_, results_));
+		return adapters;
+	}
+
+private:
+	ServerContext &context_;
+	std::vector<bool> &results_;
+};
+
+TEST(ServerContext, ResetAndReloadFromAPluginCallbackFailOnAHostWithoutThem)
+{
+	FakeControlBackend backend;
+	backend.reject_reset_reload = true;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	std::vector<bool> results;
+	ResetRequestingFactory factory(context, results);
+	core.AttachPluginFactory(factory);
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+
+	EXPECT_NO_THROW(core.DispatchControl(ModelGeneration(1), nullptr, nullptr))
+	    << "an unsupported request must not unwind through mj_step";
+	EXPECT_EQ(results, (std::vector<bool>{ false, false }));
+	EXPECT_EQ(backend.errors.size(), 2u) << "each rejected request is logged";
+	EXPECT_EQ(core.ReadyPluginCount(), 1u) << "the requesting plugin stays loaded";
+	EXPECT_TRUE(core.PluginDiagnostics().empty());
+	core.QuiescePlugins();
 }
 
 TEST(ServerContext, OpenCameraWithoutHostFailsLoud)

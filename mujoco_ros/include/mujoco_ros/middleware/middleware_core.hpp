@@ -80,8 +80,9 @@ public:
 	bool CancelManualSteps(ManualStepToken token = 0);
 	void AcknowledgeManualStep(ManualStepToken token);
 	void Reset();
-	void RequestReset();
-	void RequestReload();
+	/// False, with an error log, when the host does not support the request (its backend throws std::logic_error).
+	bool RequestReset();
+	bool RequestReload();
 	bool LoadModelFromString(const std::string &model, char *load_error = nullptr, int error_sz = 0);
 
 	// --- Runtime Options ---

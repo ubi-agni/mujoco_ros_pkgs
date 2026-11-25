@@ -177,14 +177,28 @@ void MiddlewareCore::AcknowledgeManualStep(ManualStepToken token)
 	Backend().ControlAcknowledgeManualStep(token);
 }
 
-void MiddlewareCore::RequestReset()
+bool MiddlewareCore::RequestReset()
 {
-	Backend().ControlRequestReset();
+	auto &backend = Backend();
+	try {
+		backend.ControlRequestReset();
+	} catch (const std::logic_error &e) {
+		backend.ControlLogError(std::string("Reset request rejected: ") + e.what());
+		return false;
+	}
+	return true;
 }
 
-void MiddlewareCore::RequestReload()
+bool MiddlewareCore::RequestReload()
 {
-	Backend().ControlRequestReload();
+	auto &backend = Backend();
+	try {
+		backend.ControlRequestReload();
+	} catch (const std::logic_error &e) {
+		backend.ControlLogError(std::string("Reload request rejected: ") + e.what());
+		return false;
+	}
+	return true;
 }
 
 void MiddlewareCore::Reset()

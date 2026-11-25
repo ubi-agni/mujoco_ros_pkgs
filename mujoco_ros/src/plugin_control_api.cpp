@@ -19,14 +19,14 @@ bool PluginControlApi::RequestManualSteps(int num_steps)
 	return core_.RequestManualSteps(num_steps);
 }
 
-void PluginControlApi::RequestReset()
+bool PluginControlApi::RequestReset()
 {
-	core_.RequestReset();
+	return core_.RequestReset();
 }
 
-void PluginControlApi::RequestReload()
+bool PluginControlApi::RequestReload()
 {
-	core_.RequestReload();
+	return core_.RequestReload();
 }
 
 RuntimeOptionsTransactionResult PluginControlApi::GetRuntimeOptions()

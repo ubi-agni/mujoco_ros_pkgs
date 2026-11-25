@@ -606,4 +606,19 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.step_after_failed_load);
 }
 
+// Reset and reload are not wired on the Studio host yet; callers (plugins through PluginControlApi)
+// get a refusal, not an exception.
+TEST(StudioAdapter, PluginResetAndReloadRequestsAreRefusedWithoutThrowing)
+{
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+
+	bool accepted = true;
+	EXPECT_NO_THROW(accepted = core.RequestReset());
+	EXPECT_FALSE(accepted);
+	accepted = true;
+	EXPECT_NO_THROW(accepted = core.RequestReload());
+	EXPECT_FALSE(accepted);
+}
+
 } // namespace

@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -64,15 +65,27 @@ public:
 	ManualStepSnapshot ControlWaitManualStepUpdate(ManualStepToken, int) const override { return {}; }
 	bool ControlCancelManualSteps(ManualStepToken) override { return false; }
 	void ControlAcknowledgeManualStep(ManualStepToken) override {}
-	void ControlRequestReset() override { ++reset_requests; }
-	void ControlRequestReload() override { ++reload_requests; }
+	void ControlRequestReset() override
+	{
+		if (reject_reset_reload) {
+			throw std::logic_error("Reset is not supported by this host");
+		}
+		++reset_requests;
+	}
+	void ControlRequestReload() override
+	{
+		if (reject_reset_reload) {
+			throw std::logic_error("Reload is not supported by this host");
+		}
+		++reload_requests;
+	}
 	int ControlOperationalStatus() override { return 0; }
 	std::size_t ControlMaxModelStringLength() const override { return 10; }
 	void ControlQueueModelStringLoad(const std::string &) override {}
 	bool ControlLoadResult(char *, int) override { return true; }
 	void ControlLogDebug(const std::string &) override {}
 	void ControlLogWarn(const std::string &) override {}
-	void ControlLogError(const std::string &) override {}
+	void ControlLogError(const std::string &message) override { errors.push_back(message); }
 
 	ModelLifecyclePhase lifecycle = ModelLifecyclePhase::kOperational;
 	bool has_model                = true;
@@ -85,6 +98,9 @@ public:
 	int admitted_steps            = 0;
 	int reset_requests            = 0;
 	int reload_requests           = 0;
+	// Throws std::logic_error from reset/reload, as the Studio host does.
+	bool reject_reset_reload = false;
+	std::vector<std::string> errors;
 	mjOption option;
 };
 

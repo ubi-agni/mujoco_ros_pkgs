@@ -14,9 +14,13 @@ class MiddlewareCore;
 
 /**
  * The Simulation Control API and Runtime Options as plugins see them. Only requests that never wait for their effect,
- * so every call is safe from inside a plugin callback on the physics thread. Pause, steps, reset and reload are taken
- * up by the physics loop after the current step. Runtime Options reads and writes run under the physics lock, inline
- * when the caller already is a physics callback, and follow the Loading Window rules.
+ * so every call is safe from inside a plugin callback on the physics thread, and none throws for a request the host
+ * does not support. Pause and steps are taken up by the physics loop after the current step. Runtime Options reads
+ * and writes run under the physics lock, inline when the caller already is a physics callback, and follow the Loading
+ * Window rules.
+ *
+ * Reset and reload are not wired on the Studio host yet: there RequestReset() and
+ * RequestReload() log an error and return false, and nothing is queued.
  *
  * Plugin Host lifecycle and dispatch (rebind, quiesce, attach, dispatch, plugin access) are not reachable from here.
  */
@@ -33,8 +37,10 @@ public:
 	bool RequestPause(bool paused, const std::string &admin_hash = std::string());
 	/// Steps a paused simulation `num_steps` times; false when the request is not admitted.
 	bool RequestManualSteps(int num_steps);
-	void RequestReset();
-	void RequestReload();
+	/// Queues a reset; false when the host rejects it (always on the Studio host, see above).
+	bool RequestReset();
+	/// Queues a model reload; false when the host rejects it (always on the Studio host, see above).
+	bool RequestReload();
 
 	RuntimeOptionsTransactionResult GetRuntimeOptions();
 	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);
