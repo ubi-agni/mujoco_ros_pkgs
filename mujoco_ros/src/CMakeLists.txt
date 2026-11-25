@@ -1,4 +1,4 @@
-# Viewer
+# PNG codec of the test-only legacy viewer (test_env/).
 add_library(lodepng OBJECT
   ../third_party/lodepng/lodepng.cpp
 )
@@ -8,30 +8,6 @@ target_include_directories(lodepng SYSTEM PRIVATE
 )
 target_link_libraries(lodepng PRIVATE project_option)
 add_library(mujoco_ros::lodepng ALIAS lodepng)
-
-if(WITH_GUI STREQUAL "ON")
-  add_library(platform_ui_adapter OBJECT
-    $<TARGET_OBJECTS:lodepng>
-    glfw_adapter.cc
-    platform_ui_adapter.cc
-  )
-  set_property(TARGET platform_ui_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(platform_ui_adapter PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
-    ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
-  )
-  target_link_libraries(platform_ui_adapter
-    PUBLIC
-      mujoco::mujoco
-      ${GLFW}
-    PRIVATE
-      mujoco_ros::lodepng
-      project_option
-      project_warning
-  )
-  add_library(mujoco_ros::platform_ui_adapter ALIAS platform_ui_adapter)
-endif()
 
 # Simulation Middleware Core: internal library (object files folded into mujoco_ros).
 add_library(mujoco_ros_middleware OBJECT
@@ -49,28 +25,14 @@ target_link_libraries(mujoco_ros_middleware PRIVATE project_option project_warni
 
 if(ROS_VERSION EQUAL "1")
   set(MJR_SOURCE_FILES
-    mujoco_env.cpp
-    ros_one/ros_api.cpp
-    ros_one/parameter_interface.cpp
     ros_one/plugin_utils.cpp
     ros_one/server_context.cpp
     ros_one/camera_stream_sink.cpp
-    physics.cpp
     runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
-    interface.cpp
-    loading.cpp
-    threading.cpp
-    offscreen_camera.cpp
-    offscreen_camera_config.cpp
-    offscreen_rendering.cpp
-    viewer.cpp
-    viewer_branding.cpp
-    viewer_connection_state.cpp
-    viewer_sync_policy.cpp
     extended_params.cpp
     description_converter.cpp
     description_bundle.cpp
@@ -80,28 +42,14 @@ if(ROS_VERSION EQUAL "1")
   )
 else()
   set(MJR_SOURCE_FILES
-    mujoco_env.cpp
-    ros_two/ros_api.cpp
-    ros_two/parameter_interface.cpp
     ros_two/plugin_utils.cpp
     ros_two/server_context.cpp
     ros_two/camera_stream_sink.cpp
-    physics.cpp
     runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
-    interface.cpp
-    loading.cpp
-    threading.cpp
-    offscreen_camera.cpp
-    offscreen_camera_config.cpp
-    offscreen_rendering.cpp
-    viewer.cpp
-    viewer_branding.cpp
-    viewer_connection_state.cpp
-    viewer_sync_policy.cpp
     extended_params.cpp
     description_converter.cpp
     description_bundle.cpp
@@ -111,26 +59,10 @@ else()
   )
 endif()
 
-if(WITH_GUI STREQUAL "ON")
-  if(NOT _MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "GLFW")
-    list(APPEND MJR_SOURCE_FILES glfw_dispatch.cc)
-    list(APPEND MJR_SOURCE_FILES rendering/glfw_library.cpp)
-  endif()
-endif()
-
 add_library(${PROJECT_NAME} SHARED
-  $<TARGET_OBJECTS:lodepng>
   $<TARGET_OBJECTS:mujoco_ros_middleware>
   ${MJR_SOURCE_FILES}
 )
-
-if(WITH_GUI STREQUAL "ON")
-  target_sources(${PROJECT_NAME} PRIVATE $<TARGET_OBJECTS:platform_ui_adapter>)
-endif()
-
-if(WITH_GUI STREQUAL "ON")
-  target_compile_definitions(${PROJECT_NAME} PUBLIC GLFW=1)
-endif()
 if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
   target_compile_definitions(${PROJECT_NAME} PUBLIC MJR_BUILD_TESTING=1)
 endif()
@@ -138,7 +70,6 @@ endif()
 target_include_directories(${PROJECT_NAME}
   PUBLIC
     ${mujoco_include_DIRS}
-    ${GLFW_INCLUDE_DIRS}
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${GENERATED_HEADERS_DIR}>
     $<INSTALL_INTERFACE:include>
@@ -150,15 +81,7 @@ target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC
 
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/cgltf
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/lodepng
 )
-
-# libGL.so must precede OSMesa on the link line. OSMesa exports gl*; if it
-# loads first, GLFW's context cannot satisfy MuJoCo gladLoadGL.
-if(WITH_GUI STREQUAL "ON")
-  target_link_libraries(${PROJECT_NAME} PUBLIC
-    "-Wl,--no-as-needed" "${MJR_LIBGL}" "-Wl,--as-needed")
-endif()
 target_link_libraries(${PROJECT_NAME}
   PUBLIC
    mujoco::mujoco
@@ -202,10 +125,6 @@ else()
       sensor_msgs
       std_srvs
   )
-endif()
-
-if(WITH_GUI STREQUAL "ON")
-  target_link_libraries(${PROJECT_NAME} PRIVATE mujoco_ros::platform_ui_adapter)
 endif()
 
 if(MJR_WITH_STUDIO)

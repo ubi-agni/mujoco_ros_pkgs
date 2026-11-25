@@ -283,7 +283,7 @@ MujocoEnv::MujocoEnv(const std::string &admin_hash /* = std::string()*/, bool py
 	nh_                  = std::make_shared<ros::NodeHandle>("~");
 	ros_api_             = std::make_unique<RosAPI>(nh_, this);
 	config_source_port_  = std::make_unique<ros_one::RosConfigSource>(*nh_);
-	time_publisher_port_ = std::make_unique<ros_one::RosTimePublisher>(*ros_api_);
+	time_publisher_port_ = std::make_unique<RosTimePublisher>(*ros_api_);
 	middleware_core_->AttachPorts(*config_source_port_, *time_publisher_port_);
 	server_context_ = std::make_unique<detail::EnvServerContext>(*this, *nh_, *middleware_core_);
 	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(*server_context_);
@@ -340,7 +340,7 @@ MujocoEnv::MujocoEnv(rclcpp::Executor::SharedPtr executor, const std::string &ad
 
 	ros_api_             = std::make_unique<RosAPI>(this);
 	config_source_port_  = std::make_unique<ros_two::RosConfigSource>(*this);
-	time_publisher_port_ = std::make_unique<ros_two::RosTimePublisher>(*ros_api_);
+	time_publisher_port_ = std::make_unique<RosTimePublisher>(*ros_api_);
 	middleware_core_->AttachPorts(*config_source_port_, *time_publisher_port_);
 	server_context_ = std::make_unique<detail::EnvServerContext>(*this, executor_, *middleware_core_);
 	plugin_factory_ = std::make_unique<plugin_utils::RosPluginAdapterFactory>(*server_context_);

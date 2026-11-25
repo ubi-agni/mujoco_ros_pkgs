@@ -110,16 +110,4 @@ class MujocoPlugin;
  */
 using MujocoPluginPtr = std::unique_ptr<MujocoPlugin>;
 
-// MujocoEnvironment
-class MujocoEnv;
-
-/**
- * @def MujocoEnvPtr
- * @brief ptr to MujocoEnv
- */
-using MujocoEnvPtr = MujocoEnv *;
-
-// Viewer
-class Viewer;
-
 } // namespace mujoco_ros

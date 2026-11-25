@@ -84,6 +84,11 @@ namespace roscpp = rclcpp;
 
 #include <atomic>
 
+namespace mujoco_ros {
+class MujocoEnv;
+class Viewer;
+} // namespace mujoco_ros
+
 namespace mujoco_ros::rendering {
 
 struct CameraTransportBootstrap

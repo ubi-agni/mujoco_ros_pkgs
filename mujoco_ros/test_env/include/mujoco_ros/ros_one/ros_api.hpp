@@ -68,16 +68,20 @@
 #include <mujoco_ros_msgs/PluginStats.h>
 #include <mujoco_ros_msgs/GetPluginStats.h>
 
+#include <mujoco_ros/middleware/i_time_publisher.hpp>
+
 #include <dynamic_reconfigure/server.h>
 #include <mujoco_ros/SimParamsConfig.h>
 #include <boost/thread/recursive_mutex.hpp>
 
 namespace mujoco_ros {
 
+class MujocoEnv;
+
 class RosAPI
 {
 public:
-	RosAPI(std::shared_ptr<ros::NodeHandle> &nh, MujocoEnvPtr env_ptr);
+	RosAPI(std::shared_ptr<ros::NodeHandle> &nh, MujocoEnv *env_ptr);
 	~RosAPI();
 
 	void SetupServices();
@@ -92,7 +96,7 @@ public:
 
 private:
 	std::shared_ptr<ros::NodeHandle> nh_;
-	MujocoEnvPtr env_ptr_;
+	MujocoEnv *env_ptr_;
 	ros::Publisher clock_pub_;
 	// The timer callback uses these two; they must outlive the timer (members are destroyed in reverse order).
 	std::mutex sim_time_mutex_;
@@ -139,6 +143,17 @@ private:
 
 	std::vector<ros::ServiceServer> service_servers_;
 	std::unique_ptr<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>> action_step_;
+};
+
+/// ITimePublisher port of the test-only MujocoEnv: delegates to the RosAPI /clock publish path.
+class RosTimePublisher final : public middleware::ITimePublisher
+{
+public:
+	explicit RosTimePublisher(RosAPI &api) : api_(api) {}
+	void PublishSimTime(mjtNum sim_time) override { api_.PublishSimTime(sim_time); }
+
+private:
+	RosAPI &api_;
 };
 
 } // namespace mujoco_ros

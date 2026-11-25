@@ -21,6 +21,17 @@ if(NOT TARGET mujoco::mujoco)
   )
 endif()
 
+# The test-only MujocoEnv owner exists only when mujoco_ros was built with tests. It is never part of the
+# package libraries: downstream test suites link mujoco_ros::mujoco_ros_test_env explicitly.
+if(EXISTS "@CATKIN_DEVEL_PREFIX@/lib/libmujoco_ros_test_env.so" AND NOT TARGET mujoco_ros::mujoco_ros_test_env)
+  add_library(mujoco_ros::mujoco_ros_test_env SHARED IMPORTED)
+  set_target_properties(mujoco_ros::mujoco_ros_test_env PROPERTIES
+    IMPORTED_LOCATION "@CATKIN_DEVEL_PREFIX@/lib/libmujoco_ros_test_env.so"
+    INTERFACE_INCLUDE_DIRECTORIES "@PROJECT_SOURCE_DIR@/test_env/include"
+    INTERFACE_COMPILE_DEFINITIONS "MJR_BUILD_TESTING=1"
+  )
+endif()
+
 set(mujoco_FOUND TRUE)
 set(mujoco_INCLUDE_DIRS "${_MUJOCO_ROS_PREFIX}/include")
 set(mujoco_LIBRARIES mujoco::mujoco)

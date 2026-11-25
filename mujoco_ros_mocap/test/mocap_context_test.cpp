@@ -23,6 +23,10 @@
 #include <string>
 #include <type_traits>
 
+namespace mujoco_ros {
+class MujocoEnv;
+} // namespace mujoco_ros
+
 namespace {
 
 template <typename T, typename = void>

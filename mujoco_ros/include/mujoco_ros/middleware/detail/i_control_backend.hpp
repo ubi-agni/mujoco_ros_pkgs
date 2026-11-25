@@ -12,14 +12,14 @@
 namespace mujoco_ros::middleware {
 
 /**
- * INTERNAL host-side collaboration interface between MujocoEnv and MiddlewareCore.
+ * INTERNAL host-side collaboration interface between the physics host (the Studio backend) and MiddlewareCore.
  *
  * NOT a flavor port: the only flavor outbound ports are IConfigSource and ITimePublisher. ROS adapters
  * must never implement or depend on this interface; they call MiddlewareCore. It exists so the Core can
- * host the Simulation Control API rules without linking MujocoEnv.
+ * host the Simulation Control API rules without linking the physics owner.
  *
  * The Core owns the decision rules (Loading Window, admin_hash, step admission checks, Runtime Options
- * epoch). The host (MujocoEnv) owns the mechanics: physics lock, control state, model and queues.
+ * epoch). The host owns the mechanics: physics lock, control state, model and queues.
  * Physics step ownership stays on the host.
  */
 class IControlBackend

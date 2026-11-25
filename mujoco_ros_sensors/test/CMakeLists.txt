@@ -1,5 +1,11 @@
 find_package(Eigen3 REQUIRED)
 find_package(mujoco_ros_testing_utils REQUIRED)
+# These suites drive the plugins through the test-only MujocoEnv owner of mujoco_ros.
+if(NOT TARGET mujoco_ros::mujoco_ros_test_env)
+  message(FATAL_ERROR
+    "mujoco_ros::mujoco_ros_test_env is missing: build mujoco_ros with tests to install its test-only MujocoEnv")
+endif()
+
 
 if(ROS_VERSION EQUAL 1)
   find_package(rostest REQUIRED)
@@ -16,6 +22,7 @@ if(ROS_VERSION EQUAL 1)
 
   target_link_libraries(mujoco_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_test_env
     ${catkin_LIBRARIES}
     Eigen3::Eigen
   )
@@ -32,6 +39,7 @@ if(ROS_VERSION EQUAL 1)
 
   target_link_libraries(mujoco_compound_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_test_env
     ${catkin_LIBRARIES}
   )
 
@@ -93,6 +101,7 @@ elseif(ROS_VERSION EQUAL 2)
 
   target_link_libraries(mujoco_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_test_env
     Eigen3::Eigen
   )
 
@@ -112,6 +121,7 @@ elseif(ROS_VERSION EQUAL 2)
 
   target_link_libraries(mujoco_compound_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_test_env
   )
 
   ament_target_dependencies(mujoco_compound_sensors_test

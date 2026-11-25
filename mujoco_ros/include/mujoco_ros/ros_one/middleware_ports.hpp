@@ -1,8 +1,6 @@
 #pragma once
 
 #include <mujoco_ros/middleware/i_config_source.hpp>
-#include <mujoco_ros/middleware/i_time_publisher.hpp>
-#include <mujoco_ros/ros_one/ros_api.hpp>
 
 #include <ros/ros.h>
 
@@ -12,7 +10,7 @@
 
 namespace mujoco_ros::ros_one {
 
-/// ROS 1 flavor adapter for the IConfigSource port: reads the private-namespace params MujocoEnv already uses.
+/// ROS 1 flavor adapter for the IConfigSource port: reads the server private-namespace params.
 /// Flavor-private; the Core only sees the port.
 class RosConfigSource final : public middleware::IConfigSource
 {
@@ -40,17 +38,6 @@ private:
 	}
 
 	ros::NodeHandle &nh_;
-};
-
-/// ROS 1 flavor adapter for the ITimePublisher port: delegates to the existing /clock publish path.
-class RosTimePublisher final : public middleware::ITimePublisher
-{
-public:
-	explicit RosTimePublisher(RosAPI &api) : api_(api) {}
-	void PublishSimTime(mjtNum sim_time) override { api_.PublishSimTime(sim_time); }
-
-private:
-	RosAPI &api_;
 };
 
 } // namespace mujoco_ros::ros_one

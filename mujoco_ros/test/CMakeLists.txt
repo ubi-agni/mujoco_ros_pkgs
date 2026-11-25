@@ -41,6 +41,7 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     )
     target_include_directories(${TEST_NAME} PRIVATE
       ${PROJECT_SOURCE_DIR}/include
+      ${PROJECT_SOURCE_DIR}/test_env/include
       ${GENERATED_HEADERS_DIR}
       ${mujoco_include_DIRS}
     )
@@ -102,18 +103,18 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       )
     elseif(TEST_NAME STREQUAL "viewer_sync_policy_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/viewer_sync_policy.cpp)
+      target_sources(${TEST_NAME} PRIVATE ../test_env/src/viewer_sync_policy.cpp)
     elseif(TEST_NAME STREQUAL "viewer_pending_physics_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
     elseif(TEST_NAME STREQUAL "viewer_connection_state_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/viewer_connection_state.cpp)
+      target_sources(${TEST_NAME} PRIVATE ../test_env/src/viewer_connection_state.cpp)
     elseif(TEST_NAME STREQUAL "viewer_geom_defaults_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
     elseif(TEST_NAME STREQUAL "viewer_branding_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE
-        ../src/viewer_branding.cpp
+        ../test_env/src/viewer_branding.cpp
         $<TARGET_OBJECTS:lodepng>
       )
       target_include_directories(${TEST_NAME} SYSTEM PRIVATE
@@ -338,6 +339,32 @@ add_test(NAME render_backend_config_contract
 )
 set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
 
+add_test(NAME studio_bindings_config_contract
+  COMMAND ${CMAKE_COMMAND} -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${PROJECT_SOURCE_DIR}/cmake/studio_bindings_config_test.cmake
+)
+set_tests_properties(studio_bindings_config_contract PROPERTIES TIMEOUT 60)
+
+set(MJR_PRODUCTION_BINARIES $<TARGET_FILE:${PROJECT_NAME}> $<TARGET_FILE:mujoco_ros_render_core>)
+if(MJR_WITH_STUDIO)
+  list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:mujoco_ros_studio> $<TARGET_FILE:mujoco_server>)
+endif()
+if(TARGET pymujoco_ros)
+  list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:pymujoco_ros>)
+endif()
+add_test(NAME production_has_no_mujoco_env_owner
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit.sh
+    ${PROJECT_SOURCE_DIR}/include/mujoco_ros ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
+    ${MJR_PRODUCTION_BINARIES}
+)
+set_tests_properties(production_has_no_mujoco_env_owner PROPERTIES TIMEOUT 30)
+add_test(NAME production_owner_audit_detects_owners
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit_selftest.sh
+    ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit.sh ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
+    $<TARGET_FILE:mujoco_ros_test_env>
+)
+set_tests_properties(production_owner_audit_detects_owners PROPERTIES TIMEOUT 30)
+
 # Studio needs an X display even in opengl_headless mode. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
 if(MJR_WITH_STUDIO)
@@ -530,27 +557,28 @@ if(WITH_GUI STREQUAL "ON")
   if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(glfw_visible_gui_test
       glfw_visible_gui_test.cpp
-      ../src/glfw_adapter.cc
+      ../test_env/src/glfw_adapter.cc
       ../src/rendering/glfw_library.cpp
       ../src/glfw_dispatch.cc
-      ../src/platform_ui_adapter.cc
-      ../src/viewer_branding.cpp
+      ../test_env/src/platform_ui_adapter.cc
+      ../test_env/src/viewer_branding.cpp
       $<TARGET_OBJECTS:lodepng>
     )
   elseif(ROS_VERSION EQUAL 2)
     ament_add_gtest(glfw_visible_gui_test
       glfw_visible_gui_test.cpp
-      ../src/glfw_adapter.cc
+      ../test_env/src/glfw_adapter.cc
       ../src/rendering/glfw_library.cpp
       ../src/glfw_dispatch.cc
-      ../src/platform_ui_adapter.cc
-      ../src/viewer_branding.cpp
+      ../test_env/src/platform_ui_adapter.cc
+      ../test_env/src/viewer_branding.cpp
       $<TARGET_OBJECTS:lodepng>
     )
   endif()
   if(TARGET glfw_visible_gui_test)
     target_include_directories(glfw_visible_gui_test PRIVATE
       ${PROJECT_SOURCE_DIR}/include
+      ${PROJECT_SOURCE_DIR}/test_env/include
       ${GENERATED_HEADERS_DIR}
       ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
     )
@@ -580,23 +608,24 @@ if(WITH_GUI STREQUAL "ON")
     if(ROS_VERSION EQUAL 1)
       catkin_add_gtest(glfw_offscreen_viewer_race_test
         glfw_offscreen_viewer_race_test.cpp
-        ../src/glfw_adapter.cc
-        ../src/platform_ui_adapter.cc
-        ../src/viewer_branding.cpp
+        ../test_env/src/glfw_adapter.cc
+        ../test_env/src/platform_ui_adapter.cc
+        ../test_env/src/viewer_branding.cpp
         $<TARGET_OBJECTS:lodepng>
       )
     elseif(ROS_VERSION EQUAL 2)
       ament_add_gtest(glfw_offscreen_viewer_race_test
         glfw_offscreen_viewer_race_test.cpp
-        ../src/glfw_adapter.cc
-        ../src/platform_ui_adapter.cc
-        ../src/viewer_branding.cpp
+        ../test_env/src/glfw_adapter.cc
+        ../test_env/src/platform_ui_adapter.cc
+        ../test_env/src/viewer_branding.cpp
         $<TARGET_OBJECTS:lodepng>
       )
     endif()
     if(TARGET glfw_offscreen_viewer_race_test)
       target_include_directories(glfw_offscreen_viewer_race_test PRIVATE
         ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/test_env/include
         ${GENERATED_HEADERS_DIR}
         ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
       )
@@ -623,25 +652,26 @@ if(WITH_GUI STREQUAL "ON")
   if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(glfw_adapter_failure_test
       glfw_adapter_failure_test.cpp
-      ../src/glfw_adapter.cc
+      ../test_env/src/glfw_adapter.cc
       ../src/rendering/glfw_library.cpp
-      ../src/platform_ui_adapter.cc
-      ../src/viewer_branding.cpp
+      ../test_env/src/platform_ui_adapter.cc
+      ../test_env/src/viewer_branding.cpp
       $<TARGET_OBJECTS:lodepng>
     )
   elseif(ROS_VERSION EQUAL 2)
     ament_add_gtest(glfw_adapter_failure_test
       glfw_adapter_failure_test.cpp
-      ../src/glfw_adapter.cc
+      ../test_env/src/glfw_adapter.cc
       ../src/rendering/glfw_library.cpp
-      ../src/platform_ui_adapter.cc
-      ../src/viewer_branding.cpp
+      ../test_env/src/platform_ui_adapter.cc
+      ../test_env/src/viewer_branding.cpp
       $<TARGET_OBJECTS:lodepng>
     )
   endif()
   if(TARGET glfw_adapter_failure_test)
     target_include_directories(glfw_adapter_failure_test PRIVATE
       ${PROJECT_SOURCE_DIR}/include
+      ${PROJECT_SOURCE_DIR}/test_env/include
       ${GENERATED_HEADERS_DIR}
       ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
     )
@@ -684,7 +714,7 @@ set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE
 
 add_executable(render_performance_test render_performance_test.cpp)
 target_link_libraries(render_performance_test
-  mujoco_ros
+  mujoco_ros_test_env
   mujoco::mujoco
   project_option
   project_warning
@@ -783,7 +813,7 @@ endif()
 if(WITH_GUI STREQUAL "ON")
   add_executable(viewer_connection_benchmark viewer_connection_benchmark.cpp)
   target_link_libraries(viewer_connection_benchmark
-    mujoco_ros
+    mujoco_ros_test_env
     mujoco::mujoco
     project_option
     project_warning
@@ -797,10 +827,10 @@ if(WITH_GUI STREQUAL "ON")
     ament_target_dependencies(viewer_connection_benchmark rclcpp)
   endif()
 endif()
-# Build the harness binary for the advisory workflow / local campaigns only.
+# Build the harness binary for local campaigns only: it measures the test-only
+# MujocoEnv, not the Studio production owner, so no CI workflow runs it.
 # Do not register render_performance_launch_test (or rostest) in the regular
-# package suite — that CTest would fail the matrix. OSMesa advisory CI in
-# .github/workflows/ci.render-performance.yaml is the only CI runner.
+# package suite — that CTest would fail the matrix.
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -832,7 +862,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     endif()
 
     target_link_libraries(${TEST_NAME}
-      mujoco_ros
+      mujoco_ros_test_env
       ${mujoco_ros_testing_utils_LIBRARIES}
       project_option
       project_warning
@@ -857,7 +887,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     )
 
     target_link_libraries(${TEST_EXECUTABLE}
-      mujoco_ros
+      mujoco_ros_test_env
       project_option
       project_warning
       ${TEST_EXTRA_LIBS}
@@ -943,7 +973,7 @@ add_mujoco_ros_integration_test(
 )
 
 # The bindings host Studio in-process, so they share the Studio test HOME.
-if(BUILD_PYTHON_BINDINGS AND MJR_WITH_STUDIO)
+if(BUILD_PYTHON_BINDINGS)
   set(MJR_PYTHON_TESTS python_bindings python_bindings_config python_bindings_plugin
     description_converter_bindings)
   if(ROS_VERSION EQUAL 1)

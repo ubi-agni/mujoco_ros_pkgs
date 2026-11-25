@@ -29,6 +29,14 @@ if(NOT WITH_STUDIO STREQUAL "OFF")
 endif()
 message(STATUS "MuJoCo Studio host: ${MJR_WITH_STUDIO} (WITH_STUDIO=${WITH_STUDIO})")
 
+if(BUILD_PYTHON_BINDINGS AND NOT MJR_WITH_STUDIO)
+  message(FATAL_ERROR
+    "The Python bindings need the MuJoCo Studio host (a MujocoEnv runs on it), which is off "
+    "(WITH_STUDIO=${WITH_STUDIO}, MUJOCO_DIR='${MUJOCO_DIR}'). Run "
+    "mujoco_ros/third_party/mujoco_studio/install_studio_library.sh, or configure with "
+    "-DBUILD_PYTHON_BINDINGS=OFF.")
+endif()
+
 if(MJR_WITH_STUDIO AND NOT TARGET mujoco::studio)
   add_library(mujoco::studio SHARED IMPORTED)
   set_target_properties(mujoco::studio PROPERTIES

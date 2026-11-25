@@ -240,6 +240,9 @@ endif()
 
 add_subdirectory(render_core)
 add_subdirectory(src)
+if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
+  add_subdirectory(test_env)
+endif()
 
 ### Generate configured headers
 file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/${PROJECT_NAME})
@@ -296,17 +299,8 @@ configure_file(
   ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
 )
 
-if (ROS_VERSION EQUAL "1")
-  # Depend on gencfg to ensure build before lib
-  add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}_gencfg)
-endif()
-
-if(BUILD_PYTHON_BINDINGS AND MJR_WITH_STUDIO)
+if(BUILD_PYTHON_BINDINGS)
   add_subdirectory(python/bindings)
-elseif(BUILD_PYTHON_BINDINGS)
-  message(WARNING
-    "The Python bindings are NOT built: a MujocoEnv runs on the MuJoCo Studio host, which is off "
-    "(WITH_STUDIO=${WITH_STUDIO}).")
 endif()
 
 #############

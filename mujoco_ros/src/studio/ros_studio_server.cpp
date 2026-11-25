@@ -75,7 +75,11 @@ void RejectUnsupported(const ServerParams &params)
 	if (params.realtime.has_value() && *params.realtime != 1.0) {
 		MJR_WARN("realtime=%g is ignored: Studio paces the simulation from its own speed setting", *params.realtime);
 	}
-	MJR_WARN("The Studio host serves no ROS services yet");
+	MJR_WARN("The Studio host publishes only /clock (plus configured camera streams). It serves none of the "
+	         "simulation ROS services: set_pause, step, reset, reload, shutdown, set/get_body_state, "
+	         "set/get_geom_properties, set/get_gravity, set/get_eq_constraint_parameters, get_sim_info, "
+	         "get_plugin_stats, set_rt_factor, load_initial_joint_states and get_loading_request_state are "
+	         "absent. Calls to them will block or fail; drive the simulation from the Studio UI instead.");
 }
 
 bool PublishesCameras(const ServerParams &params)

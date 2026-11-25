@@ -19,7 +19,7 @@
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
 #include <mujoco_ros/ros_two/plugin_utils.hpp>
-#include <mujoco_ros/ros_two/ros_api.hpp>
+#include <mujoco_ros/ros_two/parameter_helpers.hpp>
 #include <mujoco_ros_msgs/msg/scalar_stamped.hpp>
 #include <mujoco_ros_msgs/srv/register_sensor_noise_models.hpp>
 #endif

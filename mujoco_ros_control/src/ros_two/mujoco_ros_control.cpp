@@ -41,7 +41,7 @@
 #endif
 #include <lifecycle_msgs/msg/state.hpp>
 #include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/ros_two/ros_api.hpp>
+#include <mujoco_ros/ros_two/parameter_helpers.hpp>
 
 namespace mujoco_ros {
 namespace control {

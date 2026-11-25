@@ -13,7 +13,7 @@
 namespace mujoco_ros::ros_two {
 
 /**
- * Publishes host-owned cameras on the server node with the MujocoEnv camera layout:
+ * Publishes host-owned cameras on the server node with the established camera topic layout:
  * `<server>/<cam_config.<cam>.topic>/<name_rgb|name_depth|name_segment>/{image_raw,camera_info}`, frame
  * `<cam>_optical_frame`, stamped with the capture's simulation time. Reads `cam_config.<cam>.{stream_type,frequency,
  * topic,name_rgb,name_depth,name_segment}`; the resolution is the model's offwidth x offheight.

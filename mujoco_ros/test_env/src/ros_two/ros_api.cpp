@@ -90,7 +90,7 @@ rcl_interfaces::msg::ParameterDescriptor MakeEnumDescriptor(const std::string &d
 }
 
 template <typename T>
-void DeclareRuntimeParameter(MujocoEnvPtr env_ptr, const std::string &name, const T &value,
+void DeclareRuntimeParameter(MujocoEnv *env_ptr, const std::string &name, const T &value,
                              const std::string &description = "")
 {
 	declare_parameter_if_not_declared(env_ptr, name, rclcpp::ParameterValue(value),
@@ -98,7 +98,7 @@ void DeclareRuntimeParameter(MujocoEnvPtr env_ptr, const std::string &name, cons
 }
 
 template <typename T>
-void DeclareRuntimeParameter(MujocoEnvPtr env_ptr, const std::string &name, const T &value,
+void DeclareRuntimeParameter(MujocoEnv *env_ptr, const std::string &name, const T &value,
                              const rcl_interfaces::msg::ParameterDescriptor &descriptor)
 {
 	declare_parameter_if_not_declared(env_ptr, name, rclcpp::ParameterValue(value), descriptor);
@@ -123,7 +123,7 @@ std::string ArrayToString(const mjtNum *array, int size)
 
 } // namespace
 
-RosAPI::RosAPI(MujocoEnvPtr env_ptr) : env_ptr_(env_ptr)
+RosAPI::RosAPI(MujocoEnv *env_ptr) : env_ptr_(env_ptr)
 {
 	RCLCPP_DEBUG(env_ptr_->get_logger(), "Declaring default ros parameters");
 	declare_parameter_if_not_declared(env_ptr_, "eval_mode", rclcpp::ParameterValue(false));

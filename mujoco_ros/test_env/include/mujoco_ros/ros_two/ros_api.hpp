@@ -46,6 +46,8 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 
 #include <mujoco_ros/common_types.hpp>
+#include <mujoco_ros/middleware/i_time_publisher.hpp>
+#include <mujoco_ros/ros_two/parameter_helpers.hpp>
 
 // #include <std_srvs/srv/set_bool.hpp>
 #include <std_srvs/srv/empty.hpp>
@@ -76,42 +78,12 @@
 
 namespace mujoco_ros {
 
-/**
- * Declares static ROS2 parameter and sets it to a given value if it was not already declared.
- * @param[in] node Pointer to the node to declare the parameter in.
- * @param[in] name Name of the parameter to declare.
- * @param[in] default_value Default value to initialize with.
- * @param[in] parameter_descriptor Optional parameter descriptor.
- */
-template <typename NodeType>
-void declare_parameter_if_not_declared(
-    NodeType node, const std::string &name, const rclcpp::ParameterValue &default_value,
-    const rcl_interfaces::msg::ParameterDescriptor &parameter_descriptor = rcl_interfaces::msg::ParameterDescriptor())
-{
-	if (!node->has_parameter(name)) {
-		node->declare_parameter(name, default_value, parameter_descriptor);
-	}
-}
-
-/**
- * Fetches a ROS2 parameter and sets it to a given value if it was not already declared.
- * @param[in] node Pointer to the node to fetch/declare the parameter from/in.
- * @param[in] name Name of the parameter.
- * @param[in] default_value Default value to maybe initialize with.
- */
-template <typename T>
-auto get_maybe_undeclared_param(rclcpp::Node *node, const std::string &param_name, const T default_val)
-{
-	if (!node->has_parameter(param_name)) {
-		return node->declare_parameter<T>(param_name, default_val);
-	}
-	return node->get_parameter(param_name).get_value<T>();
-}
+class MujocoEnv;
 
 class RosAPI
 {
 public:
-	RosAPI(MujocoEnvPtr env_ptr);
+	RosAPI(MujocoEnv *env_ptr);
 
 	void SetupServices();
 	void SetupClockPublisher();
@@ -120,7 +92,7 @@ public:
 	void UpdateDynamicParams();
 
 private:
-	MujocoEnvPtr env_ptr_;
+	MujocoEnv *env_ptr_;
 	rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_pub_;
 	// Serializes "remember pushed time + write override" so a guard re-arm can never write an older value over a
 	// newer physics-thread push.
@@ -227,6 +199,17 @@ private:
 	rclcpp::Service<mujoco_ros_msgs::srv::SetGravity>::SharedPtr set_gravity_srv_;
 	rclcpp::Service<mujoco_ros_msgs::srv::GetGravity>::SharedPtr get_gravity_srv_;
 	rclcpp::Service<std_srvs::srv::Empty>::SharedPtr load_initial_joint_states_srv_;
+};
+
+/// ITimePublisher port of the test-only MujocoEnv: delegates to the RosAPI /clock publish path.
+class RosTimePublisher final : public middleware::ITimePublisher
+{
+public:
+	explicit RosTimePublisher(RosAPI &api) : api_(api) {}
+	void PublishSimTime(mjtNum sim_time) override { api_.PublishSimTime(sim_time); }
+
+private:
+	RosAPI &api_;
 };
 
 } // namespace mujoco_ros
