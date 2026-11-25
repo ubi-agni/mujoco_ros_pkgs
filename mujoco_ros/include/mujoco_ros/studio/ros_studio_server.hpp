@@ -1,0 +1,52 @@
+#pragma once
+
+#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_ros/studio/studio_server.hpp>
+
+#if MJR_ROS_VERSION == ROS_1
+#include <ros/node_handle.h>
+#else
+#include <rclcpp/executor.hpp>
+#include <rclcpp/node.hpp>
+#endif
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace mujoco_ros::studio {
+
+/// Runs the ROS Simulation Server inside a larger process (see StudioServerOptions). Studio then leaves
+/// SIGINT/SIGTERM to that process, which stops the server through quit_requested.
+struct RosStudioEmbedding
+{
+	std::function<bool()> quit_requested;
+	/// The SensorHub of the server's plugins; valid as long as the handle.
+	std::function<void(StudioServerHandle &, SensorHub &)> on_ready;
+	std::function<void()> on_quitting;
+	std::optional<RuntimeOptionsPatch> runtime_options;
+};
+
+/**
+ * The ROS flavor Simulation Server: reads the server parameters, attaches the ROS parameter and /clock ports and
+ * runs the configured MuJoCo ROS plugins (plus, with render_offscreen, the offscreen camera publisher) on a Studio
+ * host. Blocks until Studio quits and returns RunStudioServer's result.
+ *
+ * Throws std::runtime_error for parameters the Studio host cannot honor, so configured robot behavior is never
+ * silently dropped. `embedding` null runs a standalone server that quits on SIGINT/SIGTERM.
+ */
+#if MJR_ROS_VERSION == ROS_1
+/// `nh` is the server's private node handle and must be spun by the caller.
+int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash,
+                       const RosStudioEmbedding *embedding = nullptr);
+#else
+/// `node` holds the server parameters (declared from overrides) and must be spun by `executor`; plugins add their
+/// own nodes to `executor`.
+int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_ptr<rclcpp::Executor> &executor,
+                       const std::string &admin_hash, const RosStudioEmbedding *embedding = nullptr);
+#endif
+
+} // namespace mujoco_ros::studio

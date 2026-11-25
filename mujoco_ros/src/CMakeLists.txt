@@ -229,10 +229,13 @@ if(MJR_WITH_STUDIO)
 
   # Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
   # Studio stays a private link: only the executable that calls LaunchStudio needs it.
-  add_library(mujoco_ros_studio SHARED $<TARGET_OBJECTS:mujoco_ros_studio_adapter>)
+  add_library(mujoco_ros_studio SHARED
+    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    studio/ros_studio_server.cpp
+  )
   target_link_libraries(mujoco_ros_studio
     PUBLIC ${PROJECT_NAME}
-    PRIVATE mujoco::studio
+    PRIVATE mujoco::studio project_option project_warning
   )
 
   # The ROS Simulation Server runs on the Studio host only.
