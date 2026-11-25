@@ -1124,6 +1124,21 @@ TEST_F(TrainEnvFixture, NoPublishWithoutAnySubscriber)
 	EXPECT_EQ(stream->gt_publish_count(), 0u);
 }
 
+// Without a subscriber or an in-process reader a step builds nothing (no message, no noise draw): the first read
+// after the step builds from the mjData it finds.
+TEST_F(TrainEnvFixture, UnwatchedStreamIsNotBuiltByTheStep)
+{
+	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	ASSERT_NE(stream, nullptr);
+	const int n_sensor = getSensorByName("vel_joint2", m);
+	const int adr      = m->sensor_adr[n_sensor];
+	const int cutoff   = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
+	ASSERT_TRUE(env_ptr->pauseBlocking());
+	env_ptr->step(1);
+	d->sensordata[adr] = 123.5;
+	EXPECT_DOUBLE_EQ(std::any_cast<ScalarStamped>(stream->GroundTruth(m, d)).value, 123.5 / cutoff);
+}
+
 TEST_F(TrainEnvFixture, UnsetUpdateRatePublishesEveryStep)
 {
 	auto *stream = native_stream(env_ptr.get(), "vel_joint2");

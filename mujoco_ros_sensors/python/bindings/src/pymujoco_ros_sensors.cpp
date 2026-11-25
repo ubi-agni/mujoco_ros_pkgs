@@ -47,7 +47,7 @@
 
 #include <memory>
 
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/ros_version.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 
@@ -158,6 +158,7 @@ py::object AnyToPython(const std::any &value)
  * By-value reference to one stream: plugin handle + name, never a stream pointer.
  * Every access re-resolves under the plugin access (physics_thread_mutex_ held), so after
  * a reload/Clear the generation check fails loud instead of touching a freed stream.
+ * `func` may run on the Studio physics thread without the GIL: it must not touch Python objects.
  */
 struct SensorStreamHandle
 {
@@ -208,6 +209,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 			         if (plugin.Find(name) == nullptr) {
 				         throw py::key_error(name);
 			         }
+			         plugin.PinSensorToStep(name);
 			         return std::make_shared<SensorStreamHandle>(SensorStreamHandle{ map.plugin->handle, name });
 		         });
 	         })
@@ -254,7 +256,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	    .def_property_readonly(
 	        "data",
 	        [](const SensorStreamHandle &stream) {
-		        return stream.With([&](auto &plugin) { return AnyToPython(plugin.ReadSensorValue(stream.name)); });
+		        return AnyToPython(stream.With([&](auto &plugin) { return plugin.ReadSensorValue(stream.name); }));
 	        },
 	        "Latest sensor value as a message. Cached per step until the next LastStage/step: "
 	        "edits made while paused (e.g. changing mjData) are NOT visible until you step "
@@ -262,7 +264,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	    .def_property_readonly(
 	        "gt_data",
 	        [](const SensorStreamHandle &stream) {
-		        return stream.With([&](auto &plugin) { return AnyToPython(plugin.ReadSensorGroundTruth(stream.name)); });
+		        return AnyToPython(stream.With([&](auto &plugin) { return plugin.ReadSensorGroundTruth(stream.name); }));
 	        },
 	        "Latest noise-free ground-truth value as a message. Cached per step until the next "
 	        "LastStage/step, like `data`: edits made while paused need a step before fresh values.")

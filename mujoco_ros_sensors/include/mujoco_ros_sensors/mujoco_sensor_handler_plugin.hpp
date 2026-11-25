@@ -128,6 +128,9 @@ public:
 	 */
 	std::any ReadSensorValue(const std::string &name);
 	std::any ReadSensorGroundTruth(const std::string &name);
+	/// An in-process reader now holds `name`: from the next LastStage on, every step builds it
+	/// (ISensorStream::PinToStep).
+	void PinSensorToStep(const std::string &name);
 
 #if MJR_ROS_VERSION == ROS_2
 	mujoco_ros::CallbackReturn on_configure(const rclcpp_lifecycle::State & /*previous_state*/) override

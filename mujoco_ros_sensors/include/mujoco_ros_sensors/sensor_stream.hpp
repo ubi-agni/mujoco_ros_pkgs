@@ -92,7 +92,8 @@ public:
 	 * Per-step shared cache: ROS publish and Python reads go through these, so one
 	 * step yields one build (one noise sample set) no matter how many readers. Valid until
 	 * InvalidateCache(), which the owning provider calls at the start of every LastStage and on
-	 * Reset. Caller holds physics_thread_mutex_; the cache itself is unsynchronized.
+	 * Reset; for a pinned stream the provider then fills it before LastStage ends. Caller holds
+	 * physics_thread_mutex_; the cache itself is unsynchronized.
 	 * State changed outside a step (e.g. qvel written while paused) is not seen until the next step.
 	 */
 	const std::any &Value(const mjModel *model, const mjData *data)
@@ -115,6 +116,14 @@ public:
 		value_cache_.reset();
 		gt_cache_.reset();
 	}
+
+	/**
+	 * An in-process reader holds this stream, so LastStage builds it every step: a Studio host re-forwards a
+	 * paused model each frame, and a build at read time would see a later state. Unpinned streams are built only
+	 * on demand (subscriber or read). Caller holds physics_thread_mutex_.
+	 */
+	void PinToStep() { pinned_to_step_ = true; }
+	bool pinned_to_step() const { return pinned_to_step_; }
 
 	/// True if a ground-truth value exists (never in eval mode: the agent must not see it).
 	virtual bool HasGroundTruth() const { return false; }
@@ -140,6 +149,7 @@ private:
 	std::string name_;
 	const SensorConfig &config_;
 	bool is_public_;
+	bool pinned_to_step_ = false;
 };
 
 #if MJR_ROS_VERSION == ROS_1

@@ -334,6 +334,15 @@ void MujocoRosSensorsPlugin::LastStageCallback(const mjModel *model, mjData *dat
 			stream->MaybePublish(model, data);
 		}
 	}
+	for (const auto &[name, stream] : streams_) {
+		if (!stream->is_public() || !stream->pinned_to_step()) {
+			continue;
+		}
+		stream->Value(model, data);
+		if (stream->HasGroundTruth()) {
+			stream->GroundTruth(model, data);
+		}
+	}
 }
 
 mujoco_ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &name) const
@@ -343,6 +352,15 @@ mujoco_ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &na
 		return nullptr;
 	}
 	return it->second.get();
+}
+
+void MujocoRosSensorsPlugin::PinSensorToStep(const std::string &name)
+{
+	auto *stream = static_cast<ISensorStream *>(Find(name));
+	if (stream == nullptr) {
+		throw std::out_of_range("no public sensor stream named '" + name + "'");
+	}
+	stream->PinToStep();
 }
 
 std::any MujocoRosSensorsPlugin::ReadSensorValue(const std::string &name)
