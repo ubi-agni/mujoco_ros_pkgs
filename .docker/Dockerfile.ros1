@@ -26,6 +26,19 @@ RUN apt-get -q update && \
 # Install MuJoCo versions
 RUN src/mujoco_ros_pkgs/.docker/mujoco_installer.sh
 
+# Add the patched MuJoCo Studio library (Noble only: jammy Studio is not a CI target)
+RUN . /etc/os-release && \
+    if [ "${VERSION_CODENAME}" = "noble" ]; then \
+      apt-get -q update && \
+      DEBIAN_FRONTEND=noninteractive apt-get -q install --no-install-recommends -y \
+          build-essential cmake ninja-build python3 \
+          libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+          libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev && \
+      rm -rf /var/lib/apt/lists/* && \
+      MUJOCO_DIR=/root/mujoco/4.0.1 \
+          src/mujoco_ros_pkgs/mujoco_ros/third_party/mujoco_studio/install_studio_library.sh; \
+    fi
+
 # Download upstream repo dependencies
 RUN vcs import --shallow --input src/mujoco_ros_pkgs/.github/workflows/upstream.ros1.rosinstall src
 
