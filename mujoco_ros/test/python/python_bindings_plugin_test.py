@@ -3,7 +3,6 @@
 from pathlib import Path
 import importlib
 import sys
-import time
 import unittest
 
 import mujoco_ros.plugins as plugin_bindings
@@ -40,14 +39,6 @@ except ImportError:
             return
         if rclpy.ok():
             rclpy.shutdown()
-
-
-def wait_for_idle(env, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while env.operational_status != 0 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    if env.operational_status != 0:
-        raise AssertionError("environment did not become idle before timeout")
 
 
 class PythonBindingsPluginTest(unittest.TestCase):
@@ -126,10 +117,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_stats_are_exposed(self):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
 
-        with MujocoEnv() as env:
-            self.assertTrue(env.load_model_from_string(str(model_path)))
-            wait_for_idle(env)
-
+        with MujocoEnv(model_path=model_path) as env:
             self.assertEqual(1, len(env.plugins))
             self.assertEqual(1, len(env.plugin_names))
             self.assertEqual(1, len(env.plugin_stats))
@@ -157,20 +145,15 @@ class PythonBindingsPluginTest(unittest.TestCase):
             del plugin
             del stat
 
-    def test_plugin_handle_rejects_access_after_reload(self):
+    def test_plugin_handle_rejects_access_after_shutdown(self):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
 
-        with MujocoEnv() as env:
-            self.assertTrue(env.load_from_path(str(model_path)))
-            wait_for_idle(env)
-            old_plugin = env.plugins[0]
-
-            self.assertTrue(env.load_from_path(str(model_path)))
-            wait_for_idle(env)
-
-            with self.assertRaisesRegex(RuntimeError, "inactive"):
-                _ = old_plugin.load_time
-            self.assertEqual("mujoco_ros/TestPlugin", env.plugins[0].type)
+        env = MujocoEnv(model_path=model_path)
+        held = env.plugins[0]
+        self.assertGreaterEqual(held.load_time, 0.0)
+        env.shutdown()
+        with self.assertRaisesRegex(RuntimeError, "destroyed Middleware Core"):
+            _ = held.load_time
 
 
 if __name__ == "__main__":

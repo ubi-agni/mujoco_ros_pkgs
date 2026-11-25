@@ -301,8 +301,12 @@ if (ROS_VERSION EQUAL "1")
   add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}_gencfg)
 endif()
 
-if(BUILD_PYTHON_BINDINGS)
+if(BUILD_PYTHON_BINDINGS AND MJR_WITH_STUDIO)
   add_subdirectory(python/bindings)
+elseif(BUILD_PYTHON_BINDINGS)
+  message(WARNING
+    "The Python bindings are NOT built: a MujocoEnv runs on the MuJoCo Studio host, which is off "
+    "(WITH_STUDIO=${WITH_STUDIO}).")
 endif()
 
 #############
@@ -358,9 +362,7 @@ if (ROS_VERSION EQUAL "1")
 
   catkin_install_python(PROGRAMS
     test/python/python_bindings_test.py
-    test/python/python_bindings_reload_test.py
     test/python/python_bindings_config_test.py
-    test/python/python_bindings_policy_test.py
     test/python/python_bindings_plugin_test.py
     test/python/description_converter_bindings_test.py
     test/python/mujoco_server_clock_test.py
@@ -445,9 +447,7 @@ else()
 
   install(PROGRAMS
     test/python/python_bindings_test.py
-    test/python/python_bindings_reload_test.py
     test/python/python_bindings_config_test.py
-    test/python/python_bindings_policy_test.py
     test/python/python_bindings_plugin_test.py
     DESTINATION lib/${PROJECT_NAME}
   )

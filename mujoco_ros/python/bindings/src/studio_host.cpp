@@ -1,0 +1,808 @@
+/*********************************************************************
+ * Software License Agreement (BSD 3-Clause License)
+ *
+ *  Copyright (c) 2022-2026, Bielefeld University
+ *  All rights reserved.
+ *
+ *  Redistribution and use in source and binary forms, with or without
+ *  modification, are permitted provided that the following conditions
+ *  are met:
+ *
+ *   * Redistributions of source code must retain the above copyright
+ *     notice, this list of conditions and the following disclaimer.
+ *   * Redistributions in binary form must reproduce the above
+ *     copyright notice, this list of conditions and the following
+ *     disclaimer in the documentation and/or other materials provided
+ *     with the distribution.
+ *   * Neither the name of Bielefeld University nor the names of its
+ *     contributors may be used to endorse or promote products derived
+ *     from this software without specific prior written permission.
+ *
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ *  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ *  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ *  FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ *  COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ *  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+ *  BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ *  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ *  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ *  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ *  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ *********************************************************************/
+
+/* Authors: David P. Leins*/
+
+// The Python MujocoEnv attaches to a Studio-owned Simulation Server that runs on a worker thread of the
+// interpreter: Studio owns model, data and stepping, Python drives the lent Middleware Core.
+
+#include "pymujoco_ros.hpp"
+
+#include <mujoco_ros/description_converter.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_ros/studio/ros_studio_server.hpp>
+
+#include <pybind11/stl.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if MJR_ROS_VERSION == ROS_1
+#include <ros/console.h>
+#include <ros/ros.h>
+#else
+#include <rclcpp/rclcpp.hpp>
+#endif
+
+namespace mujoco_ros::python {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr auto kQuitTimeout         = std::chrono::seconds(10);
+constexpr auto kExecutorStopTimeout = std::chrono::seconds(5);
+constexpr char kNodeName[]          = "mujoco_server";
+
+std::vector<RuntimeOptionInput> RuntimeOptionInputsFromDict(const py::dict &values)
+{
+	std::vector<RuntimeOptionInput> input;
+	input.reserve(values.size());
+	for (const auto &item : values) {
+		const std::string field = py::cast<std::string>(item.first);
+		const py::handle value  = item.second;
+		if (py::isinstance<py::bool_>(value)) {
+			input.push_back({ field, py::cast<bool>(value) });
+		} else if (py::isinstance<py::int_>(value)) {
+			input.push_back({ field, py::cast<std::int64_t>(value) });
+		} else if (py::isinstance<py::float_>(value)) {
+			input.push_back({ field, py::cast<double>(value) });
+		} else if (py::isinstance<py::str>(value)) {
+			input.push_back({ field, py::cast<std::string>(value) });
+		} else {
+			throw py::type_error("Runtime Options values must be bool, int, float, or string");
+		}
+	}
+	return input;
+}
+
+[[noreturn]] void ThrowRuntimeOptionsError(const RuntimeOptionsError &error)
+{
+	const std::string message = (error.field.empty() ? std::string() : error.field + ": ") + error.message;
+	if (error.field.empty()) {
+		throw std::runtime_error(message);
+	}
+	throw py::value_error(message);
+}
+
+class TempMjbFileGuard
+{
+public:
+	explicit TempMjbFileGuard(const std::string &path) : path_(path) {}
+	~TempMjbFileGuard() { std::remove(path_.c_str()); }
+
+private:
+	const std::string &path_;
+};
+
+#if MJR_ROS_VERSION == ROS_1
+void EnsureRosInitialized()
+{
+	if (!ros::isInitialized()) {
+		ros::M_string remappings;
+		// The server reads its parameters from its private namespace, /mujoco_server.
+		ros::init(remappings, kNodeName, ros::init_options::NoSigintHandler);
+	}
+}
+
+ros::console::levels::Level ParseRosOneLogLevel(const std::string &level)
+{
+	if (level == "debug")
+		return ros::console::levels::Debug;
+	if (level == "info")
+		return ros::console::levels::Info;
+	if (level == "warn" || level == "warning")
+		return ros::console::levels::Warn;
+	if (level == "error")
+		return ros::console::levels::Error;
+	if (level == "fatal")
+		return ros::console::levels::Fatal;
+	throw std::invalid_argument("Unknown log level '" + level + "' (expected one of debug, info, warn, error, fatal)");
+}
+
+// roscpp has no argv-based --log-level, so loggers are reconfigured in place after ros::init().
+void SetRosOneLoggerLevel(const std::string &logger_name, const std::string &level)
+{
+	EnsureRosInitialized();
+	const std::string resolved_name = logger_name.empty() ? ROSCONSOLE_DEFAULT_NAME : logger_name;
+	if (!ros::console::set_logger_level(resolved_name, ParseRosOneLogLevel(level))) {
+		throw std::runtime_error("Failed to set log level for logger '" + resolved_name + "'");
+	}
+	ros::console::notifyLoggerLevelsChanged();
+}
+#else
+std::vector<std::string> GetPythonArgv()
+{
+	std::vector<std::string> args;
+	try {
+		args = py::module_::import("sys").attr("argv").cast<std::vector<std::string>>();
+	} catch (const py::error_already_set &) {
+		args.clear();
+	}
+	if (args.empty()) {
+		args.emplace_back("pymujoco_ros");
+	}
+	return args;
+}
+#endif
+
+/// What the Studio thread shares with Python. Outlives an abandoned Studio thread.
+struct HostState
+{
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool ready  = false;
+	bool exited = false;
+	int rc      = 1;
+	std::string error;
+	std::atomic<bool> quit{ false };
+
+	// Exclusive while the Studio thread invalidates the handle, shared around every call through it.
+	std::shared_mutex lease_mutex;
+	studio::StudioServerHandle *handle = nullptr;
+	SensorHub *sensors                 = nullptr;
+};
+
+class Lease
+{
+public:
+	explicit Lease(HostState &state) : lock_(state.lease_mutex), handle_(state.handle), sensors_(state.sensors)
+	{
+		if (handle_ == nullptr) {
+			throw std::runtime_error("the Studio host of this MujocoEnv is not running (shut down or quit)");
+		}
+	}
+	studio::StudioServerHandle &handle() const { return *handle_; }
+	middleware::MiddlewareCore &core() const { return handle_->core(); }
+	SensorHub &sensors() const { return *sensors_; }
+
+private:
+	std::shared_lock<std::shared_mutex> lock_;
+	studio::StudioServerHandle *handle_;
+	SensorHub *sensors_;
+};
+
+// By value: providers destroy their streams on reload, so Python must never hold a stream pointer.
+struct SensorStreamSnapshot
+{
+	std::string name;
+	bool is_public;
+};
+
+/// env.sensors: every access goes to the running server's SensorHub and fails once it stopped.
+struct SensorsView
+{
+	std::shared_ptr<HostState> state;
+	std::optional<SensorProviderKind> kind;
+
+	std::vector<std::string> Names() const
+	{
+		Lease lease(*state);
+		if (!kind) {
+			return lease.sensors().Names();
+		}
+		return SensorHubView(lease.sensors(), *kind).Names();
+	}
+	SensorStreamBase *Find(const Lease &lease, const std::string &name) const
+	{
+		return kind ? SensorHubView(lease.sensors(), *kind).Get(name) : lease.sensors().Get(name);
+	}
+	SensorStreamSnapshot Get(const std::string &name) const
+	{
+		Lease lease(*state);
+		SensorStreamBase *stream = Find(lease, name);
+		if (stream == nullptr) {
+			throw py::key_error("no public sensor named '" + name + "'");
+		}
+		return { stream->name(), stream->is_public() };
+	}
+	bool Contains(const std::string &name) const
+	{
+		Lease lease(*state);
+		return Find(lease, name) != nullptr;
+	}
+	bool Empty() const { return Names().empty(); }
+};
+
+struct SimInfo
+{
+	std::string model_path;
+	bool model_valid      = false;
+	bool paused           = true;
+	int pending_sim_steps = 0;
+	double rt_setting     = 1.0;
+};
+
+/// Only one Studio host per process at a time; stays set while an abandoned Studio thread may still run.
+std::atomic<bool> host_alive{ false };
+
+class StudioHost
+{
+public:
+	StudioHost(const std::string &admin_hash, const std::string &params_file, const py::object &runtime_options,
+	           const std::string &model_path, double startup_timeout)
+	    : model_path_(model_path)
+	{
+		if (!(startup_timeout > 0)) {
+			throw py::value_error("startup_timeout must be positive");
+		}
+		studio::RosStudioEmbedding embedding;
+		if (!runtime_options.is_none()) {
+			auto parsed = ParseRuntimeOptionsPatch(RuntimeOptionInputsFromDict(runtime_options.cast<py::dict>()));
+			if (!parsed.ok()) {
+				ThrowRuntimeOptionsError(*parsed.error);
+			}
+			embedding.runtime_options = *parsed.patch;
+		}
+		if (host_alive.exchange(true)) {
+			throw std::runtime_error("only one MujocoEnv may run per process at a time; shut the other one down "
+			                         "first");
+		}
+		try {
+			StartRos(params_file);
+		} catch (...) {
+			host_alive.store(false);
+			throw;
+		}
+		StartStudio(admin_hash, std::move(embedding), startup_timeout);
+	}
+
+	~StudioHost()
+	{
+		try {
+			Shutdown();
+		} catch (const std::exception &e) {
+			std::fprintf(stderr, "[mujoco_ros] MujocoEnv shutdown failed: %s\n", e.what());
+		}
+	}
+
+	StudioHost(const StudioHost &)            = delete;
+	StudioHost &operator=(const StudioHost &) = delete;
+
+	/// Idempotent. Throws when Studio or the ROS executor did not stop in time; the stuck thread is abandoned and
+	/// no further MujocoEnv can start in this process.
+	void Shutdown()
+	{
+		if (shut_down_) {
+			return;
+		}
+		shut_down_ = true;
+		std::string failure;
+		{
+			py::gil_scoped_release release;
+			failure = StopStudio();
+			if (failure.empty()) {
+				failure = StopRos();
+			} else {
+				AbandonRos();
+			}
+		}
+		if (failure.empty()) {
+			host_alive.store(false);
+		} else {
+			throw std::runtime_error(failure);
+		}
+	}
+
+	bool Step(int num_steps, bool blocking)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().Step(num_steps, blocking);
+	}
+
+	bool TogglePaused(bool paused, const std::string &admin_hash)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().TogglePaused(paused, admin_hash, true);
+	}
+
+	bool SetRealTimeFactor(double rt_factor, const std::string &admin_hash)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		if (!Authorized(lease, admin_hash)) {
+			return false;
+		}
+		lease.handle().SetRealTimeFactor(rt_factor);
+		return true;
+	}
+
+	double RealTimeFactor()
+	{
+		Lease lease(*state_);
+		return lease.handle().RealTimeFactor();
+	}
+
+	std::array<double, 3> Gravity() { return RuntimeOptions().gravity; }
+
+	bool SetGravity(const std::vector<double> &gravity, const std::string &admin_hash)
+	{
+		if (gravity.size() != 3) {
+			throw py::value_error("gravity must contain exactly three values");
+		}
+		std::ostringstream value;
+		value.precision(17);
+		value << gravity[0] << ' ' << gravity[1] << ' ' << gravity[2];
+		RuntimeOptionsTransactionResult result;
+		{
+			py::gil_scoped_release release;
+			Lease lease(*state_);
+			if (!Authorized(lease, admin_hash)) {
+				return false;
+			}
+			result = lease.core().ApplyRuntimeOptions({ { "gravity", value.str() } });
+		}
+		if (!result.ok()) {
+			ThrowRuntimeOptionsError(*result.error);
+		}
+		return true;
+	}
+
+	RuntimeOptionsSnapshot RuntimeOptions()
+	{
+		RuntimeOptionsTransactionResult result;
+		{
+			py::gil_scoped_release release;
+			Lease lease(*state_);
+			result = lease.core().GetRuntimeOptions();
+		}
+		if (!result.ok()) {
+			throw std::runtime_error(result.error->message);
+		}
+		return *result.effective;
+	}
+
+	RuntimeOptionsSnapshot ApplyRuntimeOptions(const py::dict &values)
+	{
+		const auto input = RuntimeOptionInputsFromDict(values);
+		RuntimeOptionsTransactionResult result;
+		{
+			py::gil_scoped_release release;
+			Lease lease(*state_);
+			result = lease.core().ApplyRuntimeOptions(input);
+		}
+		if (!result.ok()) {
+			ThrowRuntimeOptionsError(*result.error);
+		}
+		return *result.effective;
+	}
+
+	bool IsRunning() { return Snapshot().running; }
+
+	bool ModelValid() { return Snapshot().model_lifecycle == ModelLifecyclePhase::kOperational; }
+
+	bool EvalMode()
+	{
+		Lease lease(*state_);
+		return lease.core().eval_mode();
+	}
+
+	SimInfo Info()
+	{
+		Lease lease(*state_);
+		const auto snapshot = lease.core().GetControlSnapshot();
+		SimInfo info;
+		info.model_path        = model_path_;
+		info.model_valid       = snapshot.model_lifecycle == ModelLifecyclePhase::kOperational;
+		info.paused            = !snapshot.running;
+		info.pending_sim_steps = snapshot.pending_steps;
+		info.rt_setting        = lease.handle().RealTimeFactor();
+		return info;
+	}
+
+	std::vector<PluginStat> PluginStats()
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().PluginStatistics();
+	}
+
+	std::vector<PluginHandle> Plugins()
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().GetPluginHandles();
+	}
+
+	std::vector<std::string> PluginNames()
+	{
+		std::vector<std::string> names;
+		for (const auto &stat : PluginStats()) {
+			names.push_back(stat.name);
+		}
+		return names;
+	}
+
+	SensorsView Sensors() const { return { state_, std::nullopt }; }
+
+	const std::string &HandleNamespace() const { return handle_namespace_; }
+
+private:
+	SimulationControlSnapshot Snapshot()
+	{
+		Lease lease(*state_);
+		return lease.core().GetControlSnapshot();
+	}
+
+	static bool Authorized(const Lease &lease, const std::string &admin_hash)
+	{
+		return !lease.core().eval_mode() || admin_hash == lease.core().admin_hash();
+	}
+
+#if MJR_ROS_VERSION == ROS_1
+	void StartRos(const std::string &params_file)
+	{
+		if (!params_file.empty()) {
+			throw std::invalid_argument("ROS 1 parameters go to the parameter server, not a parameters file");
+		}
+		EnsureRosInitialized();
+		nh_               = std::make_unique<ros::NodeHandle>("~");
+		handle_namespace_ = nh_->getNamespace();
+		spinner_          = std::make_unique<ros::AsyncSpinner>(1);
+		spinner_->start();
+	}
+
+	std::string StopRos()
+	{
+		if (spinner_) {
+			spinner_->stop();
+		}
+		spinner_.reset();
+		nh_.reset();
+		return {};
+	}
+
+	/// The abandoned Studio thread still serves ROS through the spinner.
+	void AbandonRos() { static_cast<void>(spinner_.release()); }
+#else
+	void StartRos(const std::string &params_file)
+	{
+		if (rclcpp::ok()) {
+			// Plugin nodes only see the process-wide parameter overrides, which were fixed by that earlier init.
+			if (!params_file.empty()) {
+				throw std::runtime_error("rclcpp was initialized before this MujocoEnv, so its parameters cannot "
+				                         "reach the server's plugin nodes");
+			}
+		} else {
+			auto args = GetPythonArgv();
+			if (!params_file.empty()) {
+				args.insert(args.end(), { "--ros-args", "--params-file", params_file });
+			}
+			std::vector<const char *> argv;
+			for (const auto &arg : args) {
+				argv.push_back(arg.c_str());
+			}
+			// The embedding Python process owns SIGINT/SIGTERM.
+			rclcpp::init(static_cast<int>(argv.size()), argv.data(), rclcpp::InitOptions(),
+			             rclcpp::SignalHandlerOptions::None);
+			owns_context_ = true;
+		}
+		try {
+			node_ = std::make_shared<rclcpp::Node>(
+			    kNodeName, rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
+			handle_namespace_ = node_->get_fully_qualified_name();
+			executor_         = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+			executor_->add_node(node_);
+			spin_exited_ = std::make_shared<std::atomic<bool>>(false);
+			spin_thread_ = std::thread([executor = executor_, exited = spin_exited_] {
+				executor->spin();
+				exited->store(true);
+			});
+		} catch (...) {
+			StopRos();
+			throw;
+		}
+	}
+
+	std::string StopRos()
+	{
+		std::string failure;
+		if (spin_thread_.joinable()) {
+			// spin() re-arms after a cancel that raced ahead of it, so cancel until it is seen to exit.
+			const auto deadline = Clock::now() + kExecutorStopTimeout;
+			while (!spin_exited_->load()) {
+				if (Clock::now() > deadline) {
+					spin_thread_.detach();
+					failure = "the ROS executor of this MujocoEnv did not stop within 5 s; its thread is abandoned";
+					break;
+				}
+				executor_->cancel();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			if (spin_thread_.joinable()) {
+				spin_thread_.join();
+			}
+		}
+		if (!failure.empty()) {
+			return failure;
+		}
+		if (executor_ && node_) {
+			executor_->remove_node(node_);
+		}
+		executor_.reset();
+		node_.reset();
+		if (owns_context_) {
+			rclcpp::shutdown();
+			owns_context_ = false;
+		}
+		return {};
+	}
+
+	/// The abandoned Studio thread still uses the node and the executor.
+	void AbandonRos()
+	{
+		if (spin_thread_.joinable()) {
+			spin_thread_.detach();
+		}
+	}
+#endif
+
+	void StartStudio(const std::string &admin_hash, studio::RosStudioEmbedding embedding, double startup_timeout)
+	{
+		state_                   = std::make_shared<HostState>();
+		auto state               = state_;
+		embedding.quit_requested = [state] { return state->quit.load(); };
+		embedding.on_ready       = [state](studio::StudioServerHandle &handle, SensorHub &sensors) {
+         {
+            std::unique_lock<std::shared_mutex> lease(state->lease_mutex);
+            state->handle  = &handle;
+            state->sensors = &sensors;
+         }
+         {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->ready = true;
+         }
+         state->changed.notify_all();
+		};
+		embedding.on_quitting = [state] {
+			std::unique_lock<std::shared_mutex> lease(state->lease_mutex);
+			state->handle  = nullptr;
+			state->sensors = nullptr;
+		};
+
+#if MJR_ROS_VERSION == ROS_1
+		auto run = [nh = *nh_, admin_hash, embedding]() mutable {
+			return studio::RunRosStudioServer(nh, admin_hash, &embedding);
+		};
+#else
+		auto run = [node = node_, executor = executor_, admin_hash, embedding]() {
+			return studio::RunRosStudioServer(node, executor, admin_hash, &embedding);
+		};
+#endif
+		worker_ = std::thread([state, run]() mutable {
+			int rc = 1;
+			std::string error;
+			try {
+				rc = run();
+			} catch (const std::exception &e) {
+				error = e.what();
+			}
+			{
+				std::lock_guard<std::mutex> lock(state->mutex);
+				state->rc     = rc;
+				state->error  = error;
+				state->exited = true;
+			}
+			state->changed.notify_all();
+		});
+
+		std::string failure;
+		{
+			py::gil_scoped_release release;
+			failure = AwaitOperational(startup_timeout);
+			if (!failure.empty()) {
+				const std::string stop_failure = StopStudio();
+				std::string ros_failure;
+				if (stop_failure.empty()) {
+					ros_failure = StopRos();
+				} else {
+					AbandonRos();
+				}
+				if (!stop_failure.empty() || !ros_failure.empty()) {
+					failure += "; " + stop_failure + ros_failure;
+				} else {
+					host_alive.store(false);
+				}
+			}
+		}
+		if (!failure.empty()) {
+			shut_down_ = true;
+			throw std::runtime_error(failure);
+		}
+	}
+
+	std::string AwaitOperational(double startup_timeout)
+	{
+		const auto deadline =
+		    Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(startup_timeout));
+		{
+			std::unique_lock<std::mutex> lock(state_->mutex);
+			state_->changed.wait_until(lock, deadline, [this] { return state_->ready || state_->exited; });
+			if (!state_->ready) {
+				if (state_->exited) {
+					return "the Studio host failed to start: " +
+					       (state_->error.empty() ? "exit code " + std::to_string(state_->rc) + " (see its log)" :
+					                                state_->error);
+				}
+				return "the Studio host did not become ready within " + std::to_string(startup_timeout) + " s";
+			}
+		}
+		while (true) {
+			{
+				std::shared_lock<std::shared_mutex> lease(state_->lease_mutex);
+				if (state_->handle == nullptr) {
+					return "the Studio host quit during startup";
+				}
+				if (state_->handle->core().GetControlSnapshot().model_lifecycle == ModelLifecyclePhase::kOperational) {
+					return {};
+				}
+			}
+			if (Clock::now() > deadline) {
+				return "the initial model did not become operational within " + std::to_string(startup_timeout) + " s";
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
+
+	/// GIL released. Empty on success.
+	std::string StopStudio()
+	{
+		if (!worker_.joinable()) {
+			return {};
+		}
+		state_->quit.store(true);
+		{
+			std::unique_lock<std::mutex> lock(state_->mutex);
+			if (!state_->changed.wait_for(lock, kQuitTimeout, [this] { return state_->exited; })) {
+				lock.unlock();
+				worker_.detach();
+				return "the Studio host did not quit within 10 s; its thread is abandoned";
+			}
+		}
+		worker_.join();
+		return {};
+	}
+
+	std::string model_path_;
+	std::string handle_namespace_;
+	std::shared_ptr<HostState> state_;
+	std::thread worker_;
+	bool shut_down_ = false;
+#if MJR_ROS_VERSION == ROS_1
+	std::unique_ptr<ros::NodeHandle> nh_;
+	std::unique_ptr<ros::AsyncSpinner> spinner_;
+#else
+	bool owns_context_ = false;
+	rclcpp::Node::SharedPtr node_;
+	std::shared_ptr<rclcpp::Executor> executor_;
+	std::shared_ptr<std::atomic<bool>> spin_exited_;
+	std::thread spin_thread_;
+#endif
+};
+
+} // namespace
+
+void InitStudioHost(py::module_ &module)
+{
+	module.def(
+	    "load_model_from_description",
+	    [](const std::string &urdf_path, const std::string &srdf_path, bool generate_actuators,
+	       const std::string &attach_prefix) {
+		    std::string tmp_path = mujoco_ros::SaveDescriptionToTempMjb(urdf_path, srdf_path, nullptr, {},
+		                                                                generate_actuators, attach_prefix);
+		    TempMjbFileGuard tmp_file_guard(tmp_path);
+		    py::object mujoco_module = py::module_::import("mujoco");
+		    py::object model         = mujoco_module.attr("MjModel").attr("from_binary_path")(tmp_path);
+		    py::object data          = mujoco_module.attr("MjData")(model);
+		    return py::make_tuple(model, data);
+	    },
+	    py::arg("urdf_path"), py::arg("srdf_path"), py::arg("generate_actuators") = false,
+	    py::arg("attach_prefix") = std::string(""),
+	    "Derive a compiled MuJoCo model+data from URDF/SRDF, with no simulation required. "
+	    "Set generate_actuators to derive native MuJoCo actuators from ros2_control command interfaces. "
+	    "Set attach_prefix to namespace composed model names.");
+
+#if MJR_ROS_VERSION == ROS_1
+	module.def("set_ros1_logger_level", &SetRosOneLoggerLevel, py::arg("logger_name"), py::arg("level"),
+	           "Set a roscpp/rosconsole logger to the given level ('debug', 'info', 'warn', 'error', 'fatal') "
+	           "and notify roscpp of the change. Initializes roscpp as /mujoco_server first if not already done.");
+#endif
+
+	py::class_<SensorStreamSnapshot>(module, "_SensorStream")
+	    .def_readonly("name", &SensorStreamSnapshot::name)
+	    .def_readonly("is_public", &SensorStreamSnapshot::is_public);
+
+	py::class_<SensorsView>(module, "_SensorHub")
+	    .def("empty", &SensorsView::Empty)
+	    .def("names", &SensorsView::Names)
+	    .def_property_readonly(
+	        "native", [](const SensorsView &view) { return SensorsView{ view.state, SensorProviderKind::kNative }; })
+	    .def_property_readonly(
+	        "custom", [](const SensorsView &view) { return SensorsView{ view.state, SensorProviderKind::kCustom }; })
+	    .def("__getitem__", &SensorsView::Get)
+	    .def("__contains__", &SensorsView::Contains);
+
+	py::class_<SimInfo>(module, "_SimInfo")
+	    .def_readonly("model_path", &SimInfo::model_path)
+	    .def_readonly("model_valid", &SimInfo::model_valid)
+	    .def_readonly("paused", &SimInfo::paused)
+	    .def_readonly("pending_sim_steps", &SimInfo::pending_sim_steps)
+	    .def_readonly("rt_setting", &SimInfo::rt_setting)
+	    .def("__repr__", [](const SimInfo &info) {
+		    return "<SimInfo model_path='" + info.model_path + "' model_valid=" + (info.model_valid ? "true" : "false") +
+		           " paused=" + (info.paused ? "true" : "false") + ">";
+	    });
+
+	py::class_<StudioHost, std::shared_ptr<StudioHost>>(module, "_StudioHost")
+	    .def(py::init<const std::string &, const std::string &, const py::object &, const std::string &, double>(),
+	         py::arg("admin_hash") = std::string(), py::arg("params_file") = std::string(),
+	         py::arg("runtime_options") = py::none(), py::arg("model_path") = std::string(),
+	         py::arg("startup_timeout") = 30.0)
+	    .def("shutdown", &StudioHost::Shutdown)
+	    .def("step", &StudioHost::Step, py::arg("num_steps") = 1, py::arg("blocking") = true)
+	    .def("toggle_paused", &StudioHost::TogglePaused, py::arg("paused"), py::arg("admin_hash") = "")
+	    .def("set_rt_factor", &StudioHost::SetRealTimeFactor, py::arg("rt_factor"), py::arg("admin_hash") = "")
+	    .def_property_readonly("rt_factor", &StudioHost::RealTimeFactor)
+	    .def("get_gravity", &StudioHost::Gravity)
+	    .def("set_gravity", &StudioHost::SetGravity, py::arg("gravity"), py::arg("admin_hash") = "")
+	    .def_property_readonly("runtime_options", &StudioHost::RuntimeOptions)
+	    .def("apply_runtime_options", &StudioHost::ApplyRuntimeOptions, py::arg("values"))
+	    .def_property_readonly("is_running", &StudioHost::IsRunning)
+	    .def_property_readonly("model_valid", &StudioHost::ModelValid)
+	    .def_property_readonly("eval_mode", &StudioHost::EvalMode)
+	    .def_property_readonly("sim_info", &StudioHost::Info)
+	    .def_property_readonly("plugin_stats", &StudioHost::PluginStats)
+	    .def_property_readonly("plugins", &StudioHost::Plugins)
+	    .def_property_readonly("plugin_names", &StudioHost::PluginNames)
+	    .def_property_readonly("sensors", &StudioHost::Sensors)
+	    .def_property_readonly("handle_namespace", &StudioHost::HandleNamespace);
+}
+
+} // namespace mujoco_ros::python

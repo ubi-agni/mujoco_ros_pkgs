@@ -39,7 +39,7 @@
 
 #include <memory>
 
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros_mocap/mocap_plugin.hpp>
 
 namespace py = pybind11;

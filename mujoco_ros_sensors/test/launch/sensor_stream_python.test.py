@@ -31,6 +31,8 @@ def generate_test_description():
             DeclareLaunchArgument('test_script'),
             DeclareLaunchArgument('python_module_path'),
             DeclareLaunchArgument('python_package_path'),
+            DeclareLaunchArgument('studio_home'),
+            SetEnvironmentVariable('HOME', LaunchConfiguration('studio_home')),
             SetEnvironmentVariable(
                 'ROSCONSOLE_FORMAT', '[${severity}] [${time}] [${logger}] [${node}]: ${message}'
             ),

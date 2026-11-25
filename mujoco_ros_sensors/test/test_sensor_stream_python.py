@@ -41,31 +41,8 @@ def load_example_configs():
 COMPOUNDS, EXAMPLE_PARAMS = load_example_configs()
 
 
-def wait_for_idle(env, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while env.operational_status != 0 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    if env.operational_status != 0:
-        raise AssertionError("environment did not become idle before timeout")
-
-
-def sensor_adr(env, name):
-    import mujoco
-
-    return env.model.sensor_adr[mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_SENSOR, name)]
-
-
-def published_sensor_sample(env, name, i=0):
-    """Match C++ CompoundStreamFixture::Sensor: float cast + cutoff divide.
-
-    Published / cached samples can drift ~1 step from a later sensordata read
-    (model re-forward after LastStage). Callers should use SAMPLE_REL_TOL.
-    """
-    import mujoco
-
-    sid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_SENSOR, name)
-    cutoff = env.model.sensor_cutoff[sid] if env.model.sensor_cutoff[sid] > 0 else 1.0
-    return float(env.data.sensordata[env.model.sensor_adr[sid] + i]) / cutoff
+# Sideways gravity swings the hanging arm, so velocity sensors read nonzero values.
+SIDEWAYS_GRAVITY = [9.81, 0.0, 0.0]
 
 
 # Same as C++ kRelTol in mujoco_compound_sensors_test.cpp (EXPECT_SAMPLE).
@@ -111,37 +88,46 @@ class SensorStreamPythonTest(unittest.TestCase):
         params = dict(parameters or {})
         if eval_mode:
             params["eval_mode"] = True
+        # Starts paused: only explicit step() advances physics, so reads are deterministic.
         env = MujocoEnv(
+            model_path=model,
             plugin_config=[PLUGIN],
             admin_hash="some_hash" if eval_mode else None,
             parameters=params,
         )
-        self.addCleanup(env.__exit__, None, None, None)
-        self.assertTrue(env.load_from_path(str(model)))
-        wait_for_idle(env)
-        # Paused: only explicit step() advances physics, so reads are deterministic.
-        env.pause("some_hash" if eval_mode else "")
-        time.sleep(0.2)
+        self.addCleanup(env.shutdown)
         plugin = bind_plugin(env.plugins[0])
         return env, plugin
 
     def test_stream_data_without_subscriber(self):
         env, plugin = self.open_env()
-        env.data.qvel[:] = 0.0
-        env.data.qvel[env.model.jnt_dofadr[env.model.joint("joint2").id]] = 0.7
-        env.step(3)
+        self.assertTrue(env.set_gravity(SIDEWAYS_GRAVITY))
+        env.step(50)
         s = plugin.sensors["vel_EE"]
         self.assertTrue(s.config.frame_id)
         msg = s.data
-        adr = sensor_adr(env, "vel_EE")
-        # Truth-aligned: no noise registered, so data equals sensordata (float32 cast).
-        self.assertAlmostEqual(msg.vector.x, env.data.sensordata[adr], delta=1e-4)
-        self.assertAlmostEqual(msg.vector.y, env.data.sensordata[adr + 1], delta=1e-4)
-        self.assertAlmostEqual(msg.vector.z, env.data.sensordata[adr + 2], delta=1e-4)
+        truth = s.gt_data
+        # Truth-aligned: no noise registered, so data equals the ground truth.
+        self.assertEqual(msg.vector, truth.vector)
         self.assertEqual(msg.header.frame_id, s.config.frame_id)
         self.assertTrue(
             abs(msg.vector.x) > 1e-3 or abs(msg.vector.z) > 1e-3, "sensor must actually move"
         )
+
+    def test_reads_are_pinned_to_the_step(self):
+        # Studio re-forwards the paused model every frame; reads must still show the step's LastStage sample.
+        env, plugin = self.open_env()
+        self.assertTrue(env.set_gravity(SIDEWAYS_GRAVITY))
+        s = plugin.sensors["vel_joint2"]
+        env.step(1)
+        time.sleep(0.2)
+        # The first step starts at rest, and mj_step evaluates sensors before integrating.
+        self.assertEqual(0.0, s.data.value)
+        self.assertEqual(0.0, s.gt_data.value)
+        env.step(1)
+        time.sleep(0.2)
+        self.assertNotEqual(0.0, s.data.value)
+        self.assertEqual(s.gt_data.value, s.data.value)
 
     def test_gt_data_available_in_train_mode(self):
         env, plugin = self.open_env()
@@ -149,8 +135,7 @@ class SensorStreamPythonTest(unittest.TestCase):
         self.assertTrue(hasattr(gt, "value"))
 
     def run_isolated(self, inner_name):
-        # ROS params reach the node only through the first MujocoEnv of a process (argv params-file),
-        # so tests that need their own params run in a fresh interpreter.
+        # Tests with their own plugin params run in a fresh interpreter to stay independent.
         proc = subprocess.run(
             [sys.executable, __file__, "--inner", inner_name],
             capture_output=True,
@@ -180,14 +165,13 @@ class SensorStreamPythonTest(unittest.TestCase):
         )
         s = plugin.sensors["vel_joint2"]
         self.assertEqual(s.config.update_rate, 1.0)
-        adr = sensor_adr(env, "vel_joint2")
-        env.data.qvel[env.model.jnt_dofadr[env.model.joint("joint2").id]] = 1.0
+        self.assertTrue(env.set_gravity(SIDEWAYS_GRAVITY))
         seen = []
         for _ in range(5):
             env.step(1)
             seen.append(s.data.value)
-            self.assertAlmostEqual(seen[-1], env.data.sensordata[adr], delta=1e-4)
-        self.assertGreater(len(set(seen)), 1, "value must change step to step")
+            self.assertEqual(seen[-1], s.gt_data.value)
+        self.assertEqual(len(set(seen)), len(seen), "every step must yield a new value")
 
     def test_example_configs_agree(self):
         # ROS 1 list-of-maps and ROS 2 flat keys must describe the same compounds.
@@ -212,7 +196,6 @@ class SensorStreamPythonTest(unittest.TestCase):
 
     def inner_compound_types_and_parts_hidden(self):
         env, plugin = self.open_env(parameters=self.compound_params(), model=COMPOUND_MODEL)
-        env.data.qvel[:] = 0.5
         env.step(5)
         expected = {
             "ee_wrench": "WrenchStamped",
@@ -232,7 +215,7 @@ class SensorStreamPythonTest(unittest.TestCase):
         w = plugin.sensors["ee_wrench"]
         self.assertEqual(w.config.frame_id, "link_a")
         self.assertEqual(w.data.header.frame_id, "link_a")
-        expected = published_sensor_sample(env, "force_a")
+        expected = w.gt_data.wrench.force.x
         self.assertAlmostEqual(
             w.data.wrench.force.x,
             expected,
@@ -247,12 +230,11 @@ class SensorStreamPythonTest(unittest.TestCase):
         )
         s = plugin.sensors["ee_wrench"]
         self.assertEqual(s.config.update_rate, 1.0)
-        env.data.qvel[:] = 1.0
         seen = []
         for _ in range(5):
             env.step(1)
             seen.append(s.data.wrench.force.x)
-            expected = published_sensor_sample(env, "force_a")
+            expected = s.gt_data.wrench.force.x
             self.assertAlmostEqual(
                 seen[-1],
                 expected,
@@ -287,11 +269,10 @@ class SensorStreamPythonTest(unittest.TestCase):
         env.step(1)
         self.assertNotEqual(first.value, s.data.value, "new step draws new noise")
 
-    def test_held_stream_fails_loud_after_reload(self):
+    def test_held_stream_fails_loud_after_shutdown(self):
         env, plugin = self.open_env()
         held = plugin.sensors["vel_EE"]
-        self.assertTrue(env.load_from_path(str(MODEL)))
-        wait_for_idle(env)
+        env.shutdown()
         for attr in ("config", "data", "gt_data"):
             with self.assertRaises((RuntimeError, KeyError)):
                 getattr(held, attr)

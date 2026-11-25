@@ -1,9 +1,8 @@
 set(PYMUJOCO_ROS_SOURCES
   src/env_structs.cpp
-  src/mujoco_env.cpp
   src/module.cpp
   src/plugins.cpp
-  src/rendering.cpp
+  src/studio_host.cpp
 )
 
 if(ROS_VERSION EQUAL "1")
@@ -31,7 +30,7 @@ if(ROS_VERSION EQUAL "1")
   target_include_directories(pymujoco_ros SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
   target_link_libraries(pymujoco_ros
     PRIVATE
-      ${PROJECT_NAME}
+      mujoco_ros_studio
       ${catkin_LIBRARIES}
   )
 
@@ -39,7 +38,7 @@ if(ROS_VERSION EQUAL "1")
     LIBRARY DESTINATION ${CATKIN_GLOBAL_PYTHON_DESTINATION}
   )
 else()
-  target_link_libraries(pymujoco_ros ${PROJECT_NAME} pybind11::headers Python3::Python)
+  target_link_libraries(pymujoco_ros mujoco_ros_studio pybind11::headers Python3::Python)
   target_include_directories(pymujoco_ros SYSTEM PRIVATE ${Python3_INCLUDE_DIRS})
   ament_target_dependencies(pymujoco_ros
     rclcpp

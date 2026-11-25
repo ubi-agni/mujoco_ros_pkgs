@@ -1,18 +1,17 @@
-"""Interactive viewer entry points for :class:`mujoco_ros.MujocoEnv`."""
+"""MuJoCo Studio's window is the viewer of a :class:`mujoco_ros.MujocoEnv`.
 
+Construct the MujocoEnv with ``headless=False`` to see it; the GLFW viewer of earlier releases is gone.
+"""
 
-def _binding(env):
-    try:
-        return env.binding
-    except AttributeError as exc:
-        raise TypeError('env must be a mujoco_ros.MujocoEnv') from exc
+_NO_VIEWER = (
+    "mujoco_ros.viewer.{} is not available: MuJoCo Studio owns the simulation and its window is the viewer. "
+    "Construct the MujocoEnv with headless=False instead."
+)
 
 
 def launch(env):
-    """Run a blocking interactive viewer on the calling thread."""
-    return _binding(env)._launch_viewer()
+    raise NotImplementedError(_NO_VIEWER.format("launch()"))
 
 
 def launch_passive(env, auto_sync=False):
-    """Start a passive viewer and return its lifetime handle."""
-    return _binding(env)._launch_passive(auto_sync=bool(auto_sync))
+    raise NotImplementedError(_NO_VIEWER.format("launch_passive()"))

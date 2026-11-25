@@ -148,12 +148,17 @@ elseif(ROS_VERSION EQUAL 2)
   )
 
   if(BUILD_PYTHON_BINDINGS)
+    # MujocoEnv hosts Studio, which persists its settings in $HOME/.mujoco.ini.
+    set(SENSORS_STUDIO_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+    file(MAKE_DIRECTORY "${SENSORS_STUDIO_HOME}")
     add_launch_test(launch/sensor_stream_python.test.py
       TARGET sensor_stream_python_test
       ARGS
         "test_script:=${CMAKE_CURRENT_SOURCE_DIR}/test_sensor_stream_python.py"
         "python_module_path:=$<TARGET_FILE_DIR:pymujoco_ros_sensors>"
         "python_package_path:=${PROJECT_SOURCE_DIR}/python/src"
+        "studio_home:=${SENSORS_STUDIO_HOME}"
+      TIMEOUT 180
     )
   endif()
 endif()

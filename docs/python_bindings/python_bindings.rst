@@ -1,8 +1,10 @@
 Python Bindings
 ===============
 
-The ``mujoco_ros`` Python bindings expose a ROS-version-neutral wrapper around the hybrid C++ ``MujocoEnv`` API.
-They build in both ROS 1 and ROS 2 workspaces and use ``py_binding_tools`` for ROS initialization support.
+The ``mujoco_ros`` Python bindings run a Simulation Server inside the Python process. MuJoCo Studio owns the
+model, the physics loop and the window; the Middleware Core adds the ROS interface, plugins and Runtime Options.
+``MujocoEnv`` attaches to both. It never owns a model or a physics loop of its own.
+The bindings build in both ROS 1 and ROS 2 workspaces and need a build with ``WITH_STUDIO=ON``.
 
 Basic Use
 ---------
@@ -16,29 +18,32 @@ Basic Use
    model_path = Path("/absolute/path/to/model.xml")
 
    with MujocoEnv(model_path=model_path) as env:
-       env.pause()
        env.step(100)
        print(env.sim_info.model_valid)
 
-Model and config path arguments accept strings and ``pathlib.Path`` objects.
-``load_model_from_string()`` uses the C++ loader, while ``load_from_path()`` and ``load_from_string()`` create Python-owned ``mujoco.MjModel`` and ``mujoco.MjData`` objects and pass their addresses to the C++ environment.
+The constructor starts Studio on a worker thread and returns once the model is operational. The env starts
+paused; pass ``unpause=True`` to start running. ``headless`` and ``unpause`` override ``config_files`` and
+``parameters`` only when passed; a value set there otherwise stands. ``model_path`` accepts strings and ``pathlib.Path`` objects and must
+name an existing file.
 
+Lifetime
+~~~~~~~~
+
+* The model is fixed at construction. To simulate another model, shut the env down and construct a new one.
+* Only one ``MujocoEnv`` may run per process at a time. A second constructor raises ``RuntimeError`` until the first
+  one is shut down. Sequential envs in one process are fine.
+* ``shutdown()`` (or leaving the ``with`` block) stops Studio and the ROS interface. It is idempotent. Calls on a shut
+  down env raise ``RuntimeError("... not running ...")``.
+* Startup fails loudly. An unsupported server parameter, an invalid startup Runtime Option, or a model Studio cannot
+  load raises before the constructor returns. If Studio does not quit within 10 s, ``shutdown()`` raises and the
+  process refuses further envs; restart the process.
+
+Studio needs an X display, also when ``headless=True``. It stores its settings in ``$HOME/.mujoco.ini``.
 
 Loading A URDF/SRDF Description Bundle
 --------------------------------------
 
-There are two Python-facing ways to create a ``MujocoEnv`` from a robot
-description bundle:
-
-* **File-backed bundle**: use ``MujocoEnv.from_description(...)`` when you
-  already have URDF/SRDF files on disk.
-* **Topic-backed bundle**: construct ``MujocoEnv(...)`` with the same ROS
-  parameters the server launch files use. This is the path to use when the
-  URDF and SRDF are published as latched ``std_msgs/String`` topics such as
-  ``/robot_description`` and ``/robot_description_semantic``.
-
-File-backed URDF/SRDF
-~~~~~~~~~~~~~~~~~~~~~
+``MujocoEnv.from_description(...)`` lets Studio compile the initial model from URDF/SRDF files:
 
 .. code-block:: python
 
@@ -46,85 +51,48 @@ File-backed URDF/SRDF
 
    from mujoco_ros import MujocoEnv
 
-   urdf_path = Path("/absolute/path/to/robot.urdf")
-   srdf_path = Path("/absolute/path/to/robot.srdf")
-
    with MujocoEnv.from_description(
-       urdf_path=urdf_path,
-       srdf_path=srdf_path,
+       urdf_path=Path("/absolute/path/to/robot.urdf"),
+       srdf_path=Path("/absolute/path/to/robot.srdf"),
    ) as env:
-       env.pause()
        env.step(1)
-       print(env.filename)
-       print(env.sim_info.model_valid)
+       print(env.sim_info.model_path)
 
-``MujocoEnv.from_description(...)`` compiles the URDF/SRDF bundle into a MuJoCo
-model in Python, then loads that model into the wrapped C++ environment.
-The SRDF path may be an empty string when no SRDF is needed.
+The SRDF path may be an empty string when no SRDF is needed. The base is fixed, as with
+``pymujoco_ros.load_model_from_description``. ``generate_actuators`` and ``attach_prefix`` map to the
+``description.*`` converter options.
 
-Topic-backed URDF/SRDF
-~~~~~~~~~~~~~~~~~~~~~~
+``MujocoEnv.from_description_topic(urdf_topic, srdf_topic="", srdf_path="", timeout=5.0, ...)`` reads the URDF
+(and optionally the SRDF) from latched ``std_msgs/String`` topics, then starts like ``from_description``. A
+``srdf_path`` wins over ``srdf_topic``. Missing publishers raise ``RuntimeError("Timed out ...")``.
 
-.. code-block:: python
-
-   from mujoco_ros import MujocoEnv
-
-   parameters = {
-       "urdf.source": "topic",
-       "urdf.topic": "/robot_description",
-       "srdf.source": "topic",
-       "srdf.topic": "/robot_description_semantic",
-       "modelfile": "",
-   }
-
-   with MujocoEnv(parameters=parameters) as env:
-       env.pause()
-       env.step(1)
-       print(env.filename)
-       print(env.sim_info.model_valid)
-
-This uses the same description-bundle parameter interface as the ROS launch
-files. ``urdf.topic`` defaults to ``robot_description`` and ``srdf.topic``
-defaults to ``robot_description_semantic`` when omitted.
-
-If your publisher also provides Extended Params or you want extra converter
-options, add them to the same ``parameters`` mapping:
-
-.. code-block:: python
-
-   parameters = {
-       "urdf.source": "file",
-       "urdf.path": "/absolute/path/to/robot.urdf",
-       "srdf.source": "file",
-       "srdf.path": "/absolute/path/to/robot.srdf",
-       "description.generate_actuators": "true",
-       "description.attach_prefix": "robot1_",
-       "modelfile": "/absolute/path/to/world.xml",
-   }
-
-   with MujocoEnv(parameters=parameters) as env:
-       env.step(10)
+``pymujoco_ros.load_model_from_description(urdf_path, srdf_path)`` compiles a bundle into a pip
+``mujoco.MjModel``/``MjData`` pair without starting a simulation.
 
 Model With Plugin Example
 -------------------------
 
-The following example loads an installed model, injects a plugin configuration, changes runtime settings, steps the simulation, and prints simulation and plugin information.
+The following example loads an installed model with a plugin, changes runtime settings, steps the simulation, and
+prints simulation and plugin information.
 
 .. literalinclude:: examples/core_plugin_example.py
    :language: python
 
-Runtime Settings
-----------------
+Control And Runtime Settings
+----------------------------
 
-``env.settings`` is a runtime facade. Reads use a fresh read-only ``_EnvSettings`` copy, while supported writes call thread-safe C++ setters.
-Writable fields are:
+* ``pause()``, ``unpause()``, ``toggle_paused(paused)`` and ``is_running`` control the run state.
+* ``step(num_steps=1)`` advances a paused env and blocks until the steps ran. It releases the GIL.
+* ``set_rt_factor(factor)`` accepts ``0 < factor <= 1`` and only Studio's speed presets (for example 1, 0.5,
+  0.25, 0.1). Any other value raises ``ValueError`` naming the nearest preset and leaves the factor unchanged.
+* ``get_gravity()`` / ``set_gravity([x, y, z])`` read and write the model gravity.
+* ``sim_info`` reports the model path, validity, pause state, pending manual steps and the real-time factor setting.
+* ``handle_namespace`` is the ROS namespace of the server node (``/mujoco_server``).
 
-* ``running``
-* ``rt_factor``
-* ``busywait``
-* ``gravity``
+In eval mode, pausing a running env and changing settings need the admin hash passed to the constructor.
 
-Use ``env.settings.snapshot()`` to retrieve the raw read-only settings value object for debugging or tests.
+``env.settings`` is a live view. ``running``, ``rt_factor`` and ``gravity`` are writable; ``eval_mode`` is read-only.
+Writing any other name raises ``AttributeError``.
 
 Log Handler
 -----------
@@ -149,6 +117,8 @@ scalars such as ``timestep`` and ``iterations``, space-delimited arrays such as
 ``gravity`` and ``solimp``, disable flags ending in ``_disabled``, and enable
 flags such as ``energy``. ``island`` and ``multiccd`` are on by default and map
 to MuJoCo's inverted ``mjDSBL_ISLAND`` and ``mjDSBL_MULTICCD`` disable bits.
+The ``set_enableflag()``, ``set_disableflag()``, ``toggle_enableflag()`` and
+``toggle_disableflag()`` helpers patch single flags.
 
 A rejected patch leaves the previous snapshot unchanged and does not advance the
 Options Epoch. Validation failures raise ``ValueError`` with
@@ -161,30 +131,23 @@ Options Epoch. Validation failures raise ``ValueError`` with
        env.apply_runtime_options({"timestep": 0.002, "solimp": "0.9 0.95"})
    self.assertEqual(before, env.runtime_options)
 
-During the Loading Window, reads and writes raise ``RuntimeError`` with
-``Runtime Options unavailable during Loading Window``. Constructor keyword
-``runtime_options={...}`` applies startup-only patches before the first model
-load; invalid startup values raise ``ValueError`` at construction time.
+Constructor keyword ``runtime_options={...}`` applies a startup-only patch to
+the initial model; invalid startup values raise ``ValueError`` at construction
+time.
 
 Plugins
 -------
 
-Plugin configuration can be injected at construction time with ``plugin_config``, ``config_files``, and ``parameters``. Launch-provided configuration continues to work unchanged.
-
-``env.sim_info`` is the preferred public status object.
-It reports the model path, validity, load count, loading state, pause state, pending manual steps, and real-time factor values.
-``env.sim_state`` remains available as a low-level compatibility object for measured slowdown, model validity, and load count.
+Plugin configuration can be injected at construction time with ``plugin_config``, ``config_files``, and
+``parameters``. They merge in that order, so ``plugin_config`` wins over ``parameters``, which wins over
+``config_files``.
 
 ``env.plugins`` returns generic bound plugin objects.
 Each plugin exposes its name, type, load/reset timing, and callback timing EMAs.
-``env.plugin_names`` provides a convenience list of plugin names.
+``env.plugin_names`` provides a convenience list of plugin names, and ``env.plugin_stats`` the timing values.
 
-Each loaded plugin belongs to the current **Plugin Generation** — the complete
-adapter set for one Simulation Model and runtime data pair. Reload replaces the
-generation. Python plugin handles reacquire the host on every property or method
-access and compare the handle's generation to the active one. A handle retained
-across reload raises ``RuntimeError("plugin handle belongs to an inactive Plugin
-Generation")`` rather than returning stale backend state.
+Plugin handles reacquire the host on every property or method access. A handle kept after ``shutdown()`` raises
+``RuntimeError("plugin handle belongs to a destroyed Middleware Core")`` rather than returning stale backend state.
 
 Downstream packages can provide plugin-specific wrappers by registering with ``mujoco_ros.plugins`` when imported, or through entry points in the ``mujoco_ros.plugins`` group.
 Entry point names may match the plugin type suffix, the sanitized full plugin type, or the plugin instance name.
@@ -200,232 +163,26 @@ The loaded object can be a callable wrapper class, or expose ``bind(plugin)`` / 
 
 The same entry points are importable as dynamic submodules, for example ``import mujoco_ros.plugins.MyPlugin``.
 
-Rendering
----------
+Plugin wrappers run their backend access on the Studio physics thread. Values they return are converted to Python
+objects after that access ends.
 
-When offscreen rendering is enabled, camera metadata and frame access are
-available through ``mujoco_ros.rendering``:
+Viewer
+------
 
-.. code-block:: python
+``MujocoEnv(..., headless=False)`` shows Studio's window, which is the viewer. There is no separate Python viewer:
+``mujoco_ros.viewer.launch()`` and ``launch_passive()`` raise ``NotImplementedError``.
 
-   from mujoco_ros import MujocoEnv
-   from mujoco_ros.rendering import OffcamManager
+Removed Surfaces
+----------------
 
-   with MujocoEnv(model_path="/absolute/path/to/camera_model.xml") as env:
-       with OffcamManager(env.binding, env.model) as cameras:
-           rgb, depth, segment = cameras.buffer(0)
+Studio owns the model, so the surfaces of the earlier owning ``MujocoEnv`` are gone. These raise
+``NotImplementedError`` with a message that names MuJoCo Studio:
 
-The Python camera helper reads committed ``RenderCore`` leases directly. It
-does not subscribe to ROS image topics and does not maintain a private ring.
-Python demand is independent from ROS subscriber demand. A Python consumer can
-force a capture while ROS publishers keep their configured cadence. When both
-consumers select a frame, they use the same camera-specific capture identity.
+* ``load_from_path()``, ``load_from_string()``, ``load_model_from_string()`` (no load after start)
+* ``reset()``
+* ``env.model`` and ``env.data`` (no live MuJoCo structs)
+* ``attach_viewer()``
 
-``buffer_size == 1`` registers a one-shot consumer: idle managers do not render
-until ``borrow_latest_*`` or ``copy_*`` requests a frame. ``buffer_size > 1``
-registers an explicit async cadence (one capture per simulation step,
-independent from ROS) so step-then-read history fills without continuous idle
-demand.
-
-``buffer(last_n=...)`` returns stable copied NumPy arrays. Borrowed access is
-read-only and keeps its lease alive for the context-manager lifetime:
-
-.. code-block:: python
-
-   with cameras.camera(0).borrow_latest_rgb() as rgb:
-       assert not rgb.flags.writeable
-       print(rgb.capture_id, rgb.frame_generation)
-
-Copies remain valid after later captures, resize operations, and reloads.
-Use ``OffcamManager.close()`` or a ``with OffcamManager(...)`` block to release
-Python render registrations explicitly. Manager destruction performs the same
-cleanup.
-Reload advances the frame generation. A borrowed view already acquired keeps
-its old lease and remains readable. Acquire a new borrowed view after reload.
-
-Camera wrappers rebind by camera name through ``OffscreenCameraConfig``. Their
-``width``, ``height``, ``cam_name``, ``fps``, and plane metadata always
-describe the active camera descriptor for that name. ``borrow_latest_*`` returns
-a frame lease; ``copy_*`` copies the bytes from those leases. A separately held
-native camera descriptor remains an old-layout snapshot, and an already
-acquired borrowed view keeps its old shape and frame generation.
-
-``cam.buffer`` remains a stable compatibility object. It delegates legacy
-native names such as ``getBufferHandles()`` and frame-count properties, while
-also supporting copied aggregate snapshots through
-``cam.buffer(last_n=2)``. Legacy ring indices, lock methods, reset mutators,
-and counter setters raise ``RuntimeError``. An unconfigured plane's read-only
-frame count remains ``0`` for compatibility.
-
-The aggregate ``buffer()`` result keeps its three-element shape. It uses
-``None`` for a plane that is not configured. The explicit
-``borrow_latest_*()`` and ``copy_*()`` accessors raise ``RuntimeError`` when
-their requested plane is not configured. For a configured plane with no
-committed frame yet, ``borrow_latest_*()`` raises ``RuntimeError`` while
-``copy_*()`` and aggregate ``buffer()`` snapshots may return ``None``. The
-removed native ring-buffer indices, lock methods, counter setters, and reset
-mutators raise ``RuntimeError``.
-``getBufferHandles()`` follows the same three-slot shape and returns ``None``
-for a missing plane.
-
-Interactive Viewer
-------------------
-
-Import the viewer module from the package root:
-
-.. code-block:: python
-
-   from mujoco_ros import MujocoEnv, viewer
-
-Blocking mode
-~~~~~~~~~~~~~
-
-``viewer.launch(env)`` blocks the calling thread and owns GLFW on that thread
-until the user closes the window. It returns only after the window closes.
-
-.. code-block:: python
-
-   with MujocoEnv(model_path="/path/to/model.xml") as env:
-       viewer.launch(env)
-
-Passive mode
-~~~~~~~~~~~~
-
-``viewer.launch_passive(env, auto_sync=False)`` returns immediately with a
-native lifetime handle. The viewer runs on a dedicated GUI thread. Only one live
-viewer is allowed per environment; a second launch raises
-``RuntimeError("a viewer is already running for this MujocoEnv")``.
-
-The handle supports ``close()``, ``is_running()``, ``sync(state_only=False)``,
-``lock()`` (reentrant context manager), and context-manager exit (which calls
-``close()``). Stale handles from an earlier viewer generation are
-generation-checked: ``close()`` on a stale or already-closed handle is an
-idempotent no-op; ``is_running()`` returns ``False``; ``sync()`` and ``lock()``
-raise ``RuntimeError("viewer is not running")``.
-
-Closing a passive window (Exit button, ``handle.close()``, or handle context
-exit) stops only that viewer. The environment and physics loop stay available.
-
-Viewer **Save XML** failures from ``mj_saveLastXML`` are logged through ROS and
-shown in the viewer's bottom notice. They do not exit the process (unlike
-``mju_error`` through the log handler).
-
-Automatic passive mode (``auto_sync=True``) synchronizes the viewer on each
-rendered frame and around supported binding access while Python is idle.
-Manual passive mode (the default) never auto-syncs; call ``handle.sync()`` after
-binding changes, typically while holding ``handle.lock()``:
-
-.. code-block:: python
-
-   with MujocoEnv(model_path="/path/to/model.xml") as env:
-       with viewer.launch_passive(env, auto_sync=True) as handle:
-           env.unpause()
-           env.set_gravity([0.0, 0.0, -9.81])
-
-.. code-block:: python
-
-   with MujocoEnv(model_path="/path/to/model.xml") as env:
-       with viewer.launch_passive(env) as handle:
-           with handle.lock():
-               env.pause()
-           handle.sync()
-
-Covered auto-sync operations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When ``auto_sync=True``, these binding reads pull viewer-side state into Python
-before returning:
-
-* gravity (``get_gravity()``)
-* Runtime Options (``runtime_options``, ``apply_runtime_options()`` reads)
-* settings (``settings``, ``settings.snapshot()``)
-* simulation state/info (``sim_state``, ``sim_info``)
-* model/data snapshots (``model``, ``data``)
-* running state (``is_running``, ``settings.running``)
-
-These binding writes push Python-side state to the viewer after succeeding:
-
-* load (``load_model_from_string()``, ``load_from_path()``, ``load_from_string()``)
-* step, reset
-* pause/unpause (``pause()``, ``unpause()``, ``toggle_paused()``)
-* real-time factor (``set_rt_factor()``, ``settings.rt_factor``)
-* busywait (``settings.busywait``)
-* gravity (``set_gravity()``, ``settings.gravity``)
-* Runtime Options (``apply_runtime_options()``)
-* enable/disable flag helpers (``set_enableflag()``, ``set_disableflag()``,
-  ``toggle_enableflag()``, ``toggle_disableflag()``)
-
-Raw writes through ``env.model`` or ``env.data`` are unsupported and do not sync
-the viewer.
-
-Build requirement and backend reporting
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Interactive viewing requires a build configured with ``WITH_GUI=ON``. Builds
-with ``WITH_GUI=OFF`` raise
-``RuntimeError("mujoco_ros.viewer requires a build configured with WITH_GUI=ON")``.
-Missing-display and GLFW initialization errors propagate; they are not swallowed.
-
-Visible viewer GLFW and offscreen RenderCore are configured independently
-(offscreen may still use a hidden GLFW context when ``ANY`` resolves that way):
-
-* ``WITH_GUI`` controls the visible GLFW viewer backend.
-* ``OFFSCREEN_BACKEND`` controls RenderCore offscreen capture.
-* ``pymujoco_ros.__viewer_backend__`` reports the first (``"GLFW"`` or ``"NONE"``).
-* ``pymujoco_ros.__render_backend__`` reports the second.
-
-Deprecation
-~~~~~~~~~~~
-
-``MujocoEnv.attach_viewer(active=True)`` is deprecated. It maps ``active=True``
-to blocking ``viewer.launch(self)`` and ``active=False`` to
-``viewer.launch_passive(self, auto_sync=True)``.
-
-Known limitations
-~~~~~~~~~~~~~~~~~
-
-Passive GLFW runs on a dedicated non-process-main viewer thread.
-This follows MuJoCo's passive-viewer shape but may be platform- or driver-sensitive
-on some systems.
-
-Hybrid-NVIDIA laptop frozen-frame behavior is not guaranteed on all drivers.
-Cooperative ``pump()`` and a separate-process GUI remain future options.
-
-Render failures and capacity limits
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Offscreen rendering uses the shared ``mujoco_ros_render_core`` library. The
-offscreen backend is selected at build time through ``OFFSCREEN_BACKEND``
-(``ANY``, EGL, OSMesa, or ``DISABLE``). Visible GLFW GUI is controlled
-independently by ``WITH_GUI=ON`` or ``WITH_GUI=OFF``. With ``WITH_GUI=ON``,
-``ANY`` uses a hidden GLFW context for offscreen rendering (EGL only on a
-detected hardware device) and ``OSMESA`` is rejected at configure time.
-
-When configured camera history or byte demand exceeds the RenderCore budget,
-model setup fails loudly with an explicit error such as ``configured frame slot
-capacity ... exceeds RenderCore frame boundary budget ...``. The server does
-not shrink history or return empty placeholders.
-
-At runtime, capacity pressure surfaces as non-terminal ``FrameStatusCode`` values
-such as ``kFrameSlotsExhausted`` and ``kGenerationCapacityExhausted``. These are
-distinct from backend integrity failures
-(``kTerminalError``, ``kBackendFailure``, ``kBackendUnavailable``).
-
-When the configured backend is disabled or fails to initialize, frame access
-returns terminal status rather than empty placeholders.
-
-Python plane accessors raise ``RuntimeError`` for unconfigured planes and for
-legacy ring-buffer APIs; they do not fabricate zero-filled frames.
-``borrow_latest_*()`` also raises ``RuntimeError`` when a configured plane has
-no committed frame yet. ``copy_*()`` and aggregate ``buffer()`` snapshots may
-return ``None`` for a configured plane that has not committed a frame yet.
-
-Current Limitations
--------------------
-
-The core plugin packages currently provide specialized wrappers for sensors, laser, mocap, and control when their Python packages are importable.
-The current port intentionally skips direct pixel rendering and MoveIt helpers.
-Cooperative viewer ``pump()`` and a separate-process GUI are not implemented yet.
-Passive GLFW runs on a dedicated non-process-main viewer thread; this
-follows MuJoCo's passive-viewer shape but may be platform- or driver-sensitive.
-Hybrid-NVIDIA laptop frozen-frame behavior is not guaranteed on all drivers.
+These are removed: ``operational_status`` and its waits, ``render_backpressure_policy``, the ``start_*`` /
+``wait_*_join`` thread controls, ``load_count``, ``sim_state``, ``filename``, the ``settings.busywait`` field, the
+``python_reload_service``, and the ``mujoco_ros.rendering`` camera helpers.

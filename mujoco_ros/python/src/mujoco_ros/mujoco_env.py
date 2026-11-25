@@ -1,13 +1,17 @@
+"""Python handle on a MuJoCo ROS Simulation Server hosted by MuJoCo Studio inside this process.
+
+Studio owns model, data and stepping and runs on a worker thread; MujocoEnv drives it through the Simulation
+Middleware Core. The model is fixed at construction: pass ``model_path`` or use ``from_description*``.
+"""
+
 from pathlib import Path
 import copy
 import os
 import sys
 import tempfile
-import threading
 import time
-import warnings
 
-from pymujoco_ros import _MujocoEnvWrapper
+from pymujoco_ros import _StudioHost
 from pymujoco_ros import __mujoco_version__
 from pymujoco_ros import __ros_version__
 
@@ -37,7 +41,6 @@ def _is_ros1():
 _DEFAULT_VERBOSE_LOGGERS_ROS2 = {
     "mujoco_server": "debug",
     "mujoco_ros_plugin_loader": "debug",
-    "Viewer": "debug",
     "mujoco_ros_control": "debug",
     "sensors": "debug",
     "lasers": "debug",
@@ -50,6 +53,8 @@ _DEFAULT_VERBOSE_LOGGERS_ROS1 = {
     "ros.mujoco_ros_mocap": "debug",
 }
 
+_SERVER_NODE = "mujoco_server"
+
 
 def _resolve_log_levels(verbose, log_levels):
     defaults = _DEFAULT_VERBOSE_LOGGERS_ROS1 if _is_ros1() else _DEFAULT_VERBOSE_LOGGERS_ROS2
@@ -59,10 +64,7 @@ def _resolve_log_levels(verbose, log_levels):
 
 
 def _apply_ros2_log_levels(log_levels):
-    # rclcpp has no post-init logger-level API exposed here, so this must run
-    # before EnsureRosInitialized() (mujoco_env.cpp) consumes sys.argv -- i.e.
-    # before _MujocoEnvWrapper is constructed. Mirrors _prepare_parameters's
-    # --params-file injection below.
+    # rclcpp reads --log-level only at init, which _StudioHost runs on sys.argv.
     if not log_levels:
         return
     if "--ros-args" not in sys.argv:
@@ -72,9 +74,7 @@ def _apply_ros2_log_levels(log_levels):
 
 
 def _apply_ros1_log_levels(log_levels):
-    # roscpp has no --log-level CLI equivalent, so this runs the other way
-    # around: after roscpp is initialized, via the ros::console::set_logger_level
-    # wrapper exposed as pymujoco_ros.set_ros1_logger_level (mujoco_env.cpp).
+    # roscpp has no --log-level CLI equivalent, so loggers are reconfigured after roscpp is initialized.
     if not log_levels:
         return
     from pymujoco_ros import set_ros1_logger_level
@@ -130,11 +130,51 @@ def _ros1_plugin_config(plugin_config):
     return {"MujocoPlugins": plugin_config}
 
 
-def _is_existing_file(value):
-    try:
-        return Path(os.fspath(value)).is_file()
-    except OSError:
-        return False
+# Applied only when neither a constructor kwarg nor config_files/parameters set the key.
+_STARTUP_DEFAULTS = {"headless": True, "unpause": False}
+
+# Sections of a ROS 2 parameter file that the server node reads.
+_ROS2_SERVER_SECTIONS = ("/mujoco_server", "mujoco_server", "/**", "**")
+
+
+def _unconfigured_defaults(config):
+    if _is_ros1():
+        configured = {key.strip("/") for key in config}
+    else:
+        configured = set()
+        for section in _ROS2_SERVER_SECTIONS:
+            node = config.get(section)
+            if isinstance(node, dict) and isinstance(node.get("ros__parameters"), dict):
+                configured.update(node["ros__parameters"])
+    return {key: value for key, value in _STARTUP_DEFAULTS.items() if key not in configured}
+
+
+def _ros1_nested(flat):
+    """Dotted server parameter names are '/'-separated on ROS 1."""
+    nested = {}
+    for key, value in flat.items():
+        *parents, leaf = key.split(".")
+        node = nested
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[leaf] = value
+    return nested
+
+
+def _description_params(urdf_path, srdf_path, generate_actuators, attach_prefix):
+    # The server reads every description key as a string.
+    params = {
+        "urdf.source": "file",
+        "urdf.path": os.fspath(urdf_path),
+        "description.generate_actuators": "true" if generate_actuators else "false",
+        "description.attach_prefix": str(attach_prefix),
+        # load_model_from_description compiles with a fixed base; keep both paths equal.
+        "description.base_mode": "fixed",
+    }
+    if srdf_path:
+        params["srdf.source"] = "file"
+        params["srdf.path"] = os.fspath(srdf_path)
+    return params
 
 
 def _fetch_topic_content(topic, timeout):
@@ -201,28 +241,28 @@ def _write_temp_description_file(content, suffix):
     return path
 
 
+def _studio_owned(feature, instead):
+    return NotImplementedError(
+        f"{feature} is not available: MuJoCo Studio owns the model and data of a MujocoEnv. {instead}"
+    )
+
+
+_NEW_ENV = (
+    "Shut this MujocoEnv down and construct a new one with model_path= or from_description()."
+)
+
+
 class RuntimeSettings:
+    """Live view on the settings a MujocoEnv can change."""
+
     def __init__(self, env):
         object.__setattr__(self, "_env", env)
 
-    def _snapshot(self):
-        return self._env.binding.settings
-
-    def snapshot(self):
-        return self._snapshot()
-
-    def __getattr__(self, name):
-        return getattr(self._snapshot(), name)
-
     def __setattr__(self, name, value):
-        writable = {"running", "rt_factor", "busywait", "gravity", "render_backpressure_policy"}
-        if name == "_env":
+        if name in ("running", "rt_factor", "gravity"):
             object.__setattr__(self, name, value)
             return
-        if name in writable:
-            type(self).__dict__[name].fset(self, value)
-            return
-        raise AttributeError(f"'{name}' is a read-only runtime setting snapshot field")
+        raise AttributeError(f"'{name}' is not a writable runtime setting")
 
     @property
     def running(self):
@@ -234,19 +274,11 @@ class RuntimeSettings:
 
     @property
     def rt_factor(self):
-        return self._env.sim_info.rt_setting
+        return self._env.binding.rt_factor
 
     @rt_factor.setter
     def rt_factor(self, value):
         self._env.set_rt_factor(float(value))
-
-    @property
-    def busywait(self):
-        return self._snapshot().busywait
-
-    @busywait.setter
-    def busywait(self, value):
-        self._env.binding.set_busywait(int(value))
 
     @property
     def gravity(self):
@@ -257,12 +289,8 @@ class RuntimeSettings:
         self._env.set_gravity(value)
 
     @property
-    def render_backpressure_policy(self):
-        return self._env.render_backpressure_policy
-
-    @render_backpressure_policy.setter
-    def render_backpressure_policy(self, value):
-        self._env.render_backpressure_policy = str(value)
+    def eval_mode(self):
+        return self._env.binding.eval_mode
 
 
 _ENABLE_FLAG_FIELDS = {
@@ -299,6 +327,16 @@ _INVERTED_DISABLE_FIELDS = frozenset({'island', 'multiccd'})
 
 
 class MujocoEnv:
+    """A Studio-hosted Simulation Server in this process, started paused on its initial model.
+
+    Only one MujocoEnv may run per process at a time. The constructor returns once the model is operational and
+    raises when Studio cannot start it. ``headless=False`` shows Studio's window, which then is the viewer.
+    ``headless`` and ``unpause`` override ``config_files``/``parameters`` only when passed; unset everywhere, the
+    env starts headless and paused.
+    """
+
+    _running = False
+
     def __init__(
         self,
         admin_hash=None,
@@ -310,48 +348,64 @@ class MujocoEnv:
         parameters=None,
         plugin_config=None,
         model_path=None,
-        python_reload_service=False,
         verbose=False,
         log_levels=None,
         runtime_options=None,
+        headless=None,
+        unpause=None,
+        startup_timeout=30.0,
+        _description=None,
+        _model_source=None,
     ):
-        self._ros_initialized = False
+        self._env = None
+        # Before any ROS parameter is set: they are process-global, and a refused env's cleanup would delete the
+        # running env's.
+        if MujocoEnv._running:
+            raise RuntimeError(
+                "only one MujocoEnv may run per process at a time; shut the other one down first"
+            )
+        self._temp_param_file = None
+        self._ros1_param_keys = []
         self._ros_core = RosCore(
             managed=manage_ros_core, timeout=ros_core_timeout, use_sim_time=use_sim_time
         )
         self._ros_core.start()
+        try:
+            source_params = {
+                key: bool(value)
+                for key, value in (("headless", headless), ("unpause", unpause))
+                if value is not None
+            }
+            if model_path is not None:
+                model_path = os.fspath(model_path)
+                if not Path(model_path).is_file():
+                    raise FileNotFoundError(f"model_path '{model_path}' is not a file")
+                source_params["modelfile"] = model_path
+            source_params.update(_description or {})
+            self._prepare_parameters(
+                config_files or [], parameters or {}, plugin_config, source_params
+            )
 
-        self._temp_param_file = None
-        self._reload_service = None
-        self._reload_node = None
-        self._reload_executor = None
-        self._reload_thread = None
-        self._current_model_source = model_path
+            resolved_log_levels = _resolve_log_levels(verbose, log_levels)
+            if not _is_ros1():
+                _apply_ros2_log_levels(resolved_log_levels)
+            if initialize_ros:
+                ensure_ros_initialized(_SERVER_NODE)
+            if _is_ros1():
+                _apply_ros1_log_levels(resolved_log_levels)
 
-        self._prepare_parameters(config_files or [], parameters or {}, plugin_config)
-
-        resolved_log_levels = _resolve_log_levels(verbose, log_levels)
-        if not _is_ros1():
-            _apply_ros2_log_levels(resolved_log_levels)
-
-        if initialize_ros:
-            self._ros_initialized = ensure_ros_initialized("mujoco_server")
-
-        if _is_ros1():
-            _apply_ros1_log_levels(resolved_log_levels)
-
-        self._env = _MujocoEnvWrapper(
-            admin_hash=admin_hash,
-            python_reload_service=python_reload_service,
-            runtime_options=runtime_options,
-        )
+            self._env = _StudioHost(
+                admin_hash=admin_hash or "",
+                params_file=self._temp_param_file or "",
+                runtime_options=runtime_options,
+                model_path=_model_source or model_path or "",
+                startup_timeout=float(startup_timeout),
+            )
+            MujocoEnv._running = True
+        except BaseException:
+            self._release_ros_resources()
+            raise
         self._settings = RuntimeSettings(self)
-
-        if python_reload_service:
-            self._start_reload_service()
-
-        if model_path is not None:
-            self.load_from_path(model_path)
 
     @classmethod
     def from_description(
@@ -363,17 +417,15 @@ class MujocoEnv:
         ros_params=None,
         **launch_kw_args,
     ):
-        from pymujoco_ros import load_model_from_description
-
-        model, data = load_model_from_description(
-            urdf_path,
-            srdf_path,
-            generate_actuators=generate_actuators,
-            attach_prefix=attach_prefix,
+        """Studio compiles the initial model from URDF (and SRDF) files."""
+        return cls(
+            parameters=ros_params,
+            _description=_description_params(
+                urdf_path, srdf_path, generate_actuators, attach_prefix
+            ),
+            _model_source=os.fspath(urdf_path),
+            **launch_kw_args,
         )
-        env = cls(parameters=ros_params, **launch_kw_args)
-        env._load_python_model(model, data, filename=urdf_path)
-        return env
 
     @classmethod
     def from_description_topic(
@@ -394,60 +446,58 @@ class MujocoEnv:
         (see _fetch_topic_content); this mirrors the server-side kTopic
         DescriptionSource convention (description_bundle.hpp). ros_params is
         forwarded to MujocoEnv's own `parameters` kwarg, becoming top-level
-        mujoco_server ROS params -- e.g. domain_id, or any other param a
-        plugin reads off env_ptr_->get_parameter(...)."""
-        from pymujoco_ros import load_model_from_description
-
-        urdf_content = _fetch_topic_content(urdf_topic, timeout)
-
-        urdf_path = _write_temp_description_file(urdf_content, ".urdf")
-        resolved_srdf_path = srdf_path
-        temp_srdf_path = ""
-        if not resolved_srdf_path and srdf_topic:
-            srdf_content = _fetch_topic_content(srdf_topic, timeout)
-            temp_srdf_path = _write_temp_description_file(srdf_content, ".srdf")
-            resolved_srdf_path = temp_srdf_path
+        mujoco_server ROS params."""
+        temp_files = [
+            _write_temp_description_file(_fetch_topic_content(urdf_topic, timeout), ".urdf")
+        ]
         try:
-            model, data = load_model_from_description(
-                urdf_path,
-                resolved_srdf_path,
-                generate_actuators=generate_actuators,
-                attach_prefix=attach_prefix,
+            resolved_srdf_path = srdf_path
+            if not resolved_srdf_path and srdf_topic:
+                temp_files.append(
+                    _write_temp_description_file(
+                        _fetch_topic_content(srdf_topic, timeout), ".srdf"
+                    )
+                )
+                resolved_srdf_path = temp_files[-1]
+            # The server has compiled the model once the constructor returns.
+            return cls(
+                parameters=ros_params,
+                _description=_description_params(
+                    temp_files[0], resolved_srdf_path, generate_actuators, attach_prefix
+                ),
+                _model_source=urdf_topic,
+                **launch_kw_args,
             )
         finally:
-            os.unlink(urdf_path)
-            if temp_srdf_path:
-                os.unlink(temp_srdf_path)
+            for path in temp_files:
+                os.unlink(path)
 
-        env = cls(parameters=ros_params, **launch_kw_args)
-        env._load_python_model(model, data, filename=urdf_topic)
-        return env
-
-    def _prepare_parameters(self, config_files, parameters, plugin_config):
+    def _prepare_parameters(self, config_files, parameters, plugin_config, source_params):
         if _is_ros1():
             config = {}
             for config_file in config_files:
                 config = _deep_merge(config, _load_yaml_file(os.fspath(config_file)))
             config = _deep_merge(config, parameters)
             config = _deep_merge(config, _ros1_plugin_config(plugin_config))
-            if config:
-                import rosgraph
+            config = _deep_merge(config, _unconfigured_defaults(config))
+            config = _deep_merge(config, _ros1_nested(source_params))
+            import rosgraph
 
-                master = rosgraph.Master("/mujoco_ros_python")
-                for key, value in config.items():
-                    normalized_key = key.strip("/")
-                    master.setParam("/" + normalized_key, value)
-                    master.setParam("/mujoco_server/" + normalized_key, value)
+            master = rosgraph.Master("/mujoco_ros_python")
+            for key, value in config.items():
+                normalized_key = key.strip("/")
+                for name in ("/" + normalized_key, f"/{_SERVER_NODE}/" + normalized_key):
+                    master.setParam(name, value)
+                    self._ros1_param_keys.append(name)
             return
 
         config = {}
         for config_file in config_files:
             config = _deep_merge(config, _load_yaml_file(os.fspath(config_file)))
-        if parameters:
-            config = _deep_merge(config, {"/mujoco_server": {"ros__parameters": parameters}})
+        config = _deep_merge(config, {"/mujoco_server": {"ros__parameters": parameters}})
         config = _deep_merge(config, _ros2_plugin_config(plugin_config))
-        if not config:
-            return
+        server_params = {**_unconfigured_defaults(config), **source_params}
+        config = _deep_merge(config, {"/mujoco_server": {"ros__parameters": server_params}})
 
         import yaml
 
@@ -455,74 +505,58 @@ class MujocoEnv:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             yaml.safe_dump(config, stream)
         self._temp_param_file = path
-        if "--ros-args" not in sys.argv:
-            sys.argv.extend(["--ros-args"])
-        sys.argv.extend(["--params-file", path])
 
-    def _model_from_string(self, model_or_path):
-        import mujoco
+    def _release_ros_resources(self):
+        leaked = []
+        if self._ros1_param_keys:
+            # A later MujocoEnv must not inherit this one's model source or plugins.
+            import rosgraph
 
-        model_or_path = (
-            os.fspath(model_or_path) if isinstance(model_or_path, os.PathLike) else model_or_path
-        )
-        model_path = Path(str(model_or_path))
-        if model_path.suffix == ".xml" and _is_existing_file(model_path):
-            return mujoco.MjModel.from_xml_path(str(model_path))
-        if model_path.suffix == ".mjb" and _is_existing_file(model_path):
-            return mujoco.MjModel.from_binary_path(str(model_path))
-        return mujoco.MjModel.from_xml_string(str(model_or_path))
+            master = rosgraph.Master("/mujoco_ros_python")
+            for name in self._ros1_param_keys:
+                try:
+                    master.deleteParam(name)
+                except Exception as exc:
+                    leaked.append(f"{name} ({exc})")
+            self._ros1_param_keys = []
+        if self._ros_core is not None:
+            self._ros_core.shutdown()
+            self._ros_core = None
+        if self._temp_param_file is not None:
+            try:
+                os.unlink(self._temp_param_file)
+            except OSError:
+                pass
+            self._temp_param_file = None
+        if leaked:
+            raise RuntimeError(
+                "could not delete this MujocoEnv's ROS parameters; a later env would inherit them: "
+                + ", ".join(leaked)
+            )
 
-    def _load_python_model(self, model, data, filename=""):
-        filename = os.fspath(filename) if isinstance(filename, os.PathLike) else filename
-        self._current_model_source = filename
-        return self._env._load(model, data, filename)
-
-    def load_from_path(self, path):
-        import mujoco
-
-        path = os.fspath(path)
-        model = self._model_from_string(path)
-        data = mujoco.MjData(model)
-        return self._load_python_model(model, data, str(path))
-
-    def load_from_string(self, model_xml, filename=''):
-        import mujoco
-
-        filename = os.fspath(filename) if isinstance(filename, os.PathLike) else filename
-        model = self._model_from_string(model_xml)
-        data = mujoco.MjData(model)
-        return self._load_python_model(model, data, filename)
-
-    def start_physics_loop(self):
-        self._env.start_physics_loop()
-
-    def start_event_loop(self):
-        self._env.start_event_loop()
-
-    def load_model_from_string(self, model_or_path):
-        model_or_path = (
-            os.fspath(model_or_path) if isinstance(model_or_path, os.PathLike) else model_or_path
-        )
-        return self._env.load_model_from_string(model_or_path)
-
-    def attach_viewer(self, active=True):
-        warnings.warn(
-            'MujocoEnv.attach_viewer() is deprecated; use '
-            'mujoco_ros.viewer.launch() or launch_passive()',
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        from . import viewer
-
-        if active:
-            return viewer.launch(self)
-        return viewer.launch_passive(self, auto_sync=True)
+    def shutdown(self):
+        """Quits Studio and releases the ROS resources. Raises when Studio does not quit in time."""
+        native_error = None
+        if getattr(self, "_env", None) is not None:
+            try:
+                self._env.shutdown()
+            except BaseException as exc:
+                native_error = exc
+            finally:
+                self._env = None
+                MujocoEnv._running = False
+        if hasattr(self, "_ros_core"):
+            try:
+                self._release_ros_resources()
+            except RuntimeError as exc:
+                if native_error is None:
+                    raise
+                raise native_error from exc
+        if native_error is not None:
+            raise native_error
 
     def step(self, num_steps=1, blocking=True):
         return self._env.step(num_steps, blocking)
-
-    def reset(self):
-        self._env.reset()
 
     def pause(self, admin_hash=""):
         return self.toggle_paused(True, admin_hash)
@@ -534,21 +568,14 @@ class MujocoEnv:
         return self._env.toggle_paused(paused, admin_hash)
 
     def set_rt_factor(self, rt_factor, admin_hash=""):
+        """The factor must be one of Studio's speed presets in (0, 1]; any other value raises ValueError."""
         return self._env.set_rt_factor(rt_factor, admin_hash)
-
-    @property
-    def render_backpressure_policy(self):
-        return self._env.render_backpressure_policy
-
-    @render_backpressure_policy.setter
-    def render_backpressure_policy(self, value):
-        self._env.render_backpressure_policy = str(value)
 
     def get_gravity(self):
         return self._env.get_gravity()
 
     def set_gravity(self, gravity, admin_hash=""):
-        return self._env.set_gravity(gravity, admin_hash)
+        return self._env.set_gravity(list(gravity), admin_hash)
 
     @property
     def runtime_options(self):
@@ -557,154 +584,13 @@ class MujocoEnv:
     def apply_runtime_options(self, values):
         return self._env.apply_runtime_options(values)
 
-    def _start_reload_service(self):
-        if _is_ros1():
-            import rospy
-            from mujoco_ros_msgs.srv import Reload
-
-            if not rospy.core.is_initialized():
-                rospy.init_node("mujoco_ros_python_reload", anonymous=True, disable_signals=True)
-            self._reload_service = rospy.Service(
-                f"{self.handle_namespace}/reload", Reload, self._reload_cb_ros1
-            )
-            return
-
-        import rclpy
-        from rclpy.executors import SingleThreadedExecutor
-        from mujoco_ros_msgs.srv import Reload
-
-        if not rclpy.ok():
-            rclpy.init()
-        self._reload_node = rclpy.create_node("mujoco_ros_python_reload")
-        self._reload_service = self._reload_node.create_service(
-            Reload, f"{self.handle_namespace}/reload", self._reload_cb_ros2
-        )
-        self._reload_executor = SingleThreadedExecutor()
-        self._reload_executor.add_node(self._reload_node)
-        self._reload_thread = threading.Thread(target=self._reload_executor.spin, daemon=True)
-        self._reload_thread.start()
-
-    def _reload_impl(self, model):
-        try:
-            source = model or self._current_model_source
-            if source is None:
-                return False, "No Python-owned model source is available for reload"
-            source = os.fspath(source) if isinstance(source, os.PathLike) else source
-            success = (
-                self.load_from_path(source)
-                if _is_existing_file(source)
-                else self.load_from_string(source)
-            )
-            return bool(success), ""
-        except Exception as exc:
-            return False, str(exc)
-
-    def _reload_cb_ros1(self, req):
-        from mujoco_ros_msgs.srv import ReloadResponse
-
-        # Keep the rospy service thread free while the load waits on EventLoop.
-        # Holding that thread across a blocking load can deadlock ROS1 transport
-        # against dynparam/updateConfig during CompleteEnvSetup on OFFSCREEN=DISABLE.
-        done = threading.Event()
-        outcome = [False, "reload worker did not finish"]
-
-        def _run():
-            try:
-                outcome[0], outcome[1] = self._reload_impl(req.model)
-            finally:
-                done.set()
-
-        worker = threading.Thread(target=_run, name="mujoco_ros_python_reload", daemon=True)
-        worker.start()
-        if not done.wait(timeout=30.0):
-            return ReloadResponse(
-                success=False, status_message="Timed out while reloading Python-owned model"
-            )
-        return ReloadResponse(success=outcome[0], status_message=outcome[1])
-
-    def _reload_cb_ros2(self, req, res):
-        success, status = self._reload_impl(req.model)
-        res.success = success
-        res.status_message = status
-        return res
-
-    def shutdown(self):
-        native_error = None
-        if getattr(self, "_reload_executor", None) is not None:
-            self._reload_executor.shutdown()
-            self._reload_executor = None
-        if getattr(self, "_reload_thread", None) is not None:
-            self._reload_thread.join(timeout=1.0)
-            self._reload_thread = None
-        if getattr(self, '_reload_node', None) is not None:
-            self._reload_node.destroy_node()
-            self._reload_node = None
-        if getattr(self, "_reload_service", None) is not None:
-            if hasattr(self._reload_service, "shutdown"):
-                self._reload_service.shutdown()
-            self._reload_service = None
-
-        if getattr(self, "_env", None) is not None:
-            try:
-                self._env.shutdown()
-            except BaseException as exc:
-                native_error = exc
-            finally:
-                self._env = None
-
-        if getattr(self, "_ros_core", None) is not None:
-            self._ros_core.shutdown()
-            self._ros_core = None
-
-        if getattr(self, "_temp_param_file", None) is not None:
-            # sys.argv is process-global and rclpy.init() re-parses it on every
-            # call; leaving our "--params-file <path>" pair behind breaks the
-            # *next* MujocoEnv/rclpy.init() in this process once the file below
-            # is deleted (RCLError: "Couldn't parse params file").
-            pair = ["--params-file", self._temp_param_file]
-            for i in range(len(sys.argv) - 1):
-                if sys.argv[i] == pair[0] and sys.argv[i + 1] == pair[1]:
-                    sys.argv.pop(i)
-                    sys.argv.pop(i)
-                    break
-            try:
-                os.unlink(self._temp_param_file)
-            except OSError:
-                pass
-            self._temp_param_file = None
-
-        if native_error is not None:
-            raise native_error
-
-    def wait_for_physics_join(self):
-        self._env.wait_for_physics_join()
-
-    def wait_for_events_join(self):
-        self._env.wait_for_events_join()
-
     @property
     def model_valid(self):
         return self._env.model_valid
 
     @property
-    def load_count(self):
-        return self._env.load_count
-
-    @property
-    def operational_status(self):
-        return self._env.operational_status
-
-    def wait_for_operational_status_idle(self, timeout=5.0):
-        if not self._env.wait_for_operational_status_idle(int(timeout * 1000)):
-            raise RuntimeError("environment did not become idle before timeout")
-
-    @property
     def settings(self):
         return self._settings
-
-    @property
-    def sim_state(self):
-        return self._env.sim_state
 
     @property
     def sim_info(self):
@@ -727,24 +613,41 @@ class MujocoEnv:
         return self._env.sensors
 
     @property
-    def model(self):
-        return self._env.model
-
-    @property
-    def data(self):
-        return self._env.data
-
-    @property
-    def filename(self):
-        return self._env.filename
-
-    @property
     def handle_namespace(self):
         return self._env.handle_namespace
 
     @property
     def is_running(self):
         return self._env.is_running
+
+    def load_from_path(self, path):
+        raise _studio_owned("Loading another model", _NEW_ENV)
+
+    def load_from_string(self, model_xml, filename=''):
+        raise _studio_owned("Loading another model", _NEW_ENV)
+
+    def load_model_from_string(self, model_or_path):
+        raise _studio_owned("Loading another model", _NEW_ENV)
+
+    def reset(self):
+        raise _studio_owned("reset()", "The Studio host cannot reset the simulation yet.")
+
+    @property
+    def model(self):
+        raise _studio_owned(
+            "env.model", "Read the simulation through its plugins or ROS interfaces."
+        )
+
+    @property
+    def data(self):
+        raise _studio_owned(
+            "env.data", "Read the simulation through its plugins or ROS interfaces."
+        )
+
+    def attach_viewer(self, active=True):
+        raise _studio_owned(
+            "attach_viewer()", "Construct the MujocoEnv with headless=False to see Studio."
+        )
 
     def set_enableflag(self, bit: int, enable: bool):
         if isinstance(bit, mujoco._enums.mjtEnableBit):

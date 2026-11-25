@@ -1,5 +1,9 @@
 <?xml version="1.0"?>
 <launch>
+  <arg name="studio_home" />
+
+  <!-- Studio persists its settings in $HOME/.mujoco.ini. -->
+  <env name="HOME" value="$(arg studio_home)" />
 
   <env name="ROSCONSOLE_FORMAT" value="[${severity}] [${time}] [${logger}] [${node}]: ${message}"/>
   <env name="ROSCONSOLE_CONFIG_FILE"
@@ -7,15 +11,7 @@
 
   <param name="/use_sim_time" value="true"/>
 
-  <rosparam>
-    MujocoPlugins:
-    - example_param: 0.0
-      nested_array_param_1:
-      - nested_array_param_2: true
-      nested_struct_param_1:
-        nested_struct_param_2: true
-      type: mujoco_ros/TestPlugin
-  </rosparam>
+  <rosparam ns="mujoco_server" command="load" file="$(dirname)/mujoco_server_plugins.ros1.yaml" />
 
   <test test-name="python_bindings_plugin_test" pkg="mujoco_ros" type="python_bindings_plugin_test.py"
         time-limit="60.0"/>
