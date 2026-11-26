@@ -45,7 +45,7 @@ if(NOT WITH_STUDIO STREQUAL "OFF")
     set(MJR_WITH_STUDIO ON)
   elseif(WITH_STUDIO STREQUAL "ON")
     message(FATAL_ERROR
-      "WITH_STUDIO=ON but the patched MuJoCo Studio library is missing from "
+      "WITH_STUDIO=ON but the MuJoCo Studio library is missing from "
       "MUJOCO_DIR='${MUJOCO_DIR}'. Run "
       "mujoco_ros/third_party/mujoco_studio/install_studio_library.sh first.")
   endif()

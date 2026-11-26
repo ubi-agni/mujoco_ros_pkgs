@@ -26,7 +26,8 @@ RUN apt-get -q update && \
 # Install MuJoCo versions
 RUN src/mujoco_ros_pkgs/.docker/mujoco_installer.sh
 
-# Add the patched MuJoCo Studio library (Noble only: jammy Studio is not a CI target)
+# Build and install the MuJoCo Studio library from the vendored tree in the build context
+# (no clone, no patch overlay). Noble only: jammy Studio is not a CI target.
 RUN . /etc/os-release && \
     if [ "${VERSION_CODENAME}" = "noble" ]; then \
       apt-get -q update && \
