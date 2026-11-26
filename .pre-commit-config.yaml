@@ -12,6 +12,9 @@
 #
 # See https://github.com/pre-commit/pre-commit
 
+# Vendored upstream sources keep their upstream formatting so upstream diffs port cleanly.
+exclude: ^mujoco_ros/third_party/mujoco_studio/(studio|src|cmake)/
+
 repos:
   # Standard hooks
   - repo: https://github.com/pre-commit/pre-commit-hooks

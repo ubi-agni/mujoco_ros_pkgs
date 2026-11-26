@@ -345,7 +345,7 @@ add_test(NAME studio_bindings_config_contract
 )
 set_tests_properties(studio_bindings_config_contract PROPERTIES TIMEOUT 60)
 
-foreach(_studio_contract studio_stamp_config studio_stage_owner)
+foreach(_studio_contract studio_stamp_config studio_stage_owner studio_install_script_no_clone)
   add_test(NAME ${_studio_contract}_contract
     COMMAND ${CMAKE_COMMAND} -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -P ${PROJECT_SOURCE_DIR}/cmake/${_studio_contract}_test.cmake

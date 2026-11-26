@@ -1,8 +1,0 @@
-0001-studio-expose-SimControl-port-to-embedding-executabl.patch
-0002-studio-build-Studio-as-a-shared-library-for-custom-e.patch
-0003-studio-fail-LaunchStudio-when-the-initial-model-load.patch
-0004-studio-hide-the-SDL-window-in-headless-graphics-modes.patch
-0005-studio-hand-out-the-SimControl-port-before-the-initial-load.patch
-0006-studio-call-on_app_quitting-before-the-physics-thread-joins.patch
-0007-studio-notify-ModelPlugins-after-an-in-place-physics-reset.patch
-0008-studio-let-embedders-quit-Studio-without-process-signals.patch
