@@ -344,6 +344,11 @@ if (ROS_VERSION EQUAL "1")
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/cmake
   )
 
+  # Downstream ConfigureStudio hashes this tree (default ../third_party/mujoco_studio next to cmake/).
+  install(DIRECTORY third_party/mujoco_studio
+    DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/third_party
+  )
+
   install(FILES
     launch/launch_server.launch
     launch/simple_visual_robot.launch
@@ -458,6 +463,11 @@ else()
     cmake/FindOSMesa.cmake
     cmake/ConfigureStudio.cmake
     DESTINATION share/${PROJECT_NAME}/cmake
+  )
+
+  # Downstream ConfigureStudio hashes this tree (default ../third_party/mujoco_studio next to cmake/).
+  install(DIRECTORY third_party/mujoco_studio
+    DESTINATION share/${PROJECT_NAME}/third_party
   )
 
   if(MJR_WITH_STUDIO)
