@@ -32,8 +32,9 @@ Active hybrid packages:
 
 | Package | Purpose |
 | --- | --- |
-| `mujoco_ros` | Core simulator wrapper, server, rendering, plugin loading, ROS API |
+| `mujoco_ros` | Core simulator wrapper, Studio-hosted server, rendering, plugin loading, ROS API |
 | `mujoco_studio` | Owned MuJoCo Studio sources, the `libmujoco_studio.so` install script, and `ConfigureStudio` (no ROS dependencies) |
+| `mujoco_sim` | Plain `mujoco_server` with ordered initial load (ROS-free / FastDDS path; still finds Studio via `mujoco_ros` until extract-studio-description-core) |
 | `mujoco_ros_msgs` | Shared ROS 1 / ROS 2 messages, services, and actions |
 | `mujoco_ros_testing_utils` | Shared test fixtures and test assets |
 | `mujoco_ros_sensors` | MuJoCo native sensor publisher plugin |
@@ -143,7 +144,7 @@ The Extended Params schema reference lives at
 
 This work is licensed under the BSD 3-Clause License, see `LICENSE`.
 It is built on top of MuJoCo, which is released under the Apache 2.0 License.
-For MuJoCo and third-party notices, see `THIRD_PARTY_NOTICES`.
+For MuJoCo and third-party notices, see `mujoco_ros/THIRD_PARTY_NOTICES`.
 
 ## Cite
 

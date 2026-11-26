@@ -9,9 +9,11 @@ The full documentation is available at
 
 ## Core Runtime
 
-The core package provides the physics loop, event loop, clock publishing,
-viewer integration, offscreen rendering, plugin loading, and the ROS services
-and actions used to control a simulation.
+Production physics is owned by the MuJoCo Studio App. This package provides the
+Simulation Middleware that reacts to Studio: clock publishing, plugin loading,
+Runtime Options, offscreen camera consumers, and the ROS services and actions
+used to control a simulation. The legacy C++ `MujocoEnv` owner lives only in the
+test-only `mujoco_ros_test_env` library.
 
 ROS 1 exposes runtime tuning through dynamic reconfigure. ROS 2 exposes the
 same runtime option names as regular node parameters.
@@ -25,34 +27,26 @@ Options Epoch. During the Loading Window, reads and writes reject with
 `env.runtime_options` and `env.apply_runtime_options(dict)`; validation failures
 raise `ValueError` with `field + ": " + message`.
 
-`MujocoEnv` provides `AddNodeToExecutor()` and `RemoveNodeFromExecutor()` for
-ROS 2 plugins that create additional lifecycle nodes. Top-level plugins are
-registered automatically.
+On the ROS 2 Studio host, plugins that create additional lifecycle nodes can
+register them with the server executor. Top-level plugins are registered
+automatically.
 
 ## Python Bindings
 
-The Python bindings expose a hybrid wrapper around `MujocoEnv` through the
-`mujoco_ros.MujocoEnv` Python class and the native `pymujoco_ros` module. They
-support C++-owned and Python-owned models, runtime settings, service
-cross-checks, plugin objects, and direct offscreen camera frame access. Python
-borrowed views are read-only and lease-backed. Copying APIs return stable
-buffers. Python demand is independent from ROS demand, while both consumers
-share one `RenderCore` capture. Reload advances the frame generation and
-rebinds existing Python managers and refreshes wrapper layout/name metadata;
-held leases remain readable. `OffcamManager` supports `close()` and the
-context-manager protocol. Per-camera `cam.buffer` remains a compatibility
-object and is also callable for aggregate copied snapshots; missing aggregate
-planes are `None`, while explicit missing-plane access raises. Plugin handles
-retained across reload raise `RuntimeError("plugin handle belongs to an inactive
-Plugin Generation")`. For details, see
+The Python bindings run a Studio-hosted Simulation Server in-process. Studio
+owns the model, the physics loop, and the window. The Python `MujocoEnv` class
+(and `pymujoco_ros`) attaches to that host; it does not own a model or a physics
+loop. The model is fixed for the env lifetime. Owner-only surfaces such as
+`load_*`, `reset()`, `env.model`, `env.data`, and the old `mujoco_ros.rendering`
+camera helpers are removed or raise `NotImplementedError`. For details, see
 [python/README.md](python/README.md) and the Sphinx Python binding docs.
 
 ## Plugins
 
-Plugins provide a way to include new simulation functionality in `mujoco_ros`.
-After an `mjData` instance is created and stored in a `MujocoEnv`, each
-configured plugin is instantiated and initialized with its configuration. The
-plugin `Load()` method then receives the current `mjModel` and `mjData`.
+Plugins extend the Simulation Middleware on the Studio host. After Studio has
+an operational model, each configured plugin is instantiated with a
+`ServerContext` and its configuration. The plugin `Load()` method then receives
+the current `mjModel` and `mjData`.
 
 Each loaded plugin belongs to one **Plugin Generation** — the complete adapter
 set for one Simulation Model and runtime data pair. Reload replaces the
@@ -61,7 +55,7 @@ objects reacquire the host on every access and reject stale handles explicitly.
 
 Plugins may implement control, passive, render, reset, and last-stage
 callbacks. A plugin should not override MuJoCo's global callback functions
-directly; `mujoco_ros` owns those callbacks and dispatches to loaded plugin
+directly; the host owns those callbacks and dispatches to loaded plugin
 instances.
 
 ## Initial Joint States
@@ -130,10 +124,8 @@ initialization failures, disabled-backend captures, and other context-integrity
 loss (`kTerminalError`, `kBackendFailure`, `kBackendUnavailable`) are terminal:
 consumers observe explicit frame status instead of blank images.
 
-`render_backpressure_policy` defaults to `drop`, preserving non-blocking
-physics submission. Set it to `wait_for_slot` in ROS 1 dynamic reconfigure,
-ROS 2 parameters, or Python when frame frequency matters; this intentionally
-waits on the physics side, outside `physics_thread_mutex_`, until a leased
-frame slot is released. Cancellation, reload, shutdown, and switching back to
-`drop` interrupt the wait. Other values are rejected without changing the
-effective policy.
+On the Studio host, offscreen submit waits for the in-flight render turn: at
+most one turn runs, a due capture is never dropped, and
+`render_backpressure_policy` does not choose that behavior. The test-only
+MujocoEnv path still honors `render_backpressure_policy` (`drop` default,
+opt-in `wait_for_slot`) until that path is removed.
