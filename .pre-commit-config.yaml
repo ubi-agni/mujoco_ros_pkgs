@@ -12,9 +12,6 @@
 #
 # See https://github.com/pre-commit/pre-commit
 
-# Vendored upstream sources keep their upstream formatting so upstream diffs port cleanly.
-exclude: ^mujoco_ros/third_party/mujoco_studio/(studio|src|cmake)/
-
 repos:
   # Standard hooks
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -26,10 +23,13 @@ repos:
       - id: check-symlinks
       - id: check-xml
       - id: check-yaml
+      # Patch files carry significant whitespace in their context lines.
       - id: end-of-file-fixer
+        exclude: \.patch$
       - id: mixed-line-ending
       - id: trailing-whitespace
         exclude_types: [rst]
+        exclude: \.patch$
 
   - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
     rev: v9.18.0

@@ -48,6 +48,7 @@ if (ROS_VERSION EQUAL "1")
       sensor_msgs
       rosgraph_msgs
       dynamic_reconfigure
+      mujoco_studio
   )
 
   if(BUILD_PYTHON_BINDINGS)
@@ -102,6 +103,7 @@ else()
   find_package(sensor_msgs REQUIRED)
   find_package(std_srvs REQUIRED)
   find_package(tinyxml2 REQUIRED)
+  find_package(mujoco_studio REQUIRED)
   find_package(mujoco 4.0.1 REQUIRED)
   include(InstallMujocoToWorkspace)
 endif()
@@ -196,7 +198,7 @@ else()
   message(WARNING
     "mujoco_server is NOT built: the MuJoCo Studio host is off (WITH_STUDIO=${WITH_STUDIO}). "
     "launch_server launch files will not start, and no desktop entry is installed. Run "
-    "mujoco_ros/third_party/mujoco_studio/install_studio_library.sh and rebuild.")
+    "mujoco_studio/install_studio_library.sh and rebuild.")
 endif()
 
 if (ROS_VERSION EQUAL "1")
@@ -339,14 +341,8 @@ if (ROS_VERSION EQUAL "1")
 
   install(FILES
     cmake/FindOSMesa.cmake
-    cmake/ConfigureStudio.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/cmake
-  )
-
-  # Downstream ConfigureStudio hashes this tree (default ../third_party/mujoco_studio next to cmake/).
-  install(DIRECTORY third_party/mujoco_studio
-    DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/third_party
   )
 
   install(FILES
@@ -461,13 +457,7 @@ else()
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     cmake/FindOSMesa.cmake
-    cmake/ConfigureStudio.cmake
     DESTINATION share/${PROJECT_NAME}/cmake
-  )
-
-  # Downstream ConfigureStudio hashes this tree (default ../third_party/mujoco_studio next to cmake/).
-  install(DIRECTORY third_party/mujoco_studio
-    DESTINATION share/${PROJECT_NAME}/third_party
   )
 
   if(MJR_WITH_STUDIO)

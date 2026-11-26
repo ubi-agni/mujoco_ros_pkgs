@@ -1,0 +1,71 @@
+// Copyright 2026 DeepMind Technologies Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Added by NEURA Robotics: pause, single-step and speed port for embedders.
+
+#include "studio/sim/sim_control.h"
+
+#include <cmath>
+#include <string>
+
+#include <mujoco/mujoco.h>
+#include "studio/sim/step_control.h"
+#include "studio/ux/gui.h"
+
+namespace mujoco::studio {
+
+SimControl::SimControl(StepControl *step_control, int *speed_index)
+    : step_control_(step_control), speed_index_(speed_index)
+{
+}
+
+StepControl::PauseState SimControl::GetPauseState() const
+{
+	return step_control_->GetPauseState();
+}
+
+void SimControl::SetPauseState(StepControl::PauseState state)
+{
+	step_control_->SetPauseState(state);
+}
+
+void SimControl::RequestSingleStep()
+{
+	step_control_->RequestSingleStep();
+}
+
+float SimControl::GetSpeed() const
+{
+	return step_control_->GetSpeed();
+}
+
+void SimControl::SetSpeed(float speed)
+{
+	if (!(speed > 0)) {
+		mju_error("SimControl::SetSpeed: speed must be > 0, got %g", speed);
+	}
+	// The presets are log-spaced, so compare in log space.
+	int nearest        = 0;
+	float nearest_dist = INFINITY;
+	for (int i = 0; i < kPercentRealTime.size(); ++i) {
+		const float dist = std::abs(std::log(std::stof(kPercentRealTime[i]) / speed));
+		if (dist < nearest_dist) {
+			nearest      = i;
+			nearest_dist = dist;
+		}
+	}
+	SetSpeedIndex(step_control_, *speed_index_, nearest);
+}
+
+} // namespace mujoco::studio

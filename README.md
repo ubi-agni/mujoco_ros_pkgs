@@ -33,6 +33,7 @@ Active hybrid packages:
 | Package | Purpose |
 | --- | --- |
 | `mujoco_ros` | Core simulator wrapper, server, rendering, plugin loading, ROS API |
+| `mujoco_studio` | Owned MuJoCo Studio sources, the `libmujoco_studio.so` install script, and `ConfigureStudio` (no ROS dependencies) |
 | `mujoco_ros_msgs` | Shared ROS 1 / ROS 2 messages, services, and actions |
 | `mujoco_ros_testing_utils` | Shared test fixtures and test assets |
 | `mujoco_ros_sensors` | MuJoCo native sensor publisher plugin |
@@ -65,6 +66,10 @@ export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.0.1
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
 export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 ```
+
+The Studio host needs `libmujoco_studio.so` in `MUJOCO_DIR`; build it once
+with `MUJOCO_DIR=$MUJOCO_DIR mujoco_studio/install_studio_library.sh` (see
+`mujoco_studio/README.md`).
 
 For ROS 1:
 

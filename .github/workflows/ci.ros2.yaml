@@ -97,7 +97,7 @@ jobs:
               - '.dockerignore'
               - '.github/workflows/docker.ros2.yaml'
               - '.github/workflows/*.ros2.rosinstall'
-              - 'mujoco_ros/third_party/mujoco_studio/**'
+              - 'mujoco_studio/**'
 
   docker-image:
     name: Refresh docker image

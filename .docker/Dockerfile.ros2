@@ -26,7 +26,7 @@ RUN apt-get -q update && \
 # Install MuJoCo versions
 RUN src/mujoco_ros_pkgs/.docker/mujoco_installer.sh
 
-# Build and install the MuJoCo Studio library from the vendored tree in the build context
+# Build and install the MuJoCo Studio library from the mujoco_studio package in the build context
 # (no clone, no patch overlay). Noble only: jammy Studio is not a CI target.
 RUN . /etc/os-release && \
     if [ "${VERSION_CODENAME}" = "noble" ]; then \
@@ -37,7 +37,7 @@ RUN . /etc/os-release && \
           libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev && \
       rm -rf /var/lib/apt/lists/* && \
       MUJOCO_DIR=/root/mujoco/4.0.1 \
-          src/mujoco_ros_pkgs/mujoco_ros/third_party/mujoco_studio/install_studio_library.sh; \
+          src/mujoco_ros_pkgs/mujoco_studio/install_studio_library.sh; \
     fi
 
 ## Previously needed for timing issues with time resets. TODO: check if something similar is necessary in ROS 2

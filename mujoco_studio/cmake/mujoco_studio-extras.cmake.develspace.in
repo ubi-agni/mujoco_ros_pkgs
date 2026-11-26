@@ -1,0 +1,2 @@
+# Consumers include(ConfigureStudio) after find_package(mujoco_studio).
+list(APPEND CMAKE_MODULE_PATH "@CMAKE_CURRENT_SOURCE_DIR@/cmake")

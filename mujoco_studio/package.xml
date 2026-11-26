@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>mujoco_studio</name>
+  <version>2.1.0</version>
+  <description>
+    Owned MuJoCo Studio sources, the script that builds libmujoco_studio.so against a MuJoCo release,
+    and the ConfigureStudio CMake module that finds and verifies that library.
+  </description>
+
+  <maintainer email="dleins@techfak.uni-bielefeld.de">David P. Leins</maintainer>
+  <license>Apache-2.0</license>
+  <author>David P. Leins</author>
+
+  <url type="repository">https://github.com/DavidPL1/mujoco_ros_pkgs</url>
+  <url type="bugtracker">https://github.com/DavidPL1/mujoco_ros_pkgs/issues</url>
+
+  <buildtool_depend condition="$ROS_VERSION == 1">catkin</buildtool_depend>
+  <buildtool_depend condition="$ROS_VERSION == 2">ament_cmake</buildtool_depend>
+
+  <export>
+    <build_type condition="$ROS_VERSION == 1">catkin</build_type>
+    <build_type condition="$ROS_VERSION == 2">ament_cmake</build_type>
+  </export>
+</package>

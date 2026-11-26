@@ -39,18 +39,20 @@ libraries in the resulting MuJoCo binary.
 
 =========================  MuJoCo Studio  =====================================
 
-third_party/mujoco_studio holds a trimmed copy of the MuJoCo Studio sources
-from MuJoCo 4.0.1 (Studio, the Filament renderer, the build files of their
-dependencies, and the private engine headers they include).
+The mujoco_studio package (mujoco_studio/library) holds a trimmed copy of the
+MuJoCo Studio sources from MuJoCo 4.0.1 (Studio, the Filament renderer, the
+build files of their dependencies, and the private engine headers they
+include).
 Copyright 2021-2026 DeepMind Technologies Limited, licensed under the
-Apache License, Version 2.0 (third_party/mujoco_studio/LICENSE).
+Apache License, Version 2.0 (mujoco_studio/library/LICENSE).
 
 Modified by NEURA Robotics: the tree builds only the Studio shared library
 (libmujoco_studio.so) against a MuJoCo release, and adds an embedding API
 (SimControl port, launcher callbacks, load-failure reporting, a hidden window
 in headless modes, a ModelPlugin post-reset callback, quit without process
 signals). Each modified file carries a notice;
-third_party/mujoco_studio/README.md lists the changes.
+mujoco_studio/README.md lists the changes. mujoco_ros stages
+libmujoco_studio.so into its install space.
 
 libmujoco_studio.so links in Dear ImGui, ImPlot, Filament (and the libraries
 Filament bundles), SDL2, and libwebp, and lib/assets ships the Font Awesome
