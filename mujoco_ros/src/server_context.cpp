@@ -47,6 +47,16 @@ PluginGeneration ServerContext::plugin_generation() const
 	return core_.plugin_generation();
 }
 
+ModelEditBatchId ServerContext::SubmitModelEditBatch(const ModelEditBatch &batch)
+{
+	return core_.SubmitModelEditBatch(batch);
+}
+
+std::optional<ModelEditBatchResult> ServerContext::PollModelEditBatch(ModelEditBatchId id)
+{
+	return core_.PollModelEditBatch(id);
+}
+
 std::string ServerContext::admin_hash() const
 {
 	return core_.admin_hash();

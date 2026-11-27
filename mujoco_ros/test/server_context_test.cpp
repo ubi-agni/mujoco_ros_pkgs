@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <mujoco/mujoco.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -497,6 +498,50 @@ TEST(OffscreenCameraPublisher, PublishesEachCaptureOnceAndOnlyWhileSubscribed)
 		EXPECT_EQ(probe->Renders(), renders) << "unsubscribing must end the render demand";
 	}
 	host.Shutdown();
+}
+
+TEST(ServerContext, ModelEditBatchSubmitPendingThenCompleted)
+{
+	char err[512] = "";
+	mjSpec *spec  = mj_parseXMLString(R"(<mujoco><worldbody><body><joint name="j" type="hinge" armature="0.1"/>
+	  <geom size="0.1" mass="1"/></body></worldbody></mujoco>)",
+	                                  nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	mjModel *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	ASSERT_NE(model, nullptr);
+	mjData *data = mj_makeData(model);
+
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("mujoco_server", "/mujoco_server", core, sensors, nullptr);
+
+	ModelEditBatch batch;
+	batch.joint_edits.push_back({ "j", ModelEditField::kDofArmature, 0.5 });
+	const ModelEditBatchId id = context.SubmitModelEditBatch(batch);
+	EXPECT_NE(id, 0u);
+	EXPECT_FALSE(context.PollModelEditBatch(id).has_value());
+	EXPECT_DOUBLE_EQ(model->dof_armature[0], 0.1) << "submit must not touch the model";
+
+	core.ApplyPendingModelEdits(*model, *data);
+	const auto result = context.PollModelEditBatch(id);
+	ASSERT_TRUE(result.has_value());
+	EXPECT_TRUE(result->ok) << result->reason;
+	EXPECT_DOUBLE_EQ(model->dof_armature[0], 0.5);
+
+	ModelEditBatch bad;
+	bad.joint_edits.push_back({ "nope", ModelEditField::kDofArmature, 1.0 });
+	const ModelEditBatchId bad_id = context.SubmitModelEditBatch(bad);
+	EXPECT_NE(bad_id, id);
+	core.ApplyPendingModelEdits(*model, *data);
+	const auto bad_result = context.PollModelEditBatch(bad_id);
+	ASSERT_TRUE(bad_result.has_value());
+	EXPECT_FALSE(bad_result->ok);
+	EXPECT_FALSE(bad_result->reason.empty());
+
+	mj_deleteData(data);
+	mj_deleteModel(model);
 }
 
 } // namespace

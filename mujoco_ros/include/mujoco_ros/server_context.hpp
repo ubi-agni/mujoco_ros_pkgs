@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mujoco_ros/generation.hpp>
+#include <mujoco_ros/model_edit_batch.hpp>
 #include <mujoco_ros/plugin_control_api.hpp>
 #include <mujoco_ros/rendering/offscreen_host.hpp>
 
@@ -83,6 +84,11 @@ public:
 	PluginControlApi &control_api() { return control_api_; }
 	std::string admin_hash() const;
 	bool eval_mode() const;
+	/// Queues a name-keyed batch of compiled-model edits; never blocks and never touches the model. Core applies it
+	/// atomically on the physics thread between steps (also while paused). Not gated on an Active viewer.
+	ModelEditBatchId SubmitModelEditBatch(const ModelEditBatch &batch);
+	/// nullopt while the batch is still pending; afterwards the outcome (ok=false carries the reason).
+	std::optional<ModelEditBatchResult> PollModelEditBatch(ModelEditBatchId id);
 	/// Registry for plugin-owned sensor streams.
 	SensorHub &sensors() const { return sensors_; }
 
