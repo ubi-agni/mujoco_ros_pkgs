@@ -134,6 +134,7 @@ if(MJR_WITH_STUDIO)
     studio/studio_control_backend.cpp
     studio/initial_load.cpp
     studio/studio_server.cpp
+    studio/viewer_registry.cpp
   )
   set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
   target_link_libraries(mujoco_ros_studio_adapter
