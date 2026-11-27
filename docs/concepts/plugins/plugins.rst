@@ -40,6 +40,14 @@ Lifecycle
 ``Unload``
   Plugins are unloaded when the server shuts down or reloads the model.
 
+Runtime model edits
+-------------------
+
+A plugin changes compiled model parameters only through ``ServerContext::SubmitModelEditBatch`` (named DOF and actuator fields)
+and reads the result with ``PollModelEditBatch``. The Core applies an accepted batch between physics steps. Never ``const_cast``
+the ``const mjModel*`` a callback receives; the model is read-only to plugins. Edits survive Reset and are dropped when the
+model is reloaded, so re-submit them after ``Load``.
+
 Callbacks
 ---------
 
