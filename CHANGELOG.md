@@ -1,6 +1,15 @@
 <a name="unreleased"></a>
 ## Unreleased
 
+### Added
+* [minor] Plugins submit name-keyed compiled-`mjModel` DOF/actuator edit batches via `ServerContext::SubmitModelEditBatch`; Core applies them on the physics thread between steps (including while paused) (feat/mujoco-4)
+
+### Changed
+* [chore] Document Runtime Model Edit Batches in the plugins concept page (feat/mujoco-4)
+
+### Fixed
+* [patch] Reject runtime actuator `gaintype`/`biastype` values outside FIXED/AFFINE and NONE/AFFINE, and reject `ctrllimited=1` when `ctrlrange` is not lo < hi (feat/mujoco-4)
+
 <a name="2.2.0"></a>
 ## [2.2.0] - 2026-11-23
 
