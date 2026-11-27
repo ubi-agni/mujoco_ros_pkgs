@@ -109,10 +109,14 @@ public:
 	/// nullopt while the batch is pending; a completed result is returned once and then forgotten.
 	/// Throws std::invalid_argument for an id that is unknown or was already collected.
 	std::optional<ModelEditBatchResult> PollModelEditBatch(ModelEditBatchId id);
-	/// Validates and applies every pending batch, one atomic batch at a time. Physics thread only, never inside
-	/// mj_step. A valid batch ends with mj_setConst on the live data so derived constants follow the edited fields.
-	void ApplyPendingModelEdits(mjModel &model, mjData &data);
+	/// Validates and applies every pending batch, one atomic batch at a time, and returns the batches it completed.
+	/// PHYSICS THREAD ONLY (it writes the live model), never inside mj_step. A valid batch ends with mj_setConst on
+	/// the live data so derived constants follow the edited fields; kinematics/mass matrix stay stale until the
+	/// caller runs mj_forward. Ordering vs pause: the host calls this every update while a model is bound, paused or
+	/// not, so a batch is applied before the first step that follows an unpause (RequestPause(false)).
+	std::vector<CompletedModelEditBatch> ApplyPendingModelEdits(mjModel &model, mjData &data);
 	/// Fails every pending batch with `reason` (model generation change). Applied edits die with the old model.
+	/// PHYSICS THREAD ONLY, serialized with ApplyPendingModelEdits.
 	void ClearPendingModelEdits(const std::string &reason);
 
 	// --- Plugin Host (explore/load/execute/dispatch) ---

@@ -66,4 +66,11 @@ struct ModelEditBatchResult
 	std::size_t edit_count = 0;
 };
 
+/// A batch ApplyPendingModelEdits completed (applied or rejected), for the caller to log.
+struct CompletedModelEditBatch
+{
+	ModelEditBatchId id = 0;
+	ModelEditBatchResult result;
+};
+
 } // namespace mujoco_ros

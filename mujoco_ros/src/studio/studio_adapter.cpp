@@ -103,6 +103,7 @@ void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model
 	auto &adapter = Self();
 	// Studio has already freed the previous model; its plugins must not run again.
 	adapter.core_.QuiescePlugins();
+	adapter.core_.ClearPendingModelEdits("model generation changed (model reloaded)");
 	adapter.backend_.OnModelLoaded();
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
 	adapter.rebind_pending_   = true;
@@ -147,7 +148,31 @@ bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *dat
 	}
 	adapter.time_policy_.OnUpdate(*model, *data);
 	adapter.backend_.Drain();
+	adapter.ApplyModelEdits(*model, *data);
 	return false;
+}
+
+void StudioAdapter::ApplyModelEdits(mjModel &model, mjData &data)
+{
+	// Runs on every update while a model is bound, paused or not, and never inside mj_step. Studio steps after
+	// all do_update hooks, so a batch submitted before RequestPause(false) is applied before the first step that
+	// follows the unpause. Plugin edits are not gated on the Active role.
+	const auto completed = core_.ApplyPendingModelEdits(model, data);
+	bool applied         = false;
+	for (const auto &batch : completed) {
+		if (batch.result.ok) {
+			applied = true;
+			backend_.ControlLogWarn("Model edit batch " + std::to_string(batch.id) + " applied (" +
+			                        std::to_string(batch.result.edit_count) + " edits)");
+		} else {
+			backend_.ControlLogError("Model edit batch " + std::to_string(batch.id) + " rejected: " + batch.result.reason);
+		}
+	}
+	if (applied) {
+		// mj_setConst leaves kinematics and the mass matrix at their old values. Paused, no step refreshes them
+		// before viewers and sensors read, so refresh here.
+		mj_forward(&model, &data);
+	}
 }
 
 bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec * /*spec*/, const mjModel * /*model*/,
@@ -169,6 +194,7 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 	auto &adapter = Self();
 	// The recompiled model keeps its address but its contents changed, so the old plugins must not run again.
 	adapter.core_.QuiescePlugins();
+	adapter.core_.ClearPendingModelEdits("model generation changed (model recompiled)");
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
 	// A pending DoUpdate rebind would bind the same generation a second time.
 	adapter.rebind_pending_ = false;

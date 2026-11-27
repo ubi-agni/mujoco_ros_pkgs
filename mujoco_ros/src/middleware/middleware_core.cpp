@@ -198,8 +198,9 @@ std::optional<ModelEditBatchResult> MiddlewareCore::PollModelEditBatch(ModelEdit
 	return result;
 }
 
-void MiddlewareCore::ApplyPendingModelEdits(mjModel &model, mjData &data)
+std::vector<CompletedModelEditBatch> MiddlewareCore::ApplyPendingModelEdits(mjModel &model, mjData &data)
 {
+	std::vector<CompletedModelEditBatch> completed;
 	// Batches stay queued (and keep their overlap keys) until completed, so a concurrent submit still sees them.
 	std::vector<PendingModelEdit> work;
 	{
@@ -214,6 +215,7 @@ void MiddlewareCore::ApplyPendingModelEdits(mjModel &model, mjData &data)
 			result.edit_count = WriteModelEditBatch(model, data, item.batch);
 		}
 		std::lock_guard<std::mutex> lock(model_edit_mutex_);
+		completed.push_back({ item.id, result });
 		// A clear during apply already failed this batch; keep that verdict.
 		auto status = model_edit_status_.find(item.id);
 		if (status != model_edit_status_.end() && !status->second.has_value()) {
@@ -223,6 +225,7 @@ void MiddlewareCore::ApplyPendingModelEdits(mjModel &model, mjData &data)
 		                                          [&](const PendingModelEdit &p) { return p.id == item.id; }),
 		                           pending_model_edits_.end());
 	}
+	return completed;
 }
 
 void MiddlewareCore::ClearPendingModelEdits(const std::string &reason)

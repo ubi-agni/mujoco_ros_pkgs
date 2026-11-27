@@ -71,6 +71,8 @@ private:
 	static void PostStep(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
 	static void PostReset(mujoco::studio::ModelPlugin *self, const mjModel *model, mjData *data);
 	void BindOffscreen(const mjModel &model);
+	/// Physics thread, from DoUpdate: applies queued plugin model edits and refreshes derived state.
+	void ApplyModelEdits(mjModel &model, mjData &data);
 	void ResetIfResetInStep(mjData &data);
 	static void PassiveInStep(const mjModel *model, mjData *data);
 	static void ControlInStep(const mjModel *model, mjData *data);

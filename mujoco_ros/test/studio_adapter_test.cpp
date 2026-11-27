@@ -2,6 +2,7 @@
 
 #include <mujoco/mujoco.h>
 #include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/model_edit_batch.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/rendering/render_backend_interface.hpp>
 #include <mujoco_ros/studio/studio_adapter.hpp>
@@ -15,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -56,6 +58,8 @@ struct PluginCounters
 	// Sim time seen by Passive and Control going back (rewind disabled).
 	std::atomic<int> in_step_time_decreases{ 0 };
 	std::atomic<const mjData *> data{ nullptr };
+	// Armature of kEditJoint's dof as the plugin's Passive sees it inside a step.
+	std::atomic<double> passive_armature{ -1 };
 	// Physics thread only.
 	mjtNum last_in_step_time     = -1;
 	char last_phase              = 'L';
@@ -115,8 +119,37 @@ struct StudioProbe
 	std::vector<mjtNum> saved_state; // physics thread only
 	// Non-finite velocity: MuJoCo resets the data inside the next mj_step.
 	std::atomic<bool> diverge{ false };
+	// Model edits: what the physics thread sees right after the adapter's do_update.
+	std::atomic<double> armature_seen{ -1 };
+	std::atomic<double> mass_diag_seen{ -1 };
+	// Studio's UI thread holds the physics lock while it compiles or loads, so a batch submitted from those hooks is
+	// guaranteed still queued when the new Model Generation lands.
+	std::atomic<bool> submit_then_recompile{ false };
+	std::atomic<bool> submit_in_load{ false };
+	std::atomic<std::uint64_t> dropped_id{ 0 };
+	std::atomic<bool> dropped_submitted{ false };
+	std::atomic<std::uint64_t> reload_dropped_id{ 0 };
+	std::atomic<bool> reload_dropped_submitted{ false };
+	mujoco_ros::middleware::MiddlewareCore *core = nullptr;
+	mujoco_ros::studio::StudioAdapter *adapter   = nullptr;
 };
 StudioProbe studio;
+
+constexpr char kEditJoint[] = "joint1";
+
+mujoco_ros::ModelEditBatch ArmatureBatch(double value, const char *joint = kEditJoint)
+{
+	mujoco_ros::ModelEditBatch batch;
+	batch.joint_edits.push_back({ joint, mujoco_ros::ModelEditField::kDofArmature, value });
+	return batch;
+}
+
+// -1 when the model has no such joint (Studio's empty fallback model).
+int EditDof(const mjModel *m)
+{
+	const int jnt = mj_name2id(m, mjOBJ_JOINT, kEditJoint);
+	return jnt < 0 ? -1 : m->jnt_dofadr[jnt];
+}
 
 class CountingPlugin : public mujoco_ros::IPluginAdapter
 {
@@ -128,6 +161,9 @@ public:
 	{
 		Record('P', 'L', data);
 		RecordInStepTime(data);
+		if (const int dof = EditDof(model); dof >= 0) {
+			plugin_counters.passive_armature = model->dof_armature[dof];
+		}
 		// Plugins add custom passive forces; Studio's mj_step must keep them.
 		if (data != nullptr && model->nv > 0) {
 			data->qfrc_passive[0] += kPassiveForce;
@@ -268,6 +304,30 @@ struct DriveResult
 	bool recompile_steps_continue  = false;
 	std::uint64_t generation_delta = 0;
 
+	// Plugin model edits.
+	double submit_wait_s         = -1;
+	bool running_edit_ok         = false;
+	double running_edit_armature = -1;
+	bool paused_edit_ok          = false;
+	int paused_edit_steps        = -1;
+	double paused_edit_armature  = -1;
+	double paused_edit_mass_diag = -1;
+	bool unknown_joint_rejected  = false;
+	std::string unknown_joint_reason;
+	double armature_before_unknown = -1;
+	double armature_after_unknown  = -1;
+	bool first_step_edit_ok        = false;
+	double first_step_armature     = -1;
+	bool reset_happened            = false;
+	double armature_after_reset    = -1;
+	bool dropped_polled            = false;
+	bool dropped_ok                = true;
+	std::string dropped_reason;
+	double armature_after_recompile = -1;
+	bool reload_dropped_polled      = false;
+	bool reload_dropped_ok          = true;
+	std::string reload_dropped_reason;
+
 	// Sim time across state changes outside a step (rewind disabled).
 	bool scrub_restored                 = false;
 	double scrub_target_time            = -1;
@@ -382,6 +442,67 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	r.passive_wiped   = plugin_counters.passive_wiped;
 	r.same_data       = plugin_counters.data.load() != nullptr && plugin_counters.data.load() == studio.data.load();
 
+	// Plugin model edits: a worker's submit never blocks on stepping; the batch lands between steps.
+	{
+		const auto poll = [&](mujoco_ros::ModelEditBatchId id) {
+			std::optional<mujoco_ros::ModelEditBatchResult> out;
+			WaitFor(
+			    [&] {
+				    out = core.PollModelEditBatch(id);
+				    return out.has_value();
+			    },
+			    2s);
+			return out;
+		};
+		const auto settle = [&] {
+			const int mark = studio.updates;
+			WaitFor([&] { return studio.updates >= mark + 3; }, 2s);
+		};
+
+		auto start            = Clock::now();
+		const auto run_id     = core.SubmitModelEditBatch(ArmatureBatch(0.5));
+		r.submit_wait_s       = SecondsSince(start);
+		const auto run_result = poll(run_id);
+		r.running_edit_ok     = run_result && run_result->ok;
+		steps_mark            = studio.steps;
+		WaitFor([&] { return studio.steps >= steps_mark + 3; });
+		r.running_edit_armature = plugin_counters.passive_armature;
+
+		// Paused: no step runs, yet the edit lands and the pose is recomputed (mass matrix includes armature).
+		core.TogglePaused(true, "", /*blocking=*/true);
+		steps_mark            = studio.steps;
+		const auto paused_id  = core.SubmitModelEditBatch(ArmatureBatch(0.7));
+		const auto paused_res = poll(paused_id);
+		r.paused_edit_ok      = paused_res && paused_res->ok;
+		settle();
+		r.paused_edit_steps     = studio.steps - steps_mark;
+		r.paused_edit_armature  = studio.armature_seen;
+		r.paused_edit_mass_diag = studio.mass_diag_seen;
+
+		r.armature_before_unknown = studio.armature_seen;
+		const auto bad_res        = poll(core.SubmitModelEditBatch(ArmatureBatch(0.1, "no_such_joint")));
+		settle();
+		r.unknown_joint_rejected = bad_res && !bad_res->ok;
+		r.unknown_joint_reason   = bad_res ? bad_res->reason : "";
+		r.armature_after_unknown = studio.armature_seen;
+
+		// A batch submitted while paused is in place for the first step that follows.
+		const auto first_id = core.SubmitModelEditBatch(ArmatureBatch(0.9));
+		core.Step(1, /*blocking=*/true);
+		r.first_step_armature = plugin_counters.passive_armature;
+		const auto first_res  = poll(first_id);
+		r.first_step_edit_ok  = first_res && first_res->ok;
+
+		// A data reset (diverged state) keeps the edits of the model.
+		core.TogglePaused(false);
+		const int reset_mark = plugin_counters.resets;
+		studio.diverge       = true;
+		r.reset_happened     = WaitFor([&] { return plugin_counters.resets > reset_mark; });
+		steps_mark           = studio.steps;
+		WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+		r.armature_after_reset = studio.armature_seen;
+	}
+
 	// A requested recompile rebinds the plugins to a new Plugin Generation and stepping continues.
 	const auto generation_mark = core.plugin_generation().value();
 	adapter.RequestRecompile();
@@ -389,6 +510,26 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	r.generation_delta         = core.plugin_generation().value() - generation_mark;
 	steps_mark                 = studio.steps;
 	r.recompile_steps_continue = WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+
+	// A batch still queued when the model is recompiled is dropped, and the edits of the old model die with it.
+	studio.submit_then_recompile = true;
+	WaitFor([&] { return studio.dropped_submitted.load(); }, 2s);
+	if (studio.dropped_submitted) {
+		std::optional<mujoco_ros::ModelEditBatchResult> dropped;
+		r.dropped_polled = WaitFor(
+		    [&] {
+			    dropped = core.PollModelEditBatch(studio.dropped_id);
+			    return dropped.has_value();
+		    },
+		    2s);
+		if (dropped) {
+			r.dropped_ok     = dropped->ok;
+			r.dropped_reason = dropped->reason;
+		}
+	}
+	steps_mark = studio.steps;
+	WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+	r.armature_after_recompile = studio.armature_seen;
 
 	// A state restored outside a step must not take /clock back.
 	studio.save_state = true;
@@ -418,8 +559,22 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	// Studio fails to load a model: the Control API must keep answering within a bound, on the model Studio has now.
 	r.clock_before_reload        = sim_clock.last;
 	const int models_mark        = studio.models_loaded;
+	studio.submit_in_load        = true;
 	studio.load_missing_model    = true;
 	r.failed_load_replaced_model = WaitFor([&] { return studio.models_loaded > models_mark; });
+	if (r.failed_load_replaced_model && studio.reload_dropped_submitted) {
+		std::optional<mujoco_ros::ModelEditBatchResult> dropped;
+		r.reload_dropped_polled = WaitFor(
+		    [&] {
+			    dropped = core.PollModelEditBatch(studio.reload_dropped_id);
+			    return dropped.has_value();
+		    },
+		    2s);
+		if (dropped) {
+			r.reload_dropped_ok     = dropped->ok;
+			r.reload_dropped_reason = dropped->reason;
+		}
+	}
 	if (r.failed_load_replaced_model) {
 		const auto start            = Clock::now();
 		r.options_after_failed_load = WaitFor(
@@ -449,7 +604,23 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	studio.core = &core;
+	// Registered before the adapter's own spec editor, so a requested recompile lands in the same UI-thread pass
+	// that submitted the batch.
+	mujoco::studio::SpecEditorPlugin spec_probe;
+	spec_probe.name        = "studio_adapter_test.spec_probe";
+	spec_probe.pre_compile = [](mujoco::studio::SpecEditorPlugin *, mjSpec *, const mjModel *, const mjData *,
+	                            const mjvCamera *) {
+		if (studio.submit_then_recompile.exchange(false)) {
+			studio.dropped_id        = studio.core->SubmitModelEditBatch(ArmatureBatch(0.3));
+			studio.dropped_submitted = true;
+			studio.adapter->RequestRecompile();
+		}
+		return false;
+	};
+	mujoco::studio::RegisterPlugin(spec_probe);
 	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	studio.adapter = &adapter;
 
 	ModelPlugin probe;
 	probe.name              = "studio_adapter_test.probe";
@@ -462,12 +633,22 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 		if (!studio.load_missing_model.exchange(false)) {
 			return nullptr;
 		}
+		if (studio.submit_in_load.exchange(false)) {
+			studio.reload_dropped_id        = studio.core->SubmitModelEditBatch(ArmatureBatch(0.2));
+			studio.reload_dropped_submitted = true;
+		}
 		std::strncpy(model_name, kMissingModel, model_name_size - 1);
 		return model_name;
 	};
 	// Registered after the adapter, so these state changes land after the adapter's do_update and before the step.
 	probe.do_update = [](ModelPlugin *, mjModel *m, mjData *d) {
 		++studio.updates;
+		if (const int dof = EditDof(m); dof >= 0) {
+			studio.armature_seen = m->dof_armature[dof];
+			std::vector<mjtNum> dense(static_cast<std::size_t>(m->nv) * m->nv);
+			mj_fullM(m, d, dense.data());
+			studio.mass_diag_seen = dense[static_cast<std::size_t>(dof) * m->nv + dof];
+		}
 		if (studio.restore_state.exchange(false)) {
 			mj_setState(m, d, studio.saved_state.data(), mjSTATE_INTEGRATION);
 			mj_forward(m, d);
@@ -580,6 +761,29 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.recompile_rebound);
 	EXPECT_EQ(result.generation_delta, 1u);
 	EXPECT_TRUE(result.recompile_steps_continue);
+
+	// Plugin model edits are applied between steps, also while paused, and a worker's submit does not block.
+	EXPECT_LT(result.submit_wait_s, 0.2);
+	EXPECT_TRUE(result.running_edit_ok);
+	EXPECT_EQ(result.running_edit_armature, 0.5);
+	EXPECT_TRUE(result.paused_edit_ok);
+	EXPECT_EQ(result.paused_edit_steps, 0) << "the edit must not need a step";
+	EXPECT_EQ(result.paused_edit_armature, 0.7);
+	EXPECT_GE(result.paused_edit_mass_diag, 0.7) << "paused pose/mass matrix were not recomputed after the edit";
+	EXPECT_TRUE(result.unknown_joint_rejected);
+	EXPECT_NE(result.unknown_joint_reason.find("no_such_joint"), std::string::npos) << result.unknown_joint_reason;
+	EXPECT_EQ(result.armature_after_unknown, result.armature_before_unknown);
+	EXPECT_TRUE(result.first_step_edit_ok);
+	EXPECT_EQ(result.first_step_armature, 0.9) << "the first step after a paused submit must see the edit";
+	EXPECT_TRUE(result.reset_happened);
+	EXPECT_EQ(result.armature_after_reset, 0.9) << "a data reset must keep model edits";
+	EXPECT_TRUE(result.dropped_polled);
+	EXPECT_FALSE(result.dropped_ok);
+	EXPECT_NE(result.dropped_reason.find("generation"), std::string::npos) << result.dropped_reason;
+	EXPECT_EQ(result.armature_after_recompile, 0.0) << "edits die with the recompiled model";
+	EXPECT_TRUE(result.reload_dropped_polled);
+	EXPECT_FALSE(result.reload_dropped_ok);
+	EXPECT_NE(result.reload_dropped_reason.find("generation"), std::string::npos) << result.reload_dropped_reason;
 	EXPECT_EQ(plugin_counters.out_of_order, 0);
 
 	// With rewind disabled, a restored earlier state, a reset and a model reload all keep /clock moving forward.
