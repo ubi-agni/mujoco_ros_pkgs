@@ -45,7 +45,12 @@ Runtime model edits
 
 A plugin changes compiled model parameters only through ``ServerContext::SubmitModelEditBatch`` (named DOF and actuator fields)
 and reads the result with ``PollModelEditBatch``. The Core applies an accepted batch between physics steps. Never ``const_cast``
-the ``const mjModel*`` a callback receives; the model is read-only to plugins. Edits survive Reset and are dropped when the
+the ``const mjModel*`` a callback receives; the model is read-only to plugins. ``PollModelEditBatch`` returns ``nullopt``
+while the batch is pending and hands out the completed result exactly once; polling the same id again throws
+``std::invalid_argument``, so drop the id after the first answer. A batch that touches a field with an edit already pending
+is rejected at submit. Batches are applied while the simulation is paused too, before the first step that follows.
+At runtime only ``gaintype`` FIXED or AFFINE and ``biastype`` NONE or AFFINE are accepted, and ``ctrllimited = 1`` needs a
+compiled ``ctrlrange`` with lower < upper. Edits survive Reset and are dropped when the
 model is reloaded, so re-submit them after ``Load``.
 
 Callbacks

@@ -87,7 +87,8 @@ public:
 	/// Queues a name-keyed batch of compiled-model edits; never blocks and never touches the model. Core applies it
 	/// atomically on the physics thread between steps (also while paused). Not gated on an Active viewer.
 	ModelEditBatchId SubmitModelEditBatch(const ModelEditBatch &batch);
-	/// nullopt while the batch is still pending; afterwards the outcome (ok=false carries the reason).
+	/// nullopt while the batch is still pending; afterwards the outcome (ok=false carries the reason). The completed
+	/// result is returned once; polling the id again throws std::invalid_argument.
 	std::optional<ModelEditBatchResult> PollModelEditBatch(ModelEditBatchId id);
 	/// Registry for plugin-owned sensor streams.
 	SensorHub &sensors() const { return sensors_; }

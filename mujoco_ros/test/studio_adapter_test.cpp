@@ -122,6 +122,9 @@ struct StudioProbe
 	// Model edits: what the physics thread sees right after the adapter's do_update.
 	std::atomic<double> armature_seen{ -1 };
 	std::atomic<double> mass_diag_seen{ -1 };
+	std::atomic<bool> pose_probe_armed{ false };
+	std::atomic<double> pose_diff{ -1 }; // max |live end_link xpos - forwarded copy| on the apply update
+	std::atomic<double> pose_qpos_offset{ -1 }; // |qpos - qpos0| of the edit joint on that update
 	// Studio's UI thread holds the physics lock while it compiles or loads, so a batch submitted from those hooks is
 	// guaranteed still queued when the new Model Generation lands.
 	std::atomic<bool> submit_then_recompile{ false };
@@ -135,7 +138,8 @@ struct StudioProbe
 };
 StudioProbe studio;
 
-constexpr char kEditJoint[] = "joint1";
+constexpr char kEditJoint[]          = "joint1";
+constexpr double kPausedEditArmature = 0.7;
 
 mujoco_ros::ModelEditBatch ArmatureBatch(double value, const char *joint = kEditJoint)
 {
@@ -312,6 +316,8 @@ struct DriveResult
 	int paused_edit_steps        = -1;
 	double paused_edit_armature  = -1;
 	double paused_edit_mass_diag = -1;
+	double paused_pose_diff      = -1;
+	double paused_qpos_offset    = -1;
 	bool unknown_joint_rejected  = false;
 	std::string unknown_joint_reason;
 	double armature_before_unknown = -1;
@@ -470,14 +476,17 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 
 		// Paused: no step runs, yet the edit lands and the pose is recomputed (mass matrix includes armature).
 		core.TogglePaused(true, "", /*blocking=*/true);
-		steps_mark            = studio.steps;
-		const auto paused_id  = core.SubmitModelEditBatch(ArmatureBatch(0.7));
-		const auto paused_res = poll(paused_id);
-		r.paused_edit_ok      = paused_res && paused_res->ok;
+		steps_mark              = studio.steps;
+		studio.pose_probe_armed = true;
+		const auto paused_id    = core.SubmitModelEditBatch(ArmatureBatch(kPausedEditArmature));
+		const auto paused_res   = poll(paused_id);
+		r.paused_edit_ok        = paused_res && paused_res->ok;
 		settle();
 		r.paused_edit_steps     = studio.steps - steps_mark;
 		r.paused_edit_armature  = studio.armature_seen;
 		r.paused_edit_mass_diag = studio.mass_diag_seen;
+		r.paused_pose_diff      = studio.pose_diff;
+		r.paused_qpos_offset    = studio.pose_qpos_offset;
 
 		r.armature_before_unknown = studio.armature_seen;
 		const auto bad_res        = poll(core.SubmitModelEditBatch(ArmatureBatch(0.1, "no_such_joint")));
@@ -648,6 +657,26 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 			std::vector<mjtNum> dense(static_cast<std::size_t>(m->nv) * m->nv);
 			mj_fullM(m, d, dense.data());
 			studio.mass_diag_seen = dense[static_cast<std::size_t>(dof) * m->nv + dof];
+			// Armed while paused before the batch is submitted; the first update that sees the new armature is the
+			// apply update. Compare the live pose-dependent xpos with a freshly forwarded copy.
+			if (studio.pose_probe_armed && m->dof_armature[dof] == kPausedEditArmature) {
+				const int body = mj_name2id(m, mjOBJ_BODY, "end_link");
+				if (mjData *ref = mj_copyData(nullptr, m, d); ref != nullptr && body >= 0) {
+					mj_forward(m, ref);
+					double diff = 0;
+					for (int i = 0; i < 3; ++i) {
+						diff = std::max(diff, std::abs(static_cast<double>(d->xpos[3 * body + i] - ref->xpos[3 * body + i])));
+					}
+					studio.pose_diff = diff;
+					mj_deleteData(ref);
+				}
+				double offset = 0;
+				for (int i = 0; i < m->nq; ++i) {
+					offset = std::max(offset, std::abs(static_cast<double>(d->qpos[i] - m->qpos0[i])));
+				}
+				studio.pose_qpos_offset = offset;
+				studio.pose_probe_armed = false;
+			}
 		}
 		if (studio.restore_state.exchange(false)) {
 			mj_setState(m, d, studio.saved_state.data(), mjSTATE_INTEGRATION);
@@ -769,7 +798,10 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.paused_edit_ok);
 	EXPECT_EQ(result.paused_edit_steps, 0) << "the edit must not need a step";
 	EXPECT_EQ(result.paused_edit_armature, 0.7);
-	EXPECT_GE(result.paused_edit_mass_diag, 0.7) << "paused pose/mass matrix were not recomputed after the edit";
+	EXPECT_GE(result.paused_edit_mass_diag, 0.7);
+	EXPECT_GT(result.paused_qpos_offset, 1e-6) << "pendulum must be away from qpos0 for the pose check to bite";
+	EXPECT_GE(result.paused_pose_diff, 0.0) << "pose probe never ran on the apply update";
+	EXPECT_LT(result.paused_pose_diff, 1e-9) << "paused kinematics were not recomputed (mj_forward) after the edit";
 	EXPECT_TRUE(result.unknown_joint_rejected);
 	EXPECT_NE(result.unknown_joint_reason.find("no_such_joint"), std::string::npos) << result.unknown_joint_reason;
 	EXPECT_EQ(result.armature_after_unknown, result.armature_before_unknown);

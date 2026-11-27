@@ -169,8 +169,8 @@ void StudioAdapter::ApplyModelEdits(mjModel &model, mjData &data)
 		}
 	}
 	if (applied) {
-		// mj_setConst leaves kinematics and the mass matrix at their old values. Paused, no step refreshes them
-		// before viewers and sensors read, so refresh here.
+		// mj_setConst leaves kinematics and the mass matrix computed at qpos0, not at the live pose. Paused, no step
+		// refreshes them before viewers and sensors read, so refresh here.
 		mj_forward(&model, &data);
 	}
 }
