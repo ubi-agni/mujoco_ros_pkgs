@@ -22,6 +22,7 @@
 
 #include "studio/sim/sim_control.h"
 #include "studio/ux/mutation_guard.h"
+#include "studio/ux/viewer_role.h"
 
 namespace mujoco::studio {
 
@@ -69,6 +70,11 @@ struct LauncherConfig
 	// option write-back). Unset denies every viewer mutation (fail closed); a single-viewer embedder that wants
 	// them must set an explicit guard such as AllowAllMutations().
 	MutationGuard may_mutate;
+
+	// Shows this viewer's Active/Passive role and a Take control button. Both unset: no role bar. The UI only
+	// reflects the host; may_mutate still decides.
+	ViewerRoleProvider viewer_role;
+	TakeControlRequest take_control;
 
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding
 	// process keeps its own signal handling and quits through quit_requested.

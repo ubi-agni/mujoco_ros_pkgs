@@ -50,6 +50,7 @@
 #include "studio/ux/interaction.h"
 #include "studio/ux/picture_gui.h"
 #include "studio/ux/spec_editor.h"
+#include "studio/ux/viewer_role.h"
 
 namespace mujoco::studio {
 
@@ -80,6 +81,10 @@ public:
 
 		// See LauncherConfig::may_mutate. Unset denies every viewer mutation.
 		MutationGuard may_mutate;
+
+		// See LauncherConfig::viewer_role / take_control.
+		ViewerRoleProvider viewer_role;
+		TakeControlRequest take_control;
 	};
 
 	explicit App(Config config);
@@ -310,6 +315,7 @@ private:
 	void ProcessPendingLoads();
 
 	void MainMenuGui();
+	void ViewerRoleGui();
 	void ToolBarGui();
 	void StatusBarGui();
 	void HelpGui();
@@ -369,6 +375,9 @@ private:
 	SimHistory sim_history_;
 	SimulationTimelineState timeline_;
 	MutationGuard may_mutate_;
+	ViewerRoleProvider viewer_role_;
+	TakeControlRequest take_control_;
+	TakeControlNotice take_control_notice_;
 	SpecEditor spec_editor_;
 	// Window state storage (e.g. collapsing header open/closed state), keyed
 	// "<window name>/<id>", which ImGui does not serialize. Entries stay

@@ -86,6 +86,15 @@ std::function<bool()> StudioAdapter::ViewerMutationGuard()
 	return [this] { return static_cast<bool>(viewers_.TryAcquireActiveOperation(native_viewer_)); };
 }
 
+mujoco::studio::ViewerRoleStatus StudioAdapter::NativeViewerRoleStatus() const
+{
+	const auto role = viewers_.Role(native_viewer_);
+	mujoco::studio::ViewerRoleStatus status;
+	status.active      = role && *role == ViewerRole::Active;
+	status.slot_vacant = viewers_.ActiveSlot() == ActiveSlotState::Vacant;
+	return status;
+}
+
 void StudioAdapter::AttachSimControl(mujoco::studio::SimControl &port)
 {
 	backend_.AttachSimControl(port);

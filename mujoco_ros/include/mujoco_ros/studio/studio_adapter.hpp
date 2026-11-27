@@ -10,6 +10,8 @@
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 #include <mujoco_ros/studio/viewer_registry.hpp>
 
+#include <studio/ux/viewer_role.h>
+
 namespace mujoco::studio {
 struct ModelPlugin;
 struct SpecEditorPlugin;
@@ -64,6 +66,11 @@ public:
 	/// For LauncherConfig::may_mutate. Every call takes a fresh lease for the native viewer, so it denies as soon as
 	/// that viewer is not Active. Does not cover plugin, ROS, Python or Control API edits, which are not viewer actions.
 	std::function<bool()> ViewerMutationGuard();
+	/// For LauncherConfig::viewer_role. Reflects the registry for the native viewer on every call; a viewer the
+	/// registry no longer knows reads as Passive.
+	mujoco::studio::ViewerRoleStatus NativeViewerRoleStatus() const;
+	/// For LauncherConfig::take_control. The registry decides: vacant-only, never a steal.
+	bool NativeViewerTakeControl() { return viewers_.TryTakeControl(native_viewer_); }
 	/// Any thread: Studio recompiles its model in place on its next update.
 	void RequestRecompile() { recompile_requested_ = true; }
 

@@ -1051,6 +1051,111 @@ TEST(ViewerMutationGate, QueuedRequestsAreCheckedAgainWhenApplied)
 	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(mujoco::studio::MutationGuard{}, flag)) << "unset guard denies";
 }
 
+TEST(ViewerRoleUi, TakeControlIsOfferedOnlyToPassiveViewerOnVacantSlot)
+{
+	using mujoco::studio::CanTakeControl;
+	using mujoco::studio::ViewerRoleStatus;
+	EXPECT_TRUE(CanTakeControl({ .active = false, .slot_vacant = true }));
+	EXPECT_FALSE(CanTakeControl({ .active = false, .slot_vacant = false })) << "occupied slot: nothing to take";
+	EXPECT_FALSE(CanTakeControl({ .active = true, .slot_vacant = false }));
+	EXPECT_FALSE(CanTakeControl({ .active = true, .slot_vacant = true })) << "already Active";
+	EXPECT_FALSE(CanTakeControl(ViewerRoleStatus{})) << "unknown status offers nothing";
+	EXPECT_STREQ(mujoco::studio::RoleLabel({ .active = true }), "Active");
+	EXPECT_STREQ(mujoco::studio::RoleLabel({}), "Passive");
+}
+
+TEST(ViewerRoleUi, AttemptRechecksStatusAndRecordsLoudRejection)
+{
+	using mujoco::studio::AttemptTakeControl;
+	mujoco::studio::TakeControlNotice notice;
+	int asked = 0;
+	auto take = [&asked] {
+		++asked;
+		return true;
+	};
+
+	// Stale button press: the slot was taken since the last frame. The host must not even be asked.
+	EXPECT_FALSE(AttemptTakeControl([] { return mujoco::studio::ViewerRoleStatus{ false, false }; }, take, notice));
+	EXPECT_EQ(asked, 0);
+	EXPECT_NE(notice.message.find("rejected"), std::string::npos);
+
+	// Host refuses despite a vacant-looking slot (lost race).
+	notice.message.clear();
+	EXPECT_FALSE(AttemptTakeControl([] { return mujoco::studio::ViewerRoleStatus{ false, true }; }, [] { return false; },
+	                                notice));
+	EXPECT_NE(notice.message.find("rejected"), std::string::npos);
+
+	EXPECT_FALSE(AttemptTakeControl({}, take, notice)) << "no role provider fails closed";
+	EXPECT_EQ(asked, 0);
+
+	EXPECT_TRUE(AttemptTakeControl([] { return mujoco::studio::ViewerRoleStatus{ false, true }; }, take, notice));
+	EXPECT_EQ(asked, 1);
+	EXPECT_TRUE(notice.message.empty());
+}
+
+TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
+{
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
+	CountingFactory factory;
+	core.AttachPluginFactory(factory);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	auto &viewers = adapter.Viewers();
+
+	auto status = adapter.NativeViewerRoleStatus();
+	EXPECT_TRUE(status.active);
+	EXPECT_FALSE(status.slot_vacant);
+	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "Active holder cannot re-take";
+
+	// Active leaves; the slot is vacant but nobody is promoted.
+	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
+	status = adapter.NativeViewerRoleStatus();
+	EXPECT_FALSE(status.active);
+	EXPECT_TRUE(status.slot_vacant);
+
+	// Another native viewer registers while the slot is occupied: this one is Passive and cannot take control.
+	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(viewers.Register(kOther, mujoco_ros::studio::ViewerKind::Native), mujoco_ros::studio::ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	status = adapter.NativeViewerRoleStatus();
+	EXPECT_FALSE(status.active);
+	EXPECT_FALSE(status.slot_vacant);
+	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "occupied slot: denied, no steal";
+	EXPECT_FALSE(adapter.ViewerMutationGuard()());
+
+	// The holder leaves: the vacant slot can now be taken, and the mutation guard follows.
+	ASSERT_TRUE(viewers.Unregister(kOther));
+	EXPECT_TRUE(mujoco::studio::CanTakeControl(adapter.NativeViewerRoleStatus()));
+	EXPECT_TRUE(adapter.NativeViewerTakeControl());
+	status = adapter.NativeViewerRoleStatus();
+	EXPECT_TRUE(status.active);
+	EXPECT_TRUE(adapter.ViewerMutationGuard()());
+}
+
+TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good());
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	auto count            = [&](const std::string &needle) {
+      int n = 0;
+      for (auto pos = src.find(needle); pos != std::string::npos; pos = src.find(needle, pos + 1)) {
+         ++n;
+      }
+      return n;
+	};
+	EXPECT_EQ(count("ViewerRoleGui();"), 1);
+	EXPECT_EQ(count("AttemptTakeControl(viewer_role_, take_control_"), 1);
+	// File open, save XML/MJB, Compile and Reload, Physics, Visualization.
+	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(may_mutate_))"), 5);
+}
+
 // App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
 TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 {

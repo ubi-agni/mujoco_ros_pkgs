@@ -71,6 +71,7 @@ target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
         ux/interaction.cc
         ux/interaction.h
         ux/mutation_guard.h
+        ux/viewer_role.h
         ux/object_launcher_plugin.cc
         ux/picture_gui.h
         ux/picture_gui.cc

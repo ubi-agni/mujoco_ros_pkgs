@@ -163,6 +163,8 @@ App::App(Config config)
     : app_title_(std::move(config.title))
     , ini_path_(std::move(config.ini_path))
     , may_mutate_(std::move(config.may_mutate))
+    , viewer_role_(std::move(config.viewer_role))
+    , take_control_(std::move(config.take_control))
 {
 	spec_editor_.SetMutationGuard(may_mutate_);
 	Console::Init();
@@ -1610,7 +1612,9 @@ void App::ModelOptionsGui()
 
 	ImGui::BeginChild("PhysicsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Physics", node_flags, 0.65f)) {
+		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
 		GuardSharedModelWrites(may_mutate_, model(), spec(), [&] { PhysicsGui(model(), spec(), min_width); });
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -1710,8 +1714,10 @@ void App::ModelOptionsGui()
 
 	ImGui::BeginChild("VisualizationGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Visualization", node_flags, 0.65f)) {
+		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
 		GuardSharedModelWrites(may_mutate_, model(), nullptr,
 		                       [&] { VisualizationGui(model(), &vis_options_, &camera_, min_width); });
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -1868,11 +1874,13 @@ void App::SpecEditorGui()
 			bool is_dark          = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x < 0.5f;
 			ImColor compile_green = is_dark ? ImColor(40, 125, 60, 255) : ImColor(40, 180, 40, 255);
 			ImGui::PushStyleColor(ImGuiCol_Button, compile_green.Value);
+			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
 			if (ImGui::Button("Compile and Reload", ImVec2(-1, 0))) {
 				// Local spec staging is allowed for anyone; only the compile into the shared sim needs the lease,
 				// asked again when the request is applied.
 				recompile_spec_ = MutationAllowed(may_mutate_);
 			}
+			ImGui::EndDisabled();
 			ImGui::PopStyleColor();
 
 			ImGui::TableNextColumn();
@@ -2195,16 +2203,21 @@ void App::MainMenuGui()
 	if (ImGui::BeginMainMenuBar()) {
 		if (ImGui::BeginMenu("File")) {
 #ifndef __EMSCRIPTEN__
+			// Cue only: RequestModelLoad and the save paths ask the guard themselves.
+			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
 			if (ImGui::MenuItem("Open Model File", "Ctrl+O")) {
 				tmp_.file_dialog = UiTempState::FileDialog_Load;
 			}
+			ImGui::EndDisabled();
 			ImGui::Separator();
+			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
 			if (ImGui::MenuItem("Save XML", "Ctrl+S")) {
 				tmp_.file_dialog = UiTempState::FileDialog_SaveXml;
 			}
 			if (ImGui::MenuItem("Save MJB", "Ctrl+Shift+S")) {
 				tmp_.file_dialog = UiTempState::FileDialog_SaveMjb;
 			}
+			ImGui::EndDisabled();
 			if (ImGui::MenuItem("Save Screenshot", "Ctrl+P")) {
 				tmp_.file_dialog = UiTempState::FileDialog_SaveScreenshot;
 			}
@@ -2406,9 +2419,44 @@ void App::MainMenuGui()
 			ImGui::MenuItem(version.c_str());
 			ImGui::EndMenu();
 		}
+		ViewerRoleGui();
 		ImGui::EndMainMenuBar();
 	}
 	ImGui::PopStyleVar();
+}
+
+void App::ViewerRoleGui()
+{
+	if (!viewer_role_) {
+		return;
+	}
+	const ViewerRoleStatus status = viewer_role_();
+	if (status.active) {
+		take_control_notice_.message.clear();
+	}
+
+	ImGui::Separator();
+	ImGui::PushStyleColor(ImGuiCol_Text,
+	                      status.active ? ImVec4(0.30f, 0.85f, 0.40f, 1.0f) : ImVec4(0.95f, 0.75f, 0.20f, 1.0f));
+	ImGui::Text("Role: %s", RoleLabel(status));
+	ImGui::PopStyleColor();
+
+	ImGui::BeginDisabled(!take_control_ || !CanTakeControl(status));
+	if (ImGui::SmallButton("Take control")) {
+		if (!AttemptTakeControl(viewer_role_, take_control_, take_control_notice_)) {
+			Console::Get().Log(mjLOG_WARNING, take_control_notice_.message);
+		}
+	}
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+		ImGui::SetTooltip("%s", TakeControlHint(status));
+	}
+
+	if (!take_control_notice_.message.empty()) {
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.25f, 0.25f, 1.0f));
+		ImGui::Text("%s", take_control_notice_.message.c_str());
+		ImGui::PopStyleColor();
+	}
 }
 
 void App::FileDialogGui()
