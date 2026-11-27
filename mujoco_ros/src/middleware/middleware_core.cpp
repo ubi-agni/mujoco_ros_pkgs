@@ -1,6 +1,9 @@
 #include <mujoco_ros/middleware/middleware_core.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <tuple>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -10,6 +13,104 @@ namespace mujoco_ros::middleware {
 namespace {
 
 constexpr const char *kLoadingWindowMessage = "Runtime Options unavailable during Loading Window";
+
+bool IsInteger(double v)
+{
+	return std::isfinite(v) && v == std::floor(v);
+}
+
+/// Empty string when valid, otherwise the first offender. Reads only; the batch is all-or-nothing.
+std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &batch)
+{
+	for (const auto &e : batch.joint_edits) {
+		if (EntityKindOf(e.field) != ModelEditEntityKind::kJoint) {
+			return "joint '" + e.joint + "' given an actuator field";
+		}
+		if (mj_name2id(&model, mjOBJ_JOINT, e.joint.c_str()) < 0) {
+			return "unknown joint '" + e.joint + "'";
+		}
+		if (!std::isfinite(e.value) || e.value < 0.0) {
+			return "joint '" + e.joint + "' needs a finite, non-negative value";
+		}
+	}
+	for (const auto &e : batch.actuator_edits) {
+		if (EntityKindOf(e.field) != ModelEditEntityKind::kActuator) {
+			return "actuator '" + e.actuator + "' given a joint field";
+		}
+		if (mj_name2id(&model, mjOBJ_ACTUATOR, e.actuator.c_str()) < 0) {
+			return "unknown actuator '" + e.actuator + "'";
+		}
+		const std::string who        = "actuator '" + e.actuator + "'";
+		const std::size_t max_values = e.field == ModelEditField::kActuatorGainprm ? mjNGAIN :
+		                               e.field == ModelEditField::kActuatorBiasprm ? mjNBIAS :
+		                                                                             1;
+		if (e.values.empty() || e.values.size() > max_values) {
+			return who + " needs 1.." + std::to_string(max_values) + " values for this field";
+		}
+		for (double v : e.values) {
+			if (!std::isfinite(v)) {
+				return who + " has a non-finite value";
+			}
+		}
+		const double v = e.values.front();
+		if (e.field == ModelEditField::kActuatorGaintype && !(IsInteger(v) && v >= 0 && v <= mjGAIN_USER)) {
+			return who + " has an invalid gaintype";
+		}
+		if (e.field == ModelEditField::kActuatorBiastype && !(IsInteger(v) && v >= 0 && v <= mjBIAS_USER)) {
+			return who + " has an invalid biastype";
+		}
+		if (e.field == ModelEditField::kActuatorCtrllimited && v != 0.0 && v != 1.0) {
+			return who + " ctrllimited must be 0 or 1";
+		}
+	}
+	return {};
+}
+
+/// Writes a validated batch and refreshes derived constants. Returns the number of edits written.
+std::size_t WriteModelEditBatch(mjModel &model, mjData &data, const ModelEditBatch &batch)
+{
+	for (const auto &e : batch.joint_edits) {
+		const int jnt = mj_name2id(&model, mjOBJ_JOINT, e.joint.c_str());
+		const int dof = model.jnt_dofadr[jnt];
+		const int n   = model.jnt_type[jnt] == mjJNT_FREE ? 6 : model.jnt_type[jnt] == mjJNT_BALL ? 3 : 1;
+		mjtNum *dst   = e.field == ModelEditField::kDofArmature ? model.dof_armature :
+		                e.field == ModelEditField::kDofDamping  ? model.dof_damping :
+		                                                          model.dof_frictionloss;
+		for (int i = 0; i < n; ++i) {
+			dst[dof + i] = e.value;
+		}
+	}
+	for (const auto &e : batch.actuator_edits) {
+		const int act  = mj_name2id(&model, mjOBJ_ACTUATOR, e.actuator.c_str());
+		const double v = e.values.front();
+		switch (e.field) {
+			case ModelEditField::kActuatorGaintype:
+				model.actuator_gaintype[act] = static_cast<int>(v);
+				break;
+			case ModelEditField::kActuatorBiastype:
+				model.actuator_biastype[act] = static_cast<int>(v);
+				break;
+			case ModelEditField::kActuatorCtrllimited:
+				model.actuator_ctrllimited[act] = static_cast<mjtByte>(v);
+				break;
+			case ModelEditField::kActuatorGainprm:
+				std::copy(e.values.begin(), e.values.end(), model.actuator_gainprm + act * mjNGAIN);
+				break;
+			case ModelEditField::kActuatorBiasprm:
+				std::copy(e.values.begin(), e.values.end(), model.actuator_biasprm + act * mjNBIAS);
+				break;
+			default:
+				break;
+		}
+	}
+	// mj_setConst resets data.qpos to qpos0 and nests its own mark/freeStack, so back qpos up off the arena and
+	// restore it; running on the live data also wakes sleeping trees.
+	std::vector<mjtNum> qpos(static_cast<std::size_t>(model.nq));
+	mju_copy(qpos.data(), data.qpos, model.nq);
+	mj_setConst(&model, &data);
+	mju_copy(data.qpos, qpos.data(), model.nq);
+	return batch.joint_edits.size() + batch.actuator_edits.size();
+}
 
 } // namespace
 
@@ -27,6 +128,111 @@ MiddlewareCore::MiddlewareCore(IConfigSource &config_source, ITimePublisher &tim
 MiddlewareCore::MiddlewareCore(IControlBackend &control_backend) : control_backend_(&control_backend) {}
 
 MiddlewareCore::~MiddlewareCore() = default;
+
+ModelEditBatchId MiddlewareCore::SubmitModelEditBatch(const ModelEditBatch &batch)
+{
+	using Key          = std::tuple<ModelEditEntityKind, std::string, ModelEditField>;
+	const auto keys_of = [](const ModelEditBatch &b) {
+		std::vector<Key> keys;
+		for (const auto &e : b.joint_edits) {
+			keys.emplace_back(ModelEditEntityKind::kJoint, e.joint, e.field);
+		}
+		for (const auto &e : b.actuator_edits) {
+			keys.emplace_back(ModelEditEntityKind::kActuator, e.actuator, e.field);
+		}
+		return keys;
+	};
+	const auto key_text = [](const Key &k) {
+		return std::string(std::get<0>(k) == ModelEditEntityKind::kJoint ? "joint '" : "actuator '") + std::get<1>(k) +
+		       "' field " + std::to_string(static_cast<int>(std::get<2>(k)));
+	};
+
+	const auto keys = keys_of(batch);
+	std::string reject;
+	if (keys.empty()) {
+		reject = "model edit batch is empty";
+	}
+	for (std::size_t i = 0; reject.empty() && i < keys.size(); ++i) {
+		for (std::size_t j = 0; j < i; ++j) {
+			if (keys[i] == keys[j]) {
+				reject = "model edit batch repeats " + key_text(keys[i]);
+				break;
+			}
+		}
+	}
+
+	std::lock_guard<std::mutex> lock(model_edit_mutex_);
+	const ModelEditBatchId id = next_model_edit_id_++;
+	for (const auto &pending : pending_model_edits_) {
+		if (!reject.empty()) {
+			break;
+		}
+		for (const auto &pending_key : keys_of(pending.batch)) {
+			if (std::find(keys.begin(), keys.end(), pending_key) != keys.end()) {
+				reject = key_text(pending_key) + " already has a pending model edit";
+				break;
+			}
+		}
+	}
+	if (!reject.empty()) {
+		model_edit_status_[id] = ModelEditBatchResult{ false, reject, keys.size() };
+		return id;
+	}
+	model_edit_status_[id] = std::nullopt;
+	pending_model_edits_.push_back({ id, batch });
+	return id;
+}
+
+std::optional<ModelEditBatchResult> MiddlewareCore::PollModelEditBatch(ModelEditBatchId id)
+{
+	std::lock_guard<std::mutex> lock(model_edit_mutex_);
+	auto it = model_edit_status_.find(id);
+	if (it == model_edit_status_.end()) {
+		throw std::invalid_argument("unknown model edit batch id " + std::to_string(id));
+	}
+	if (!it->second.has_value()) {
+		return std::nullopt;
+	}
+	auto result = std::move(*it->second);
+	model_edit_status_.erase(it);
+	return result;
+}
+
+void MiddlewareCore::ApplyPendingModelEdits(mjModel &model, mjData &data)
+{
+	// Batches stay queued (and keep their overlap keys) until completed, so a concurrent submit still sees them.
+	std::vector<PendingModelEdit> work;
+	{
+		std::lock_guard<std::mutex> lock(model_edit_mutex_);
+		work = pending_model_edits_;
+	}
+	for (const auto &item : work) {
+		ModelEditBatchResult result;
+		result.reason = ValidateModelEditBatch(model, item.batch);
+		result.ok     = result.reason.empty();
+		if (result.ok) {
+			result.edit_count = WriteModelEditBatch(model, data, item.batch);
+		}
+		std::lock_guard<std::mutex> lock(model_edit_mutex_);
+		// A clear during apply already failed this batch; keep that verdict.
+		auto status = model_edit_status_.find(item.id);
+		if (status != model_edit_status_.end() && !status->second.has_value()) {
+			status->second = std::move(result);
+		}
+		pending_model_edits_.erase(std::remove_if(pending_model_edits_.begin(), pending_model_edits_.end(),
+		                                          [&](const PendingModelEdit &p) { return p.id == item.id; }),
+		                           pending_model_edits_.end());
+	}
+}
+
+void MiddlewareCore::ClearPendingModelEdits(const std::string &reason)
+{
+	std::lock_guard<std::mutex> lock(model_edit_mutex_);
+	for (const auto &pending : pending_model_edits_) {
+		model_edit_status_[pending.id] = ModelEditBatchResult{ false, reason, 0 };
+	}
+	pending_model_edits_.clear();
+}
 
 void MiddlewareCore::AttachPorts(IConfigSource &config_source, ITimePublisher &time_publisher)
 {

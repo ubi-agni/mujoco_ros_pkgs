@@ -4,6 +4,7 @@
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/detail/i_control_backend.hpp>
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
+#include <mujoco_ros/model_edit_batch.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/plugin_host.hpp>
 #include <mujoco_ros/runtime_options.hpp>
@@ -12,7 +13,9 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -98,6 +101,19 @@ public:
 	/// Applies and consumes the pending patch on `option` (bumps the epoch). Returns the validation error when
 	/// the patch is rejected (patch is dropped either way). No-op without a pending patch.
 	std::optional<RuntimeOptionsError> ApplyPendingRuntimeOptions(mjOption &option);
+
+	// --- Model edits (name-keyed edits of the compiled mjModel) ---
+	/// Never blocks on physics. A batch overlapping a still-pending (entity kind, name, field) is rejected whole:
+	/// the returned id is already completed with the reason. Any thread.
+	ModelEditBatchId SubmitModelEditBatch(const ModelEditBatch &batch);
+	/// nullopt while the batch is pending; a completed result is returned once and then forgotten.
+	/// Throws std::invalid_argument for an id that is unknown or was already collected.
+	std::optional<ModelEditBatchResult> PollModelEditBatch(ModelEditBatchId id);
+	/// Validates and applies every pending batch, one atomic batch at a time. Physics thread only, never inside
+	/// mj_step. A valid batch ends with mj_setConst on the live data so derived constants follow the edited fields.
+	void ApplyPendingModelEdits(mjModel &model, mjData &data);
+	/// Fails every pending batch with `reason` (model generation change). Applied edits die with the old model.
+	void ClearPendingModelEdits(const std::string &reason);
 
 	// --- Plugin Host (explore/load/execute/dispatch) ---
 	/// Creates the Plugin Host over the flavor-private factory. The factory must outlive the Core.
@@ -200,6 +216,17 @@ private:
 	std::atomic<std::uint64_t> plugin_generation_{ 0 };
 	std::atomic<std::uint64_t> plugin_model_generation_{ 0 };
 	std::unique_ptr<PluginHost> plugin_host_;
+
+	struct PendingModelEdit
+	{
+		ModelEditBatchId id;
+		ModelEditBatch batch;
+	};
+	/// Guards only the queue bookkeeping; never held while writing the model.
+	std::mutex model_edit_mutex_;
+	ModelEditBatchId next_model_edit_id_ = 1;
+	std::vector<PendingModelEdit> pending_model_edits_;
+	std::map<ModelEditBatchId, std::optional<ModelEditBatchResult>> model_edit_status_;
 };
 
 } // namespace mujoco_ros::middleware
