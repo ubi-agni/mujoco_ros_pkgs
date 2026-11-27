@@ -79,6 +79,15 @@ The callback-free window is not incidental: it stops an old plugin instance from
 
 Env teardown (destroy, not reload) drains consumers and joins ``RenderCore`` before ``PluginHost`` and the rest of ``MujocoEnv`` tear down — see :doc:`../render_core/render_core` ("How env teardown joins RenderCore"). That path is separate from reload and must not leave a live render thread across executor/TF destruction.
 
+Studio viewer roles
+-------------------
+
+Interactive Studio viewers share one simulation. The first connection is **Active**; later connections are **Passive**. Only the Active viewer can perturb bodies, commit SpecEditor changes, load or save the model, or write options and visualization flags into the shared model. A Passive viewer can observe, use its own camera and display settings, and pause, resume, or change the speed.
+
+When the Active viewer disconnects, the Active slot stays vacant. A Passive viewer can then press **Take control**. There is no stealing from a live Active viewer and no automatic promotion. The host checks each Active-only operation. The UI only shows the current role. Web viewers stay Passive in this release.
+
+The viewer roles do not gate the Simulation Control API, plugins, or the ROS and DDS interfaces.
+
 Failure philosophy
 -------------------
 
