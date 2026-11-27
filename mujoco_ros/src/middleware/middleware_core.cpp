@@ -14,11 +14,6 @@ namespace {
 
 constexpr const char *kLoadingWindowMessage = "Runtime Options unavailable during Loading Window";
 
-bool IsInteger(double v)
-{
-	return std::isfinite(v) && v == std::floor(v);
-}
-
 /// Empty string when valid, otherwise the first offender. Reads only; the batch is all-or-nothing.
 std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &batch)
 {
@@ -53,14 +48,22 @@ std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &b
 			}
 		}
 		const double v = e.values.front();
-		if (e.field == ModelEditField::kActuatorGaintype && !(IsInteger(v) && v >= 0 && v <= mjGAIN_USER)) {
-			return who + " has an invalid gaintype";
+		// Only types that need no extra compiled state (PID/DCMOTOR act state, SO3 transmission, MUSCLE lengthrange,
+		// USER callbacks) can be switched at runtime.
+		if (e.field == ModelEditField::kActuatorGaintype && v != mjGAIN_FIXED && v != mjGAIN_AFFINE) {
+			return who + " gaintype " + std::to_string(v) + " not allowed at runtime (only FIXED or AFFINE)";
 		}
-		if (e.field == ModelEditField::kActuatorBiastype && !(IsInteger(v) && v >= 0 && v <= mjBIAS_USER)) {
-			return who + " has an invalid biastype";
+		if (e.field == ModelEditField::kActuatorBiastype && v != mjBIAS_NONE && v != mjBIAS_AFFINE) {
+			return who + " biastype " + std::to_string(v) + " not allowed at runtime (only NONE or AFFINE)";
 		}
 		if (e.field == ModelEditField::kActuatorCtrllimited && v != 0.0 && v != 1.0) {
 			return who + " ctrllimited must be 0 or 1";
+		}
+		if (e.field == ModelEditField::kActuatorCtrllimited && v == 1.0) {
+			const int act = mj_name2id(&model, mjOBJ_ACTUATOR, e.actuator.c_str());
+			if (!(model.actuator_ctrlrange[2 * act] < model.actuator_ctrlrange[2 * act + 1])) {
+				return who + " has no valid ctrlrange (lo < hi); enabling ctrllimited would clamp ctrl";
+			}
 		}
 	}
 	return {};
@@ -216,11 +219,7 @@ std::vector<CompletedModelEditBatch> MiddlewareCore::ApplyPendingModelEdits(mjMo
 		}
 		std::lock_guard<std::mutex> lock(model_edit_mutex_);
 		completed.push_back({ item.id, result });
-		// A clear during apply already failed this batch; keep that verdict.
-		auto status = model_edit_status_.find(item.id);
-		if (status != model_edit_status_.end() && !status->second.has_value()) {
-			status->second = std::move(result);
-		}
+		model_edit_status_[item.id] = std::move(result);
 		pending_model_edits_.erase(std::remove_if(pending_model_edits_.begin(), pending_model_edits_.end(),
 		                                          [&](const PendingModelEdit &p) { return p.id == item.id; }),
 		                           pending_model_edits_.end());

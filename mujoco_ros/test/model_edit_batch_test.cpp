@@ -26,7 +26,8 @@ constexpr const char *kXml = R"(
     </body>
   </worldbody>
   <actuator>
-    <general name="drive" joint="arm_joint" gainprm="1" biasprm="0 0 0"/>
+    <general name="drive" joint="arm_joint" gainprm="1" biasprm="0 0 0" ctrllimited="false" ctrlrange="-1 1"/>
+    <general name="unranged" joint="arm_joint" gainprm="1" biasprm="0 0 0"/>
   </actuator>
 </mujoco>)";
 
@@ -160,6 +161,42 @@ TEST_F(ModelEditCore, ActuatorEditsApplyAndValidate)
 	core_.ApplyPendingModelEdits(*model_, *data_);
 	EXPECT_FALSE(core_.PollModelEditBatch(bad_id)->ok);
 	EXPECT_EQ(model_->actuator_biastype[act], mjBIAS_AFFINE);
+}
+
+TEST_F(ModelEditCore, ActuatorTypeAndLimitRowsFailClosed)
+{
+	struct Row
+	{
+		const char *actuator;
+		ModelEditField field;
+		double value;
+		const char *reason_part;
+	};
+	const Row rows[] = {
+		{ "drive", ModelEditField::kActuatorGaintype, double(mjGAIN_PID), "gaintype" },
+		{ "drive", ModelEditField::kActuatorGaintype, double(mjGAIN_USER), "gaintype" },
+		{ "drive", ModelEditField::kActuatorBiastype, double(mjBIAS_DCMOTOR), "biastype" },
+		{ "drive", ModelEditField::kActuatorBiastype, double(mjBIAS_USER), "biastype" },
+		{ "unranged", ModelEditField::kActuatorCtrllimited, 1.0, "ctrlrange" },
+	};
+	for (const auto &row : rows) {
+		const int act       = mj_name2id(model_.get(), mjOBJ_ACTUATOR, row.actuator);
+		const int gain      = model_->actuator_gaintype[act];
+		const int bias      = model_->actuator_biastype[act];
+		const mjtByte limit = model_->actuator_ctrllimited[act];
+		ModelEditBatch batch;
+		batch.actuator_edits.push_back({ row.actuator, row.field, { row.value } });
+		const auto id = core_.SubmitModelEditBatch(batch);
+		core_.ApplyPendingModelEdits(*model_, *data_);
+		const auto result = core_.PollModelEditBatch(id);
+		ASSERT_TRUE(result.has_value());
+		EXPECT_FALSE(result->ok) << row.reason_part << " " << row.value;
+		EXPECT_NE(result->reason.find(row.actuator), std::string::npos) << result->reason;
+		EXPECT_NE(result->reason.find(row.reason_part), std::string::npos) << result->reason;
+		EXPECT_EQ(model_->actuator_gaintype[act], gain);
+		EXPECT_EQ(model_->actuator_biastype[act], bias);
+		EXPECT_EQ(model_->actuator_ctrllimited[act], limit);
+	}
 }
 
 TEST_F(ModelEditCore, ApplyKeepsLiveQpos)
