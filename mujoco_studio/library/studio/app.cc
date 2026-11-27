@@ -159,8 +159,12 @@ static constexpr const char *ICON_RESET_MODEL  = ICON_FA_UNDO;
 static constexpr const char *ICON_UNDO_SPEC    = ICON_FA_UNDO;
 static constexpr const char *ICON_REDO_SPEC    = ICON_FA_REPEAT;
 
-App::App(Config config) : app_title_(std::move(config.title)), ini_path_(std::move(config.ini_path))
+App::App(Config config)
+    : app_title_(std::move(config.title))
+    , ini_path_(std::move(config.ini_path))
+    , may_mutate_(std::move(config.may_mutate))
 {
+	spec_editor_.SetMutationGuard(may_mutate_);
 	Console::Init();
 	SwitchGraphicsMode(config.width, config.height, config.gfx_mode);
 
@@ -264,11 +268,17 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 
 void App::RequestModelLoad(std::string model_file)
 {
+	if (!MutationAllowed(may_mutate_)) {
+		return;
+	}
 	pending_load_ = std::move(model_file);
 }
 
 void App::RequestModelReload()
 {
+	if (!MutationAllowed(may_mutate_)) {
+		return;
+	}
 	pending_reload_ = true;
 }
 
@@ -455,13 +465,8 @@ void App::UpdatePhysics()
 
 	bool stepped = plugin_stepped;
 	if (!plugin_stepped) {
-		if (step_control_.GetPauseState() != PauseState::kNormalPaused) {
-			mju_zero(data()->xfrc_applied, 6 * model()->nbody);
-			mjv_applyPerturbPose(model(), data(), &perturb_, 0);
-			mjv_applyPerturbForce(model(), data(), &perturb_);
-		} else {
-			mjv_applyPerturbPose(model(), data(), &perturb_, 1);
-		}
+		ApplyViewerPerturb(may_mutate_, model(), data(), &perturb_,
+		                   step_control_.GetPauseState() == PauseState::kNormalPaused);
 
 		StepControl::Status status = step_control_.Advance(model(), data());
 		if (status == StepControl::Status::kPaused) {
@@ -848,8 +853,7 @@ void App::InitModelScene()
 
 void App::ProcessPendingLoads()
 {
-	if (pending_reload_) {
-		pending_reload_ = false;
+	if (TakeIfAllowed(may_mutate_, pending_reload_)) {
 		if (model_kind_ == kModelFromFile || (model_kind_ == kEmptyModel && !model_path_.empty())) {
 			pending_load_            = model_path_;
 			preserve_camera_on_load_ = true;
@@ -857,9 +861,8 @@ void App::ProcessPendingLoads()
 	}
 
 	// Check to see if we need to load a new model.
-	if (pending_load_.has_value()) {
-		std::string load_data = std::move(pending_load_.value());
-		pending_load_.reset();
+	if (auto taken = TakeIfAllowed(may_mutate_, pending_load_)) {
+		std::string load_data = std::move(*taken);
 
 		if (load_data.empty()) {
 			BuildModel(EmptyModel{});
@@ -870,8 +873,7 @@ void App::ProcessPendingLoads()
 		}
 	}
 
-	if (recompile_spec_) {
-		recompile_spec_ = false;
+	if (TakeIfAllowed(may_mutate_, recompile_spec_)) {
 		BuildModel(RecompileFromSpec{});
 	}
 
@@ -1601,14 +1603,14 @@ void App::ModelOptionsGui()
 			       mjv_defaultFreeCamera(model(), &camera_);
 		       }
 		    },
-		.save_keyframe                  = [this] { mj_setKeyframe(model(), data(), tmp_.key_idx); },
+		.save_keyframe                  = [this] { SaveKeyframeIfAllowed(may_mutate_, model(), data(), tmp_.key_idx); },
 	};
 	SimulationGui(sim_ctx);
 	ApplyTimelineScrub();
 
 	ImGui::BeginChild("PhysicsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Physics", node_flags, 0.65f)) {
-		PhysicsGui(model(), spec(), min_width);
+		GuardSharedModelWrites(may_mutate_, model(), spec(), [&] { PhysicsGui(model(), spec(), min_width); });
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -1708,7 +1710,8 @@ void App::ModelOptionsGui()
 
 	ImGui::BeginChild("VisualizationGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Visualization", node_flags, 0.65f)) {
-		VisualizationGui(model(), &vis_options_, &camera_, min_width);
+		GuardSharedModelWrites(may_mutate_, model(), nullptr,
+		                       [&] { VisualizationGui(model(), &vis_options_, &camera_, min_width); });
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -1866,7 +1869,9 @@ void App::SpecEditorGui()
 			ImColor compile_green = is_dark ? ImColor(40, 125, 60, 255) : ImColor(40, 180, 40, 255);
 			ImGui::PushStyleColor(ImGuiCol_Button, compile_green.Value);
 			if (ImGui::Button("Compile and Reload", ImVec2(-1, 0))) {
-				recompile_spec_ = true;
+				// Local spec staging is allowed for anyone; only the compile into the shared sim needs the lease,
+				// asked again when the request is applied.
+				recompile_spec_ = MutationAllowed(may_mutate_);
 			}
 			ImGui::PopStyleColor();
 
@@ -2264,7 +2269,7 @@ void App::MainMenuGui()
 					}
 					ImGui::BeginDisabled(tmp_.key_idx < 0 || tmp_.key_idx >= model()->nkey);
 					if (ImGui::MenuItem("Save")) {
-						mj_setKeyframe(model(), data(), tmp_.key_idx);
+						SaveKeyframeIfAllowed(may_mutate_, model(), data(), tmp_.key_idx);
 					}
 					ImGui::EndDisabled();
 					if (ImGui::MenuItem("Copy")) {
@@ -2425,10 +2430,14 @@ void App::FileDialogGui()
 					RequestModelLoad(res.path);
 					break;
 				case UiTempState::FileDialog_SaveXml:
-					mj_saveLastXML(res.path.c_str(), model(), nullptr, 0);
+					if (MutationAllowed(may_mutate_)) {
+						mj_saveLastXML(res.path.c_str(), model(), nullptr, 0);
+					}
 					break;
 				case UiTempState::FileDialog_SaveMjb:
-					mj_saveModel(model(), res.path.c_str(), nullptr, 0);
+					if (MutationAllowed(may_mutate_)) {
+						mj_saveModel(model(), res.path.c_str(), nullptr, 0);
+					}
 					break;
 				case UiTempState::FileDialog_SaveScreenshot: {
 					const int width  = window_->GetWidth();

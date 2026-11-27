@@ -54,6 +54,7 @@ StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBack
 		throw std::logic_error("StudioAdapter: only one adapter may be attached to Studio at a time");
 	}
 	std::call_once(registered, &StudioAdapter::RegisterWithStudio);
+	viewers_.Register(native_viewer_, ViewerKind::Native);
 }
 
 void StudioAdapter::RegisterWithStudio()
@@ -78,6 +79,11 @@ StudioAdapter::~StudioAdapter()
 {
 	Shutdown();
 	active.store(nullptr);
+}
+
+std::function<bool()> StudioAdapter::ViewerMutationGuard()
+{
+	return [this] { return static_cast<bool>(viewers_.TryAcquireActiveOperation(native_viewer_)); };
 }
 
 void StudioAdapter::AttachSimControl(mujoco::studio::SimControl &port)

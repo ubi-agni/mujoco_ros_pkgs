@@ -121,6 +121,8 @@ std::atomic<mujoco::studio::SimControl*> port{nullptr};
 
 mujoco::studio::LauncherConfig config;
 config.on_app_ready = [&](mujoco::studio::SimControl& p) { port.store(&p); };
+// Viewer mutations are denied unless a guard allows them:
+config.may_mutate = mujoco::studio::AllowAllMutations();
 // Register ModelPlugins, then:
 mujoco::studio::LaunchStudio(argc, argv, config);
 ```

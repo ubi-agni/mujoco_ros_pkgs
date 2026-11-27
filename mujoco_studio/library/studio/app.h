@@ -77,6 +77,9 @@ public:
 
 		// The application title shown in the window title bar.
 		std::string title = "MuJoCo Studio";
+
+		// See LauncherConfig::may_mutate. Unset denies every viewer mutation.
+		MutationGuard may_mutate;
 	};
 
 	explicit App(Config config);
@@ -365,6 +368,7 @@ private:
 	SimProfiler profiler_;
 	SimHistory sim_history_;
 	SimulationTimelineState timeline_;
+	MutationGuard may_mutate_;
 	SpecEditor spec_editor_;
 	// Window state storage (e.g. collapsing header open/closed state), keyed
 	// "<window name>/<id>", which ImGui does not serialize. Entries stay

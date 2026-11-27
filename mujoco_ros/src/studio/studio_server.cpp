@@ -107,6 +107,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.model_file     = load.model_file;
 	config.handle_signals = options.handle_signals;
 	config.quit_requested = options.quit_requested;
+	config.may_mutate     = adapter.ViewerMutationGuard();
 	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
 	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
       // A paused start never steps, so nothing else would announce the loaded model's time.

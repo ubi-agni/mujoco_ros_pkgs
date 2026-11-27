@@ -1,12 +1,14 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/middleware/sim_time_policy.hpp>
 #include <mujoco_ros/rendering/offscreen_host.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_ros/studio/viewer_registry.hpp>
 
 namespace mujoco::studio {
 struct ModelPlugin;
@@ -56,6 +58,12 @@ public:
 	/// For LauncherConfig::on_app_ready.
 	void AttachSimControl(mujoco::studio::SimControl &port);
 	void Shutdown();
+	/// The one registry for this host. The in-process Studio window registers as the native viewer at construction.
+	ViewerRegistry &Viewers() { return viewers_; }
+	ViewerConnectionId NativeViewerId() const { return native_viewer_; }
+	/// For LauncherConfig::may_mutate. Every call takes a fresh lease for the native viewer, so it denies as soon as
+	/// that viewer is not Active. Does not cover plugin, ROS, Python or Control API edits, which are not viewer actions.
+	std::function<bool()> ViewerMutationGuard();
 	/// Any thread: Studio recompiles its model in place on its next update.
 	void RequestRecompile() { recompile_requested_ = true; }
 
@@ -76,6 +84,9 @@ private:
 	void ResetIfResetInStep(mjData &data);
 	static void PassiveInStep(const mjModel *model, mjData *data);
 	static void ControlInStep(const mjModel *model, mjData *data);
+
+	static constexpr ViewerConnectionId native_viewer_ = 1;
+	ViewerRegistry viewers_;
 
 	middleware::MiddlewareCore &core_;
 	StudioControlBackend &backend_;

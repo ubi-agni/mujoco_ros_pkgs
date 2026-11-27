@@ -21,6 +21,7 @@
 #include <string>
 
 #include "studio/sim/sim_control.h"
+#include "studio/ux/mutation_guard.h"
 
 namespace mujoco::studio {
 
@@ -63,6 +64,11 @@ struct LauncherConfig
 	// Returning true quits like closing the window. Embedders that run Studio
 	// on a worker thread stop it with this instead of a process signal.
 	std::function<bool()> quit_requested;
+
+	// Decides per call whether the viewer may mutate the shared simulation (perturb, model load/save, spec commit,
+	// option write-back). Unset denies every viewer mutation (fail closed); a single-viewer embedder that wants
+	// them must set an explicit guard such as AllowAllMutations().
+	MutationGuard may_mutate;
 
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding
 	// process keeps its own signal handling and quits through quit_requested.

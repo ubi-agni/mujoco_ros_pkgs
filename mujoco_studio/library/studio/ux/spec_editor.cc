@@ -227,6 +227,9 @@ mjsElement *SpecEditor::GetRefElement() const
 
 void SpecEditor::CommitChanges(mjsElement *element)
 {
+	if (!MutationAllowed(mutation_guard_)) {
+		return;
+	}
 	if (!active_spec_) {
 		return;
 	}

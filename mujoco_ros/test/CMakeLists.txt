@@ -489,8 +489,11 @@ if(MJR_WITH_STUDIO)
     target_compile_definitions(studio_adapter_test PRIVATE
       TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
       TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+      TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
     )
     target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
+    # Studio headers (spec_editor.h) use C++20 std::span.
+    set_target_properties(studio_adapter_test PROPERTIES CXX_STANDARD 20)
   endif()
 
   if(ROS_VERSION EQUAL 1)

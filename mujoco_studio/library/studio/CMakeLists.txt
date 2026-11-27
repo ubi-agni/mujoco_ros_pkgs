@@ -70,6 +70,7 @@ target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
         ux/imgui_widgets.h
         ux/interaction.cc
         ux/interaction.h
+        ux/mutation_guard.h
         ux/object_launcher_plugin.cc
         ux/picture_gui.h
         ux/picture_gui.cc

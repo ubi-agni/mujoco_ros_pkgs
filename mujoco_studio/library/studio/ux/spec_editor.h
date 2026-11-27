@@ -23,6 +23,7 @@
 
 #include <mujoco/mujoco.h>
 #include "studio/sim/model_holder.h"
+#include "studio/ux/mutation_guard.h"
 
 namespace mujoco::studio {
 
@@ -77,7 +78,11 @@ public:
 
 	// Commits any changes made to the given element. This effectively updates
 	// the history buffer to support undo/redo operations.
+	// Add/delete/undo/redo stage edits on this viewer's own spec copy and stay local; the shared simulation only
+	// changes at Commit/Compile, so those are the Active-only points. Dropped unless the mutation guard allows it.
 	void CommitChanges(mjsElement *element);
+
+	void SetMutationGuard(MutationGuard guard) { mutation_guard_ = std::move(guard); }
 
 	// Undoes the last change, making a new spec the active spec.
 	void Undo();
@@ -94,6 +99,8 @@ public:
 	mjsElement *GetRefElement() const;
 
 private:
+	MutationGuard mutation_guard_;
+
 	// A unique pointer to an mjSpec that will be deleted by mj_deleteSpec.
 	using SpecPtr = std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)>;
 

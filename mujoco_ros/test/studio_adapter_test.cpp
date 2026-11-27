@@ -9,12 +9,16 @@
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
+#include <studio/ux/mutation_guard.h>
+#include <studio/ux/spec_editor.h>
 #include <studio/ux/plugin.h>
 
 #include <signal.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <fstream>
+#include <sstream>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -855,6 +859,221 @@ TEST(StudioAdapter, PluginResetAndReloadRequestsAreRefusedWithoutThrowing)
 	accepted = true;
 	EXPECT_NO_THROW(accepted = core.RequestReload());
 	EXPECT_FALSE(accepted);
+}
+
+constexpr char kFreeBodyXml[] = R"(
+<mujoco>
+  <worldbody>
+    <body name="b" pos="0 0 1">
+      <freejoint/>
+      <geom size="0.1" mass="1"/>
+    </body>
+  </worldbody>
+  <keyframe><key name="k"/></keyframe>
+</mujoco>)";
+
+struct ModelFixture
+{
+	mjSpec *spec   = nullptr;
+	mjModel *model = nullptr;
+	mjData *data   = nullptr;
+	ModelFixture()
+	{
+		char err[200] = "";
+		spec          = mj_parseXMLString(kFreeBodyXml, nullptr, err, sizeof(err));
+		EXPECT_NE(spec, nullptr) << err;
+		model = mj_compile(spec, nullptr);
+		EXPECT_NE(model, nullptr);
+		data = mj_makeData(model);
+	}
+	~ModelFixture()
+	{
+		mj_deleteData(data);
+		mj_deleteModel(model);
+		mj_deleteSpec(spec);
+	}
+};
+
+mjvPerturb PullBodyAside(const mjModel *m, const mjData *d)
+{
+	mjvPerturb pert;
+	mjv_defaultPerturb(&pert);
+	pert.select    = mj_name2id(m, mjOBJ_BODY, "b");
+	pert.active    = mjPERT_TRANSLATE;
+	pert.scale     = 1;
+	pert.localmass = 1; // force is scale * localmass * displacement
+	mju_copy3(pert.refpos, d->xpos + 3 * pert.select);
+	pert.refpos[0] += 1;
+	mju_copy3(pert.refselpos, pert.refpos);
+	return pert;
+}
+
+TEST(ViewerMutationGate, PerturbForceReachesSimOnlyWithGrantedGuard)
+{
+	ModelFixture f;
+	mj_forward(f.model, f.data);
+	mjvPerturb pert = PullBodyAside(f.model, f.data);
+
+	for (const mujoco::studio::MutationGuard &deny :
+	     { mujoco::studio::MutationGuard{}, mujoco::studio::MutationGuard([] { return false; }) }) {
+		mjv_applyPerturbForce(f.model, f.data, &pert); // dirty state a denied call must clear
+		mjvPerturb denied = pert;
+		mujoco::studio::ApplyViewerPerturb(deny, f.model, f.data, &denied, /*paused=*/false);
+		for (int i = 0; i < 6 * f.model->nbody; ++i) {
+			EXPECT_EQ(f.data->xfrc_applied[i], 0) << "denied perturb must not leave a force, index " << i;
+		}
+		EXPECT_EQ(denied.active, 0) << "denied drag is dropped";
+	}
+
+	mjvPerturb granted = pert;
+	mujoco::studio::ApplyViewerPerturb([] { return true; }, f.model, f.data, &granted, /*paused=*/false);
+	EXPECT_NE(f.data->xfrc_applied[6 * pert.select], 0) << "granted perturb applies force";
+}
+
+TEST(ViewerMutationGate, PausedPerturbMovesPoseOnlyWithGrantedGuard)
+{
+	ModelFixture f;
+	mj_forward(f.model, f.data);
+	const mjtNum before = f.data->qpos[0];
+	mjvPerturb pert     = PullBodyAside(f.model, f.data);
+
+	mujoco::studio::ApplyViewerPerturb([] { return false; }, f.model, f.data, &pert, /*paused=*/true);
+	EXPECT_EQ(f.data->qpos[0], before);
+
+	pert = PullBodyAside(f.model, f.data);
+	mujoco::studio::ApplyViewerPerturb([] { return true; }, f.model, f.data, &pert, /*paused=*/true);
+	EXPECT_NE(f.data->qpos[0], before);
+}
+
+TEST(ViewerMutationGate, SharedModelOptionAndVisualWritesAreRevertedWhenDenied)
+{
+	ModelFixture f;
+	const mjtNum timestep = f.model->opt.timestep;
+	const float fovy      = f.model->vis.global.fovy;
+	const mjtNum spec_dt  = f.spec->option.timestep;
+	auto edit             = [&] {
+      f.model->opt.timestep    = timestep * 2;
+      f.model->vis.global.fovy = fovy + 10;
+      f.spec->option.timestep  = spec_dt * 2;
+	};
+
+	mujoco::studio::GuardSharedModelWrites(mujoco::studio::MutationGuard{}, f.model, f.spec, edit);
+	EXPECT_EQ(f.model->opt.timestep, timestep);
+	EXPECT_EQ(f.model->vis.global.fovy, fovy);
+	EXPECT_EQ(f.spec->option.timestep, spec_dt);
+
+	mujoco::studio::GuardSharedModelWrites([] { return true; }, f.model, f.spec, edit);
+	EXPECT_EQ(f.model->opt.timestep, timestep * 2);
+	EXPECT_EQ(f.model->vis.global.fovy, fovy + 10);
+	EXPECT_EQ(f.spec->option.timestep, spec_dt * 2);
+}
+
+TEST(ViewerMutationGate, SpecEditorCommitIsDroppedWithoutGrantedGuard)
+{
+	ModelFixture f;
+	for (const bool granted : { false, true }) {
+		mujoco::studio::SpecEditor editor;
+		if (granted) {
+			editor.SetMutationGuard([] { return true; });
+		}
+		editor.Reset(*f.spec);
+		mjsBody *body = mjs_findBody(editor.GetActiveSpec(), "b");
+		ASSERT_NE(body, nullptr);
+		editor.SetActiveElement(body->element);
+		editor.CommitChanges(body->element);
+		EXPECT_EQ(editor.CanUndo(), granted) << "commit recorded only when the guard allows it";
+	}
+}
+
+TEST(ViewerMutationGate, HostGuardDeniesAsSoonAsNativeViewerIsNotActive)
+{
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
+	CountingFactory factory;
+	core.AttachPluginFactory(factory);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	auto guard = adapter.ViewerMutationGuard();
+
+	EXPECT_TRUE(guard()) << "the in-process viewer starts Active";
+
+	// Another native viewer takes the vacant slot first; the original is then Passive and must be denied.
+	auto &viewers = adapter.Viewers();
+	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
+	EXPECT_FALSE(guard()) << "missing lease fails closed";
+	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(viewers.Register(kOther, mujoco_ros::studio::ViewerKind::Native), mujoco_ros::studio::ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	EXPECT_FALSE(guard()) << "Passive cannot mutate";
+}
+
+TEST(ViewerMutationGate, KeyframeSaveWritesSharedModelOnlyWithGrantedGuard)
+{
+	ModelFixture f;
+	ASSERT_EQ(f.model->nkey, 1);
+	const mjtNum stored = f.model->key_qpos[2];
+	f.data->qpos[2]     = stored + 1;
+
+	EXPECT_FALSE(mujoco::studio::SaveKeyframeIfAllowed(mujoco::studio::MutationGuard{}, f.model, f.data, 0));
+	EXPECT_FALSE(mujoco::studio::SaveKeyframeIfAllowed([] { return false; }, f.model, f.data, 0));
+	EXPECT_EQ(f.model->key_qpos[2], stored);
+
+	EXPECT_TRUE(mujoco::studio::SaveKeyframeIfAllowed(mujoco::studio::AllowAllMutations(), f.model, f.data, 0));
+	EXPECT_EQ(f.model->key_qpos[2], stored + 1);
+}
+
+// The viewer may lose Active between making a request and the host applying it.
+TEST(ViewerMutationGate, QueuedRequestsAreCheckedAgainWhenApplied)
+{
+	bool granted                        = true;
+	mujoco::studio::MutationGuard guard = [&granted] { return granted; };
+
+	bool flag = true;
+	std::optional<std::string> load{ "model.xml" };
+	granted = false;
+	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(guard, flag));
+	EXPECT_FALSE(flag) << "denied request is dropped, not replayed on a later grant";
+	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(guard, load).has_value());
+	EXPECT_FALSE(load.has_value());
+	granted = true;
+	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(guard, flag));
+	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(guard, load).has_value());
+
+	flag = true;
+	load = "model.xml";
+	EXPECT_TRUE(mujoco::studio::TakeIfAllowed(guard, flag));
+	EXPECT_EQ(mujoco::studio::TakeIfAllowed(guard, load).value_or(""), "model.xml");
+
+	flag = true;
+	EXPECT_FALSE(mujoco::studio::TakeIfAllowed(mujoco::studio::MutationGuard{}, flag)) << "unset guard denies";
+}
+
+// App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
+TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	auto count            = [&](const std::string &needle) {
+      int n = 0;
+      for (auto pos = src.find(needle); pos != std::string::npos; pos = src.find(needle, pos + 1)) {
+         ++n;
+      }
+      return n;
+	};
+	EXPECT_EQ(count(" mj_setKeyframe("), 0) << "keyframe writes must use SaveKeyframeIfAllowed";
+	EXPECT_EQ(count("SaveKeyframeIfAllowed("), 2);
+	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, pending_reload_)"), 1);
+	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, pending_load_)"), 1);
+	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, recompile_spec_)"), 1);
+	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 1);
+	EXPECT_EQ(count("mjv_applyPerturb"), 0) << "perturb must go through ApplyViewerPerturb";
+	EXPECT_EQ(count("GuardSharedModelWrites(may_mutate_"), 2);
 }
 
 } // namespace
