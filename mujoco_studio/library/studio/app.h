@@ -72,6 +72,7 @@ public:
 
 		// The graphics configuration used for initializing the window.
 		GraphicsMode gfx_mode = GraphicsMode::FilamentVulkan;
+		bool hide_window      = false;
 
 		// The initial GUI theme. If set, overrides the default (kLight).
 		std::optional<GuiTheme> initial_theme;
@@ -349,6 +350,7 @@ private:
 
 	std::string app_title_;
 	std::string ini_path_;
+	bool hide_window_;
 
 	ModelKind model_kind_ = kEmptyModel;
 	std::string model_path_;

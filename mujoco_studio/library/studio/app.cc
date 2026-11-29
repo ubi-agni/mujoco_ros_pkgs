@@ -162,6 +162,7 @@ static constexpr const char *ICON_REDO_SPEC    = ICON_FA_REPEAT;
 App::App(Config config)
     : app_title_(std::move(config.title))
     , ini_path_(std::move(config.ini_path))
+    , hide_window_(config.hide_window)
     , may_mutate_(std::move(config.may_mutate))
     , viewer_role_(std::move(config.viewer_role))
     , take_control_(std::move(config.take_control))
@@ -240,8 +241,9 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 	window_.reset();
 
 	Window::Config window_config;
-	window_config.gfx_mode = mode;
-	window_                = std::make_unique<Window>(app_title_, width, height, window_config);
+	window_config.gfx_mode    = mode;
+	window_config.hide_window = hide_window_;
+	window_                   = std::make_unique<Window>(app_title_, width, height, window_config);
 
 	mjrfContextConfig renderer_config;
 	mjrf_defaultContextConfig(&renderer_config);

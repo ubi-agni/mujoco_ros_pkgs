@@ -37,6 +37,7 @@ public:
 	{
 		GraphicsMode gfx_mode = GraphicsMode::FilamentVulkan;
 		bool load_fonts       = true;
+		bool hide_window      = false;
 	};
 
 	Window(std::string_view title, int width, int height, Config config);

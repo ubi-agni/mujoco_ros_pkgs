@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: hidden SDL window in headless graphics modes.
+// Modified by NEURA Robotics: explicit control of SDL window visibility.
 
 #include "studio/hal/window.h"
 
@@ -103,7 +103,8 @@ static void InitImGui(SDL_Window *window, float content_scale, bool load_fonts)
 Window::Window(std::string_view title, int width, int height, Config config)
     : width_(width), height_(height), config_(config)
 {
-	if (IsHeadless(config_.gfx_mode)) {
+	const bool offscreen = IsHeadless(config_.gfx_mode);
+	if (offscreen) {
 		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 		SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 	} else {
@@ -117,17 +118,17 @@ Window::Window(std::string_view title, int width, int height, Config config)
 	}
 
 	int window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-	if (IsHeadless(config_.gfx_mode)) {
-		// Headless runs (tests, CI) must not pop up or take focus from the desktop.
+	if (config_.hide_window) {
 		window_flags |= SDL_WINDOW_HIDDEN;
-	} else if (IsVulkan(config_.gfx_mode)) {
+	}
+	if (IsVulkan(config_.gfx_mode)) {
 		window_flags |= SDL_WINDOW_VULKAN;
 	} else if (IsWebGl(config_.gfx_mode)) {
 		window_flags |= SDL_WINDOW_OPENGL;
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-	} else if (IsOpenGl(config_.gfx_mode)) {
+	} else if (IsOpenGl(config_.gfx_mode) && !offscreen) {
 		// On Windows, SDL_WINDOW_OPENGL makes SDL call SetPixelFormat on the HWND,
 		// which can only be set once and would block Filament's PlatformWGL.
 #if !defined(__WIN32__)
@@ -135,7 +136,7 @@ Window::Window(std::string_view title, int width, int height, Config config)
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
-	} else {
+	} else if (!offscreen) {
 		mju_error("Unsupported window config: %d", config_.gfx_mode);
 	}
 
@@ -161,7 +162,7 @@ Window::Window(std::string_view title, int width, int height, Config config)
 	// the window surface. In this case, we'll use SDL's software renderer to
 	// perform the blitting. Since we're in charge of the window, we don't need
 	// to get the native window handle for the renderer.
-	if (IsHeadless(config_.gfx_mode)) {
+	if (offscreen) {
 		sdl_renderer_ = SDL_CreateRenderer(sdl_window_, -1, SDL_RENDERER_SOFTWARE);
 	} else {
 		SDL_SysWMinfo wmi;
