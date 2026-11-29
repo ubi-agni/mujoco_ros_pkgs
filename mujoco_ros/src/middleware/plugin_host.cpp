@@ -45,6 +45,20 @@ std::string ExceptionMessage(const char *operation)
 
 } // namespace
 
+std::optional<GeomPairBinding::Lease> GeomPairBinding::Acquire() const
+{
+	auto state = state_.lock();
+	if (!state || !state->accepting.load()) {
+		return std::nullopt;
+	}
+
+	std::shared_lock lock(state->mutex);
+	if (!state->accepting.load()) {
+		return std::nullopt;
+	}
+	return Lease(std::move(state), std::move(lock));
+}
+
 PluginHost::~PluginHost()
 {
 	QuiesceAndDestroy();
@@ -53,12 +67,14 @@ PluginHost::~PluginHost()
 PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, ModelGeneration model_generation,
                                             PluginGeneration generation)
 {
-	QuiesceAndDestroy();
+	std::lock_guard lifecycle_lock(lifecycle_mutex_);
+	Quiesce();
 
 	std::unique_lock<std::mutex> lock(mutex_);
 	PluginLoadReport report;
 	report.model_generation = model_generation;
 	report.generation       = generation;
+	report.geom_pairs       = GeomPairBinding(model_generation, generation, nullptr);
 	model_generation_       = model_generation;
 	generation_             = generation;
 	diagnostics_.clear();
@@ -146,29 +162,60 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 		}
 	}
 
+	IPluginAdapter *owner = nullptr;
 	for (std::size_t index = 0; index < entries_.size(); ++index) {
-		if (loaded_entries[index]) {
-			try {
-				entries_[index].adapter->Activate();
-				entries_[index].ready = true;
-			} catch (const std::exception &exception) {
-				report_failure(MakeFailure(entries_[index].adapter.get(), "activate", exception.what()));
-			} catch (...) {
-				report_failure(MakeFailure(entries_[index].adapter.get(), "activate",
-				                           "plugin adapter Activate threw an unknown exception"));
+		if (!loaded_entries[index]) {
+			continue;
+		}
+		auto &entry    = entries_[index];
+		auto *consumer = entry.adapter->GeomPairConsumer();
+		if (consumer && owner) {
+			const auto existing_owner = MakeFailure(owner, "geom_pair_owner", {});
+			report_failure(MakeFailure(entry.adapter.get(), "geom_pair_owner",
+			                           "geom pair consumer already registered by '" + existing_owner.name + "'"));
+			continue;
+		}
+		try {
+			entry.adapter->Activate();
+			if (consumer) {
+				geom_pairs_ = std::make_shared<GeomPairBinding::State>(*consumer);
+				owner       = entry.adapter.get();
 			}
+			entry.ready = true;
+		} catch (...) {
+			report_failure(MakeFailure(entry.adapter.get(), "activate", ExceptionMessage("Activate")));
 		}
 	}
 
+	report.geom_pairs  = GeomPairBinding(model_generation, generation, geom_pairs_);
 	generation_active_ = true;
 	return report;
 }
 
 void PluginHost::QuiesceAndDestroy()
 {
-	std::lock_guard<std::mutex> lock(mutex_);
-	generation_active_ = false;
-	entries_.clear();
+	std::lock_guard lifecycle_lock(lifecycle_mutex_);
+	Quiesce();
+}
+
+void PluginHost::Quiesce()
+{
+	std::vector<Entry> entries;
+	std::shared_ptr<GeomPairBinding::State> binding;
+	{
+		std::lock_guard lock(mutex_);
+		generation_active_ = false;
+		entries.swap(entries_);
+		binding = std::move(geom_pairs_);
+		if (binding) {
+			binding->accepting.store(false);
+		}
+	}
+
+	// Workers may still be using the consumer. Wait without holding the plugin callback lock.
+	if (binding) {
+		std::unique_lock wait_for_leases(binding->mutex);
+	}
 }
 
 bool PluginHost::ValidateModelGenerationLocked(ModelGeneration model_generation) const

@@ -342,6 +342,7 @@ public:
 			      plugin_->get_ema_steptime_last_stage() };
 	}
 	void *BackendObject() override { return plugin_.get(); }
+	IGeomPairConsumer *GeomPairConsumer() noexcept override { return dynamic_cast<IGeomPairConsumer *>(plugin_.get()); }
 
 private:
 	MujocoPluginPtr plugin_;

@@ -20,6 +20,25 @@ struct PluginStat
 	double ema_steptime_last_stage = 0.0;
 };
 
+enum class PairDisposition
+{
+	Native,
+	Suppress,
+};
+
+class IGeomPairConsumer
+{
+public:
+	virtual ~IGeomPairConsumer() = default;
+
+	// Declare replacement for the bound model even when individual pairs use native collision.
+	virtual bool CanSuppress() const noexcept = 0;
+
+	// Narrow-phase workers can call this concurrently. Read live collision inputs without
+	// modifying MuJoCo state, retain neither pointer and return the disposition for this pair.
+	virtual PairDisposition OnGeomPair(const mjModel *, mjData *, int g1, int g2, mjtNum margin_and_gap) = 0;
+};
+
 class IPluginAdapter
 {
 public:
@@ -39,6 +58,9 @@ public:
 
 	// Backend bindings use this only while a ScopedPluginAccess is held.
 	virtual void *BackendObject() { return nullptr; }
+
+	// Checked after Load and before Activate. The adapter owns the capability through teardown.
+	virtual IGeomPairConsumer *GeomPairConsumer() noexcept { return nullptr; }
 };
 
 class IPluginAdapterFactory

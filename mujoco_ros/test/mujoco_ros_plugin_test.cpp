@@ -794,6 +794,35 @@ TEST_F(LoadedPluginFixture, PluginStats_ResetTimeOnReset)
 }
 
 #if MJR_ROS_VERSION == ROS_2
+namespace {
+
+class PairTestPlugin final : public MujocoPlugin, public IGeomPairConsumer
+{
+public:
+	bool Load(const mjModel *, mjData *) override { return true; }
+	void Reset() override {}
+	bool CanSuppress() const noexcept override { return true; }
+	PairDisposition OnGeomPair(const mjModel *, mjData *, int, int, mjtNum) override
+	{
+		return PairDisposition::Suppress;
+	}
+};
+
+} // namespace
+
+TEST(RosPluginAdapter, DiscoversOptionalGeomPairConsumer)
+{
+	auto plugin    = std::make_unique<PairTestPlugin>();
+	auto *consumer = static_cast<IGeomPairConsumer *>(plugin.get());
+	plugin_utils::RosPluginAdapter adapter(std::move(plugin));
+
+	std::string error;
+	ASSERT_TRUE(adapter.Load(nullptr, nullptr, error)) << error;
+	ASSERT_EQ(adapter.GeomPairConsumer(), consumer);
+	EXPECT_TRUE(consumer->CanSuppress());
+	EXPECT_EQ(consumer->OnGeomPair(nullptr, nullptr, 0, 1, 0), PairDisposition::Suppress);
+}
+
 TEST_F(BaseEnvFixture, RosPluginAdapterFactoryMissingTypeAndUnknownTypeBecomeFailedAdapters)
 {
 	nh->setParam("unpause", false);
@@ -818,6 +847,7 @@ TEST_F(BaseEnvFixture, RosPluginAdapterFactoryMissingTypeAndUnknownTypeBecomeFai
 
 	EXPECT_EQ(adapters[0]->Name(), "missing_type");
 	EXPECT_EQ(adapters[0]->Type(), "");
+	EXPECT_EQ(adapters[0]->GeomPairConsumer(), nullptr);
 	{
 		std::string error;
 		EXPECT_FALSE(adapters[0]->Load(nullptr, nullptr, error));

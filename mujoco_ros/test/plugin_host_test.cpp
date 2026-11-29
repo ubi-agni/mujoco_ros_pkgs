@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -99,6 +100,67 @@ private:
 	std::function<void()> control_hook_;
 	std::string name_ = "plugin";
 	std::string type_ = "test/RecordingAdapter";
+};
+
+class PairAdapter final : public RecordingAdapter, public IGeomPairConsumer
+{
+public:
+	PairAdapter(EventLog &log, int id, bool load_successful, bool activation_successful, bool suppress)
+	    : RecordingAdapter(log, id, load_successful)
+	    , log_(log)
+	    , name_("pair-owner-" + std::to_string(id))
+	    , activation_successful_(activation_successful)
+	    , suppress_(suppress)
+	{
+	}
+
+	const std::string &Name() const override { return name_; }
+
+	void Activate() override
+	{
+		if (!activation_successful_) {
+			throw std::runtime_error("activation failed");
+		}
+		RecordingAdapter::Activate();
+	}
+
+	IGeomPairConsumer *GeomPairConsumer() noexcept override { return this; }
+	bool CanSuppress() const noexcept override { return suppress_; }
+	PairDisposition OnGeomPair(const mjModel *model, mjData *, int g1, int g2, mjtNum margin_and_gap) override
+	{
+		log_.Add(name_ + ":" + std::to_string(g1) + ":" + std::to_string(g2));
+		EXPECT_EQ(model->ngeom, 2);
+		EXPECT_DOUBLE_EQ(margin_and_gap, 0.125);
+		return suppress_ ? PairDisposition::Suppress : PairDisposition::Native;
+	}
+
+private:
+	EventLog &log_;
+	std::string name_;
+	bool activation_successful_;
+	bool suppress_;
+};
+
+class PairFactory final : public IPluginAdapterFactory
+{
+public:
+	explicit PairFactory(EventLog &log) : log_(log) {}
+	void SetSuppress(bool suppress) { suppress_ = suppress; }
+
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.emplace_back(std::make_unique<RecordingAdapter>(log_, 0, true));
+		adapters.emplace_back(std::make_unique<PairAdapter>(log_, 1, false, true, suppress_));
+		adapters.emplace_back(std::make_unique<PairAdapter>(log_, 2, true, false, suppress_));
+		adapters.emplace_back(std::make_unique<PairAdapter>(log_, 3, true, true, suppress_));
+		adapters.emplace_back(std::make_unique<PairAdapter>(log_, 4, true, true, suppress_));
+		return adapters;
+	}
+
+private:
+	EventLog &log_;
+	bool suppress_ = false;
 };
 
 class BlockingControl
@@ -380,6 +442,124 @@ TEST(PluginHost, ActivatesSuccessfulAdaptersOnlyAfterCompleteLoadPass)
 	const auto events = log.Events();
 	EXPECT_EQ(std::vector<std::string>(events.end() - 2, events.end()),
 	          (std::vector<std::string>{ "control:0", "control:2" }));
+}
+
+constexpr char kContactModel[] = R"(<mujoco><worldbody>
+  <geom type="plane" size="1 1 .1"/>
+  <body pos="0 0 .25"><freejoint/><geom type="sphere" size=".5"/></body>
+</worldbody></mujoco>)";
+
+TEST(PluginHost, OnlyReadyOwnerSeesPair)
+{
+	EventLog log;
+	PairFactory factory(log);
+	GeomPairBinding destroyed_binding;
+	std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> spec(mj_parseXMLString(kContactModel, nullptr, nullptr, 0),
+	                                                       mj_deleteSpec);
+	ASSERT_NE(spec, nullptr);
+	std::unique_ptr<mjModel, decltype(&mj_deleteModel)> model(mj_compile(spec.get(), nullptr), mj_deleteModel);
+	ASSERT_NE(model, nullptr);
+	std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(model.get()), mj_deleteData);
+	ASSERT_NE(data, nullptr);
+
+	{
+		PluginHost host(factory);
+		const auto report = host.LoadGeneration(model.get(), data.get(), ModelGeneration(1), PluginGeneration(1));
+		EXPECT_EQ(host.ReadyCount(), 2u);
+		ASSERT_EQ(report.failures.size(), 3u);
+		EXPECT_EQ(report.failures[0].phase, "load");
+		EXPECT_EQ(report.failures[1].phase, "activate");
+		EXPECT_EQ(report.failures[2].name, "pair-owner-4");
+		EXPECT_EQ(report.failures[2].phase, "geom_pair_owner");
+		EXPECT_NE(report.failures[2].error.find("pair-owner-3"), std::string::npos);
+
+		EXPECT_EQ(report.geom_pairs.Model(), ModelGeneration(1));
+		EXPECT_EQ(report.geom_pairs.Generation(), PluginGeneration(1));
+		{
+			auto pair_access = report.geom_pairs.Acquire();
+			ASSERT_TRUE(pair_access);
+			EXPECT_FALSE(pair_access->CanSuppress());
+			std::thread worker([&]() {
+				EXPECT_EQ(pair_access->Consumer().OnGeomPair(model.get(), data.get(), 0, 1, 0.125),
+				          PairDisposition::Native);
+			});
+			host.DispatchControl(ModelGeneration(1), model.get(), data.get());
+			host.DispatchPassive(ModelGeneration(1), model.get(), data.get());
+			host.DispatchRender(ModelGeneration(1), model.get(), data.get(), nullptr);
+			worker.join();
+		}
+		const auto events = log.Events();
+		for (const char *excluded : { "activate:4", "control:1", "control:2", "control:4", "pair-owner-1:0:1",
+		                              "pair-owner-2:0:1", "pair-owner-4:0:1" }) {
+			EXPECT_EQ(std::count(events.begin(), events.end(), excluded), 0) << excluded;
+		}
+		for (const char *expected :
+		     { "control:0", "control:3", "passive:0", "passive:3", "render:0", "render:3", "pair-owner-3:0:1" }) {
+			EXPECT_EQ(std::count(events.begin(), events.end(), expected), 1) << expected;
+		}
+
+		// MuJoCo recompiles the existing model and data in place.
+		ASSERT_EQ(mj_recompile(spec.get(), nullptr, model.get(), data.get()), 0);
+		factory.SetSuppress(true);
+		const auto rebound = host.LoadGeneration(model.get(), data.get(), ModelGeneration(2), PluginGeneration(2));
+		EXPECT_FALSE(report.geom_pairs.Acquire());
+		EXPECT_EQ(rebound.geom_pairs.Model(), ModelGeneration(2));
+		EXPECT_EQ(rebound.geom_pairs.Generation(), PluginGeneration(2));
+		auto pair_access = rebound.geom_pairs.Acquire();
+		ASSERT_TRUE(pair_access);
+		EXPECT_TRUE(pair_access->CanSuppress());
+		EXPECT_EQ(pair_access->Consumer().OnGeomPair(model.get(), data.get(), 0, 1, 0.125), PairDisposition::Suppress);
+		destroyed_binding = rebound.geom_pairs;
+	}
+	EXPECT_FALSE(destroyed_binding.Acquire());
+	const auto events = log.Events();
+	EXPECT_EQ(std::count(events.begin(), events.end(), "destroy:3"), 2);
+}
+
+TEST(PluginHost, OrdinaryPluginsLeaveNativeContactsIntact)
+{
+	EventLog log;
+	RecordingFactory factory(log, { true });
+	PluginHost host(factory);
+	std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> spec(mj_parseXMLString(kContactModel, nullptr, nullptr, 0),
+	                                                       mj_deleteSpec);
+	ASSERT_NE(spec, nullptr);
+	std::unique_ptr<mjModel, decltype(&mj_deleteModel)> model(mj_compile(spec.get(), nullptr), mj_deleteModel);
+	ASSERT_NE(model, nullptr);
+	std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(model.get()), mj_deleteData);
+	ASSERT_NE(data, nullptr);
+
+	const auto report = host.LoadGeneration(model.get(), data.get(), ModelGeneration(1), PluginGeneration(1));
+	EXPECT_TRUE(report.failures.empty());
+	EXPECT_FALSE(report.geom_pairs.Acquire());
+	mj_forward(model.get(), data.get());
+	ASSERT_EQ(data->ncon, 1);
+	EXPECT_DOUBLE_EQ(data->contact[0].dist, -0.25);
+}
+
+TEST(PluginHost, QuiescenceWaitsForGeomPairLease)
+{
+	EventLog log;
+	PairFactory factory(log);
+	PluginHost host(factory);
+	const auto report = host.LoadGeneration(nullptr, nullptr, ModelGeneration(1), PluginGeneration(1));
+	auto pair_access  = report.geom_pairs.Acquire();
+	ASSERT_TRUE(pair_access);
+
+	std::thread quiesce([&]() { host.QuiesceAndDestroy(); });
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (host.ReadyCount() != 0 && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::yield();
+	}
+	EXPECT_EQ(host.ReadyCount(), 0u);
+	const auto before_drain = log.Events();
+	EXPECT_EQ(std::count(before_drain.begin(), before_drain.end(), "destroy:3"), 0);
+
+	pair_access.reset();
+	quiesce.join();
+	EXPECT_FALSE(report.geom_pairs.Acquire());
+	const auto after_drain = log.Events();
+	EXPECT_EQ(std::count(after_drain.begin(), after_drain.end(), "destroy:3"), 1);
 }
 
 TEST(PluginHost, DispatchesEveryLifecycleOperationInConfiguredOrder)

@@ -3,11 +3,14 @@
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
-#include <functional>
 #include <vector>
 
 namespace mujoco_ros {
@@ -20,12 +23,65 @@ struct PluginLoadFailure
 	std::string phase;
 };
 
+class GeomPairBinding
+{
+private:
+	struct State
+	{
+		explicit State(IGeomPairConsumer &owner) : consumer(owner), can_suppress(owner.CanSuppress()) {}
+
+		IGeomPairConsumer &consumer;
+		const bool can_suppress;
+		std::atomic<bool> accepting{ true };
+		std::shared_mutex mutex;
+	};
+
+public:
+	class Lease
+	{
+	public:
+		Lease(Lease &&) noexcept = default;
+		IGeomPairConsumer &Consumer() const { return state_->consumer; }
+		bool CanSuppress() const { return state_->can_suppress; }
+
+	private:
+		friend class GeomPairBinding;
+		Lease(std::shared_ptr<State> state, std::shared_lock<std::shared_mutex> lock)
+		    : state_(std::move(state)), lock_(std::move(lock))
+		{
+		}
+
+		std::shared_ptr<State> state_;
+		std::shared_lock<std::shared_mutex> lock_;
+	};
+
+	GeomPairBinding() = default;
+	ModelGeneration Model() const { return model_generation_; }
+	PluginGeneration Generation() const { return generation_; }
+
+	// The stepping thread holds a lease until its collision workers have finished.
+	// Release it on that thread before initiating quiescence or rebinding.
+	std::optional<Lease> Acquire() const;
+
+private:
+	friend class PluginHost;
+	GeomPairBinding(ModelGeneration model_generation, PluginGeneration generation, const std::shared_ptr<State> &state)
+	    : model_generation_(model_generation), generation_(generation), state_(state)
+	{
+	}
+
+	ModelGeneration model_generation_;
+	PluginGeneration generation_;
+	std::weak_ptr<State> state_;
+};
+
 struct PluginLoadReport
 {
 	ModelGeneration model_generation;
 	PluginGeneration generation;
 	std::vector<PluginStat> statistics;
 	std::vector<PluginLoadFailure> failures;
+	GeomPairBinding geom_pairs;
 };
 
 class PluginHost;
@@ -149,6 +205,7 @@ private:
 		bool ready = false;
 	};
 
+	void Quiesce();
 	IPluginAdapter *FindAdapterLocked(const std::string &name, const std::string &type) const;
 	bool ValidateModelGenerationLocked(ModelGeneration model_generation) const;
 	void RecordFailureLocked(const IPluginAdapter &adapter, const char *phase, const std::string &error) const;
@@ -157,8 +214,11 @@ private:
 	void DispatchReadyLocked(ModelGeneration model_generation, const char *phase, const char *operation, Args &&...args);
 
 	IPluginAdapterFactory &factory_;
+	// Load and quiescence release the callback lock around plugin code and worker drain.
+	std::mutex lifecycle_mutex_;
 	mutable std::mutex mutex_;
 	std::vector<Entry> entries_;
+	std::shared_ptr<GeomPairBinding::State> geom_pairs_;
 	ModelGeneration model_generation_;
 	PluginGeneration generation_;
 	bool generation_active_ = false;
