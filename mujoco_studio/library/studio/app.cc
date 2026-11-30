@@ -273,6 +273,7 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 void App::RequestModelLoad(std::string model_file)
 {
 	if (!MutationAllowed(may_mutate_)) {
+		WarnMutationDenied("model load");
 		return;
 	}
 	pending_load_ = std::move(model_file);
@@ -281,6 +282,7 @@ void App::RequestModelLoad(std::string model_file)
 void App::RequestModelReload()
 {
 	if (!MutationAllowed(may_mutate_)) {
+		WarnMutationDenied("model reload");
 		return;
 	}
 	pending_reload_ = true;
@@ -521,8 +523,24 @@ void App::PostStep(const mjModel *m, mjData *d)
 	RecordHistoryFrame(sim_history_, timeline_, m, d);
 }
 
+bool App::ViewerReset(int key)
+{
+	return RunIfAllowed(may_mutate_, "reset / keyframe load", [&] {
+		if (key >= -1) {
+			tmp_.key_idx = key;
+		}
+		ResetPhysics();
+	});
+}
+
 void App::LoadHistory(int offset)
 {
+	if (!MutationAllowed(may_mutate_)) {
+		WarnMutationDenied("history load");
+		// Drop the scrub so the denied request is not retried every frame.
+		timeline_.SetHistoryIndex(sim_history_.GetIndex());
+		return;
+	}
 	LoadHistoryFrame(sim_history_, model(), data(), offset);
 	timeline_.SetHistoryIndex(sim_history_.GetIndex());
 	step_control_.SetPauseState(StepControl::PauseState::kNormalPaused);
@@ -1089,7 +1107,7 @@ void App::HandleKeyboardEvents()
 			step_control_.SetPauseState(PauseState::kUnpaused);
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Backspace)) {
-		ResetPhysics();
+		ViewerReset();
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Delete)) {
 		// TODO: SpecDeleteElement(tmp_.curr_element);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_PageUp)) {
@@ -1596,7 +1614,7 @@ void App::ModelOptionsGui()
 		.key_idx           = &tmp_.key_idx,
 		.nthread           = &ui_.nthread,
 		.update_threadpool = &tmp_.update_threadpool,
-		.reset             = [this] { ResetPhysics(); },
+		.reset             = [this] { ViewerReset(); },
 		.reload                         = [this] { RequestModelReload(); },
 		.align =
 		    [this] {
@@ -1738,17 +1756,28 @@ void App::DataInspectorGui()
 
 	ImGui::BeginChild("JointsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Joints", node_flags, 0.65f)) {
-		JointsGui(model(), data(), &vis_options_);
+		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
+		GuardSharedDataWrites(may_mutate_, model(), data(), [&] { JointsGui(model(), data(), &vis_options_); });
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 
 	ImGui::BeginChild("ControlsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Controls", node_flags, 0.65f)) {
-		NoiseGui(&step_control_);
-		ImGui::Separator();
+		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
+		GuardSharedDataWrites(may_mutate_, model(), data(), [&] {
+			float scale, rate;
+			step_control_.GetNoiseParameters(scale, rate);
+			NoiseGui(&step_control_);
+			if (!MutationAllowed(may_mutate_)) {
+				step_control_.SetNoiseParameters(scale, rate);
+			}
+			ImGui::Separator();
 
-		ControlsGui(model(), data(), &vis_options_);
+			ControlsGui(model(), data(), &vis_options_);
+		});
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -1769,7 +1798,10 @@ void App::DataInspectorGui()
 
 	ImGui::BeginChild("StateGui", { 0, 0 }, child_flags);
 	if (SectionHeader("State", node_flags, 0.65f)) {
-		StateGui(model(), data(), tmp_.state, tmp_.state_sig, min_width);
+		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
+		GuardSharedDataWrites(may_mutate_, model(), data(),
+		                      [&] { StateGui(model(), data(), tmp_.state, tmp_.state_sig, min_width); });
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -2149,7 +2181,7 @@ void App::ToolBarGui()
 		// Reset button.
 		ImGui::SameLine(0, 0.5 * separator_width);
 		if (ImGui::Button(ICON_RESET_MODEL, square_size)) {
-			ResetPhysics();
+			ViewerReset();
 		}
 		ImGui::SetItemTooltip("%s", "Reset");
 
@@ -2253,7 +2285,7 @@ void App::MainMenuGui()
 				}
 			}
 			if (ImGui::MenuItem("Reset", "Backspace")) {
-				ResetPhysics();
+				ViewerReset();
 			}
 			if (ImGui::MenuItem("Reload", "Ctrl+L")) {
 				RequestModelReload();
@@ -2268,15 +2300,13 @@ void App::MainMenuGui()
 					ImGui::SetNextItemWidth(200);
 					if (ImGui::BeginCombo("##Key", key_name.c_str())) {
 						if (ImGui::Selectable("\xE2\x80\x94", (tmp_.key_idx == -1))) {
-							tmp_.key_idx = -1;
-							ResetPhysics();
+							ViewerReset(-1);
 						}
 						for (int k = 0; k < model()->nkey; k++) {
 							std::string item_name = GetKeyframeName(model(), k);
 							ImGui::PushID(k);
 							if (ImGui::Selectable(item_name.c_str(), (tmp_.key_idx == k))) {
-								tmp_.key_idx = k;
-								ResetPhysics();
+								ViewerReset(k);
 							}
 							ImGui::PopID();
 						}

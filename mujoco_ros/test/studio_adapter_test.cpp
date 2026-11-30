@@ -1179,6 +1179,51 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 1);
 	EXPECT_EQ(count("mjv_applyPerturb"), 0) << "perturb must go through ApplyViewerPerturb";
 	EXPECT_EQ(count("GuardSharedModelWrites(may_mutate_"), 2);
+	EXPECT_EQ(count("GuardSharedDataWrites(may_mutate_"), 3) << "Joints/Controls/State must be host-guarded";
+	EXPECT_EQ(count("RunIfAllowed(may_mutate_"), 1) << "viewer reset must be gated";
+	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(may_mutate_))"), 8) << "gated GUI sections";
+	EXPECT_EQ(count("ResetPhysics();"), 4) << "only LoadKeyframe API, autoreset and ViewerReset may call it raw";
+	EXPECT_EQ(count("LoadHistoryFrame(sim_history_"), 1);
+}
+
+TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)
+{
+	char err[200] = "";
+	mjSpec *spec =
+	    mj_parseXMLString("<mujoco><worldbody><body><joint name='j' type='hinge'/><geom size='.1'/></body></worldbody>"
+	                      "<actuator><motor joint='j'/></actuator></mujoco>",
+	                      nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	mjModel *m = mj_compile(spec, nullptr);
+	ASSERT_NE(m, nullptr);
+	mjData *d = mj_makeData(m);
+	std::vector<mjtNum> st(mj_stateSize(m, mjSTATE_INTEGRATION));
+	mj_getState(m, d, st.data(), mjSTATE_INTEGRATION);
+
+	auto write = [&] {
+		d->ctrl[0]             = 0.7;
+		d->qpos[0]             = 0.3;
+		std::vector<mjtNum> s2 = st;
+		s2[1]                  = 0.9; // qpos slot after time
+		mj_setState(m, d, s2.data(), mjSTATE_INTEGRATION);
+		d->ctrl[0] = 0.7;
+	};
+	EXPECT_FALSE(mujoco::studio::GuardSharedDataWrites([] { return false; }, m, d, write));
+	EXPECT_EQ(d->ctrl[0], 0.0);
+	EXPECT_EQ(d->qpos[0], 0.0);
+	EXPECT_FALSE(mujoco::studio::GuardSharedDataWrites(mujoco::studio::MutationGuard{}, m, d, write));
+	EXPECT_EQ(d->ctrl[0], 0.0);
+	EXPECT_TRUE(mujoco::studio::GuardSharedDataWrites(mujoco::studio::AllowAllMutations(), m, d, write));
+	EXPECT_EQ(d->ctrl[0], 0.7);
+
+	int ran = 0;
+	EXPECT_FALSE(mujoco::studio::RunIfAllowed([] { return false; }, "t", [&] { ++ran; }));
+	EXPECT_EQ(ran, 0);
+	EXPECT_TRUE(mujoco::studio::RunIfAllowed(mujoco::studio::AllowAllMutations(), "t", [&] { ++ran; }));
+	EXPECT_EQ(ran, 1);
+	mj_deleteData(d);
+	mj_deleteModel(m);
+	mj_deleteSpec(spec);
 }
 
 } // namespace

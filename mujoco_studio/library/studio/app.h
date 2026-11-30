@@ -294,6 +294,8 @@ private:
 	void UpdateFilePaths(const std::string &resolved_path);
 
 	void ResetPhysics(bool notify_plugins = true);
+	// Viewer-initiated reset (key >= -1 also selects the keyframe); gated, denied is a no-op. Returns whether it ran.
+	bool ViewerReset(int key = -2);
 	void UpdatePhysics();
 	void PreStep(const mjModel *m, mjData *d);
 	void PostStep(const mjModel *m, mjData *d);
