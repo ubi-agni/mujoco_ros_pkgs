@@ -35,9 +35,9 @@ Create a workspace and clone the repository:
    cd ~/mujoco_ws/src
    git clone https://github.com/ubi-agni/mujoco_ros_pkgs -b hybrid-devel
 
-MuJoCo ROS currently expects MuJoCo 4.0.1. Make sure the headers and shared library come from the same MuJoCo installation.
-
-If MuJoCo was installed from an archive, expose it to CMake and the dynamic linker:
+MuJoCo ROS requires MuJoCo 4.0.1. Set ``MUJOCO_DIR`` to a writable MuJoCo 4.0.1
+prefix (containing ``lib/libmujoco.so.4.0.1`` and ``include/mujoco/mujoco.h``)
+and expose its library path to CMake and the dynamic linker:
 
 .. code-block:: bash
 
@@ -45,11 +45,18 @@ If MuJoCo was installed from an archive, expose it to CMake and the dynamic link
    export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
    export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 
-If MuJoCo was built from source and installed into a prefix known to the workspace, these variables are usually not needed.
+``MUJOCO_DIR`` must stay writable on the first configure because the Studio
+host (``libmujoco_studio.so``) is always built from ``mujoco_studio/library``
+and installed into ``MUJOCO_DIR`` at configure time. Subsequent configures
+verify the stamp and skip rebuilding unless Studio sources change. See the root
+``README.md`` and ``mujoco_studio/README.md`` for offline dependency overrides
+(``MJR_STUDIO_DEPS_DIR``, ``MUJOCO_CMAKE_DEP_CACHE``).
 
 .. warning::
 
-   On ``hybrid-devel``, building MuJoCo from source can require pinning MuJoCo's tinyxml2 dependency to avoid a runtime incompatibility with rospack-linked tinyxml2. The branch README records the required CMake option for that branch.
+   If building MuJoCo itself from source instead of using the release tarball,
+   pin MuJoCo's tinyxml2 dependency to avoid a runtime incompatibility with
+   rospack-linked tinyxml2.
 
 Build
 -----

@@ -2,12 +2,25 @@
 ## Unreleased
 
 ### Added
+* [major] MuJoCo Studio host ownership (`mujoco_studio` package, configure-time stamp-gated `libmujoco_studio.so` build into `MUJOCO_DIR`, `mujoco_ros_studio` host adapter, and standalone `mujoco_sim` server) (feat/mujoco-4)
+* [major] Transport-neutral `MiddlewareCore` hosting Simulation Control API, Runtime Options, Plugin Host recompile/rebind hooks, and `ServerContext` for plugins (feat/mujoco-4)
+* [minor] Active/Passive multi-viewer roles with vacant-only Take control, per-operation Active leases, and Filament role bar gating (feat/mujoco-4)
 * [minor] Plugins submit name-keyed compiled-`mjModel` DOF/actuator edit batches via `ServerContext::SubmitModelEditBatch`; Core applies them on the physics thread between steps (including while paused) (feat/mujoco-4)
+* [minor] `MUJOCO_FILAMENT_FEATURE_LEVEL` override (`0..3`, unset/empty = max supported tier) and verbose Studio diagnostic breadcrumbs (feat/mujoco-4)
+* [minor] Opt-in `sim_time_rewind` launch policy (default `false`: reset/reload keeps sim time monotonic) (feat/mujoco-4)
 
 ### Changed
-* [chore] Document Runtime Model Edit Batches in the plugins concept page (feat/mujoco-4)
+* [major] Bump MuJoCo dependency pin to `4.0.1` across CMake, Docker, CI, and docs (feat/mujoco-4)
+* [major] Python `MujocoEnv` attaches in-process to a Studio-owned host (`BUILD_PYTHON_BINDINGS=ON` requires Python >= 3.11 / MuJoCo 4.0.1; Studio builds across every `mujoco_ros` CI leg with pre-seeded Filament) (feat/mujoco-4)
+* [minor] Demote legacy C++ `MujocoEnv` to test-only `mujoco_ros_test_env`; run host offscreen submits with one in-flight render turn (feat/mujoco-4)
+* [chore] Document Runtime Model Edit Batches, Studio-hosted runtime, Filament feature tiers, and prune/sort `mujoco_ros/test/` (feat/mujoco-4)
+
+### Removed
+* [major] Remove owner-only Python `MujocoEnv` APIs (`load_*`, `reset()`, `env.model`/`env.data`, `mujoco_ros.viewer.launch*`, `attach_viewer()`, `mujoco_ros.rendering`, `render_backpressure_policy`, `python_reload_service`) and the manual `install_studio_library.sh` / `WITH_STUDIO=OFF` build path (feat/mujoco-4)
 
 ### Fixed
+* [patch] Restore Filament main-view RGB by disabling MSAA subpasses (`disable_subpasses = true`) (feat/mujoco-4)
+* [patch] Bound spec element ids (`mjs_getId`) before `mjModel`/`mjData` table indexing, reset `perturb_` state on model load, and keep interactive windows visible on automatic offscreen fallback (feat/mujoco-4)
 * [patch] Reject runtime actuator `gaintype`/`biastype` values outside FIXED/AFFINE and NONE/AFFINE, and reject `ctrllimited=1` when `ctrlrange` is not lo < hi (feat/mujoco-4)
 
 <a name="2.2.0"></a>
