@@ -78,6 +78,10 @@ library. Not to be confused with `mujoco_ros_studio`, the
    true quits like closing the window. `handle_signals = false` sets
    `SDL_HINT_NO_SIGNAL_HANDLERS`, so SDL leaves SIGINT/SIGTERM to the embedding
    process (e.g. a Python interpreter running Studio on a worker thread).
+9. Filament feature tier defaults to the maximum supported level (clamped by
+   the backend). Override with `MUJOCO_FILAMENT_FEATURE_LEVEL=0|1|2|3`
+   (`unset`/empty = max; `0` = lowest compatibility tier). Invalid values abort
+   startup.
 
 ## Install
 

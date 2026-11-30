@@ -487,6 +487,19 @@ if(TARGET studio_id_bounds_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_filament_feature_level_test studio_filament_feature_level_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_filament_feature_level_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_filament_feature_level_test studio_filament_feature_level_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_filament_feature_level_test)
+  target_include_directories(studio_filament_feature_level_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/../mujoco_studio/library/src
+  )
+  target_link_libraries(studio_filament_feature_level_test project_option)
+endif()
+
+if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
   target_link_libraries(studio_adapter_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)

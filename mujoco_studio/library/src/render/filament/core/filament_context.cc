@@ -12,14 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: disable Filament subpasses.
+// Modified by NEURA Robotics: disable Filament subpasses; configure feature tier
+// via MUJOCO_FILAMENT_FEATURE_LEVEL (default max, clamped by backend).
 
 #include "render/filament/core/filament_context.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -41,6 +44,7 @@
 #include <utils/compiler.h>
 #include <mujoco/mjrfilament.h>
 #include <mujoco/mujoco.h>
+#include "render/filament/core/feature_level.h"
 #include "render/filament/core/filament_platform_factory.h"
 #include "render/filament/core/material_manager.h"
 #include "render/filament/core/object_manager.h"
@@ -67,6 +71,32 @@ FilamentContext::FilamentContext(const mjrfContextConfig *config) : config_(*con
 	engine_builder.backend(backend_);
 	engine_builder.platform(platform_.get());
 	engine_builder.feature("backend.disable_parallel_shader_compile", setup.disable_parallel_shader_compile);
+
+	int feature_level_ord = 3;
+	try {
+		feature_level_ord = ParseFilamentFeatureLevelEnv(std::getenv("MUJOCO_FILAMENT_FEATURE_LEVEL"));
+	} catch (const std::invalid_argument &e) {
+		mju_error("%s", e.what());
+	}
+	filament::backend::FeatureLevel feature_level;
+	switch (feature_level_ord) {
+		case 0:
+			feature_level = filament::backend::FeatureLevel::FEATURE_LEVEL_0;
+			break;
+		case 1:
+			feature_level = filament::backend::FeatureLevel::FEATURE_LEVEL_1;
+			break;
+		case 2:
+			feature_level = filament::backend::FeatureLevel::FEATURE_LEVEL_2;
+			break;
+		case 3:
+			feature_level = filament::backend::FeatureLevel::FEATURE_LEVEL_3;
+			break;
+		default:
+			mju_error("Internal error: unexpected Filament feature level %d", feature_level_ord);
+	}
+	engine_builder.featureLevel(feature_level);
+
 	engine_ = engine_builder.build();
 
 	renderer_ = engine_->createRenderer();

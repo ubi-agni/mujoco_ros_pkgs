@@ -22,6 +22,15 @@ Hybrid tinyxml2 crash
 Runtime Issues
 --------------
 
+Filament feature-level logs and override
+  At Studio startup Filament prints two lines: ``Backend feature level`` is the
+  hardware/driver maximum; ``FEngine feature level`` is the active tier the
+  engine uses. Studio requests the maximum supported tier by default; Filament
+  clamps that request to the backend capability. Override with
+  ``MUJOCO_FILAMENT_FEATURE_LEVEL=0|1|2|3`` (``unset`` or empty = max;
+  ``0`` = lowest compatibility tier, not "disable Filament"). Any other value
+  aborts startup with an error naming ``MUJOCO_FILAMENT_FEATURE_LEVEL``.
+
 Action goals ignored after reset or reload
   Reset and reload set simulated time back to zero. Build the actionlib branch containing the time-reset fix when your workspace depends on action servers during repeated resets.
 
