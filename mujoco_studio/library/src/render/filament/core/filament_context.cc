@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by NEURA Robotics: disable Filament subpasses.
 
 #include "render/filament/core/filament_context.h"
 
@@ -22,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include <filament/DebugRegistry.h>
 #include <filament/Engine.h>
 #include <filament/IndexBuffer.h>
 #include <filament/IndirectLight.h>
@@ -67,6 +70,12 @@ FilamentContext::FilamentContext(const mjrfContextConfig *config) : config_(*con
 	engine_ = engine_builder.build();
 
 	renderer_ = engine_->createRenderer();
+	// Without MSAA (always the case for render targets), Filament color-grades in a framebuffer-fetch subpass
+	// on GPUs that expose GL_EXT_shader_framebuffer_fetch. On Mesa Intel that pass leaves the post-processed
+	// view black. The property is registered by the Renderer, so it can only be set after createRenderer().
+	if (!engine_->getDebugRegistry().setProperty("d.renderer.disable_subpasses", true)) {
+		mju_error("Filament has no 'd.renderer.disable_subpasses' property.");
+	}
 #ifdef __EMSCRIPTEN__
 	window_swap_chain_ = engine_->createSwapChain(nullptr);
 #else
