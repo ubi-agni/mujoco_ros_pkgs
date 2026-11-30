@@ -721,9 +721,69 @@ void ElementSpecGui(mjsElement *element, SpecEditor *editor)
 	}
 }
 
+bool IsElementInModel(const mjModel *model, mjsElement *element)
+{
+	if (model == nullptr || element == nullptr) {
+		return false;
+	}
+
+	int count = 0;
+	switch (element->elemtype) {
+		case mjOBJ_BODY:
+			count = model->nbody;
+			break;
+		case mjOBJ_JOINT:
+			count = model->njnt;
+			break;
+		case mjOBJ_ACTUATOR:
+			count = model->nu;
+			break;
+		case mjOBJ_SENSOR:
+			count = model->nsensor;
+			break;
+		case mjOBJ_SITE:
+			count = model->nsite;
+			break;
+		case mjOBJ_GEOM:
+			count = model->ngeom;
+			break;
+		case mjOBJ_LIGHT:
+			count = model->nlight;
+			break;
+		case mjOBJ_CAMERA:
+			count = model->ncam;
+			break;
+		case mjOBJ_MESH:
+			count = model->nmesh;
+			break;
+		case mjOBJ_HFIELD:
+			count = model->nhfield;
+			break;
+		case mjOBJ_SKIN:
+			count = model->nskin;
+			break;
+		case mjOBJ_FLEX:
+			count = model->nflex;
+			break;
+		case mjOBJ_TENDON:
+			count = model->ntendon;
+			break;
+		case mjOBJ_TEXTURE:
+			count = model->ntex;
+			break;
+		case mjOBJ_MATERIAL:
+			count = model->nmat;
+			break;
+		default:
+			return false;
+	}
+	const int id = mjs_getId(element);
+	return id >= 0 && id < count;
+}
+
 void ElementModelGui(const mjModel *model, mjsElement *element)
 {
-	if (element == nullptr) {
+	if (!IsElementInModel(model, element)) {
 		return;
 	}
 
@@ -813,9 +873,9 @@ void ElementModelGui(const mjModel *model, mjsElement *element)
 	}
 }
 
-void ElementDataGui(const mjData *data, mjsElement *element)
+void ElementDataGui(const mjModel *model, const mjData *data, mjsElement *element)
 {
-	if (element == nullptr) {
+	if (data == nullptr || !IsElementInModel(model, element)) {
 		return;
 	}
 

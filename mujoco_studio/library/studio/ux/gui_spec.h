@@ -33,9 +33,14 @@ void SpecTreeGui(mjsElement **element, mjSpec *spec, SpecEditor *editor = nullpt
 // obtained from the editor.
 void ElementSpecGui(mjsElement *element, SpecEditor *editor = nullptr);
 
+// Returns true when the element has a runtime id that indexes into the arrays
+// of `model`. Spec-only elements (not yet compiled) and elements compiled into
+// a different, smaller model have no valid slot.
+bool IsElementInModel(const mjModel *model, mjsElement *element);
+
 // Displays a (read-only) data table of the mjData values that correspond to the
 // given element.
-void ElementDataGui(const mjData *data, mjsElement *element);
+void ElementDataGui(const mjModel *model, const mjData *data, mjsElement *element);
 
 // Displays a (read-only) data table of the mjModel values that correspond to
 // the given element.

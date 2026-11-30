@@ -77,8 +77,40 @@ static void AlignToCamera(mjtNum res[3], mjtMouse action, mjtNum dx, mjtNum dy, 
 	mjv_alignToCamera(res, vec, forward);
 }
 
+bool IsPerturbSelectionValid(const mjModel *m, const mjvPerturb &pert)
+{
+	return pert.select >= 0 && pert.select < m->nbody && pert.flexselect < m->nflex && pert.skinselect < m->nskin;
+}
+
+void ResetPerturbForModelChange(mjvPerturb *pert)
+{
+	mjv_defaultPerturb(pert);
+}
+
+void SelectParentPerturb(const mjModel *m, mjvPerturb &perturb)
+{
+	if (!IsPerturbSelectionValid(m, perturb)) {
+		mjv_defaultPerturb(&perturb);
+		return;
+	}
+	if (perturb.select > 0) {
+		perturb.select     = m->body_parentid[perturb.select];
+		perturb.flexselect = -1;
+		perturb.skinselect = -1;
+		if (perturb.select <= 0) {
+			perturb.active = 0;
+		}
+	}
+	// TODO: update selected element!
+}
+
 void InitPerturb(const mjModel *m, const mjData *d, const mjvCamera *cam, mjvPerturb *pert, mjtPertBit active)
 {
+	if (!IsPerturbSelectionValid(m, *pert)) {
+		mjv_defaultPerturb(pert);
+		return;
+	}
+
 	// compute selection point in world coordinates
 	const int sel = pert->select;
 	mjtNum selpos[3];
@@ -129,6 +161,11 @@ void MovePerturb(const mjModel *m, const mjData *d, const mjvCamera *cam, mjvPer
 	const mjtNum xaxis[3] = { 1, 0, 0 };
 	const mjtNum yaxis[3] = { 0, 1, 0 };
 	const mjtNum zaxis[3] = { 0, 0, 1 };
+
+	if (!IsPerturbSelectionValid(m, *pert)) {
+		mjv_defaultPerturb(pert);
+		return;
+	}
 
 	int sel            = pert->select;
 	const mjtNum *xmat = d->xmat + 9 * sel;

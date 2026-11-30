@@ -34,6 +34,21 @@ struct PickResult
 PickResult Pick(const mjModel *m, const mjData *d, const mjvCamera *camera, float x, float y, float aspect_ratio,
                 const mjvOption *vis_options);
 
+// Returns true when the perturb selection refers to a body (and flex/skin, if
+// any) that exists in `m`. A selection made on a previously loaded model can
+// outlive it and would index past the end of the current model's arrays.
+bool IsPerturbSelectionValid(const mjModel *m, const mjvPerturb &pert);
+
+// Clears the pick/perturb state whenever the model object changes (load or
+// recompile). Body, flex and skin ids can shift or disappear, so keeping the
+// old selection would either index past the arrays or silently select another
+// element.
+void ResetPerturbForModelChange(mjvPerturb *pert);
+
+// Moves the selection to the parent body. Resets the perturb if the current
+// selection does not exist in `m`.
+void SelectParentPerturb(const mjModel *m, mjvPerturb &pert);
+
 // Indices for cameras that are not defined in the model.
 static constexpr int kTumbleCameraIdx   = -3;
 static constexpr int kFreeCameraIdx     = -2;

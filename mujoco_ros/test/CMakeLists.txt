@@ -475,6 +475,21 @@ if(MJR_WITH_STUDIO)
   endif()
 
   if(ROS_VERSION EQUAL 1)
+    catkin_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+    target_link_libraries(studio_id_bounds_test gtest_main)
+  elseif(ROS_VERSION EQUAL 2)
+    ament_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+  endif()
+  if(TARGET studio_id_bounds_test)
+    target_link_libraries(studio_id_bounds_test mujoco::studio project_option)
+    target_compile_definitions(studio_id_bounds_test PRIVATE
+      TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
+    )
+    # Studio headers (spec_editor.h) use C++20 std::span.
+    set_target_properties(studio_id_bounds_test PROPERTIES CXX_STANDARD 20)
+  endif()
+
+  if(ROS_VERSION EQUAL 1)
     catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
     target_link_libraries(studio_adapter_test gtest_main)
   elseif(ROS_VERSION EQUAL 2)

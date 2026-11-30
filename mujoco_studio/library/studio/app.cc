@@ -83,19 +83,6 @@ static void ToggleWindow(bool &window)
 	ImGui::GetIO().WantSaveIniSettings = true;
 }
 
-static void SelectParentPerturb(const mjModel *model, mjvPerturb &perturb)
-{
-	if (perturb.select > 0) {
-		perturb.select     = model->body_parentid[perturb.select];
-		perturb.flexselect = -1;
-		perturb.skinselect = -1;
-		if (perturb.select <= 0) {
-			perturb.active = 0;
-		}
-	}
-	// TODO: update selected element!
-}
-
 static std::string CheckPathForFile(const std::filesystem::path &path, std::string_view filename)
 {
 	std::filesystem::path resolved = path / filename;
@@ -730,6 +717,9 @@ void App::BuildModel(const BuildModelInfo &info)
 			return;
 		}
 
+		// Recompiling can delete or renumber the selected body, flex or skin.
+		ResetPerturbForModelChange(&perturb_);
+
 		RestoreKeyframeSelection(saved_key);
 		InitModelScene();
 		ResetHistory(sim_history_, timeline_, has_model() ? model() : nullptr, has_data() ? data() : nullptr);
@@ -809,6 +799,9 @@ void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)
 {
 	load_error_       = "";
 	tmp_.curr_element = nullptr;
+
+	// Picked ids refer to the previous model and may exceed the new model's sizes.
+	ResetPerturbForModelChange(&perturb_);
 
 	timer_prev_ = {};
 	profiler_.Clear();
@@ -966,7 +959,7 @@ void App::HandleMouseEvents()
 
 	// Handle perturbation mouse actions.
 	if (is_mouse_dragging && io.KeyCtrl) {
-		if (perturb_.select > 0) {
+		if (perturb_.select > 0 && IsPerturbSelectionValid(model(), perturb_)) {
 			mjtMouse action = mjMOUSE_NONE;
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				if (io.KeyAlt) {
@@ -1835,7 +1828,8 @@ void App::SpecExplorerGui()
 			if (element) {
 				open                 = true;
 				const int element_id = mjs_getId(element);
-				if (element->elemtype == mjOBJ_BODY && perturb_.select != element_id) {
+				if (element->elemtype == mjOBJ_BODY && IsElementInModel(model(), element) &&
+				    perturb_.select != element_id) {
 					mjv_defaultPerturb(&perturb_);
 					perturb_.select = element_id;
 				}
@@ -1873,7 +1867,7 @@ void App::SpecExplorerGui()
 			} else if (tmp_.spec_prop_mode == SpecPropertiesMode::kModel) {
 				ElementModelGui(model(), tmp_.curr_element);
 			} else {
-				ElementDataGui(data(), tmp_.curr_element);
+				ElementDataGui(model(), data(), tmp_.curr_element);
 			}
 		}
 		if (!open) {
