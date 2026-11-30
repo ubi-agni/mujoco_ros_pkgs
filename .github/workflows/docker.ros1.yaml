@@ -78,7 +78,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Noble is the full image; jammy (Python 3.10) is smoke-only.
+          # Both images build the Studio library. Jammy has Python 3.10, which cannot install the
+          # mujoco 4.0.1 wheel (it needs Python >= 3.11), so its CI legs build without bindings.
           - ROS_DISTRO: one
             BASE_DOCKER_NAME: noble
             IMAGE_TAG: one-ci
