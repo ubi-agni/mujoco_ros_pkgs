@@ -9,11 +9,13 @@ file(REMOVE_RECURSE "${_root}")
 set(_mj "${_root}/mujoco")
 set(_src "${_root}/tree")
 file(MAKE_DIRECTORY "${_mj}/lib" "${_mj}/include/mujoco/studio/sim" "${_src}")
+file(WRITE "${_mj}/lib/libmujoco.so.4.0.1" "")
+file(WRITE "${_mj}/include/mujoco/mujoco.h" "")
 file(WRITE "${_mj}/lib/libmujoco_studio.so" "")
 file(WRITE "${_mj}/include/mujoco/studio/sim/sim_control.h" "")
 file(WRITE "${_src}/b.cc" "beta\n")
 execute_process(
-  COMMAND bash -c "find . -type f ! -name 'README*' ! -name install_studio_library.sh ! -path './build/*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1"
+  COMMAND bash -c "find . -type f ! -name 'README*' ! -path './build/*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1"
   WORKING_DIRECTORY "${_src}" OUTPUT_VARIABLE _hash OUTPUT_STRIP_TRAILING_WHITESPACE)
 file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.0.1\nsource_hash=${_hash}\n")
 
@@ -29,7 +31,7 @@ include(ConfigureStudio)
 ")
   execute_process(
     COMMAND ${CMAKE_COMMAND} -S "${_dir}" -B "${_root}/${NAME}"
-      -DMUJOCO_DIR=${_mj} -DWITH_STUDIO=ON -DMJR_STUDIO_SOURCE_DIR=${_src} ${ARGN}
+      -DMUJOCO_DIR=${_mj} -DMJR_STUDIO_SOURCE_DIR=${_src} ${ARGN}
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
   if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "${NAME}: configure failed\n${_out}${_err}")

@@ -12,22 +12,21 @@ and links it against the MuJoCo release in `MUJOCO_DIR` (imported
 `mujoco::mujoco`); it never builds or installs `libmujoco`.
 
 The package itself compiles nothing and depends on no ROS client library. Its
-colcon build installs the tree, the install script, and the `ConfigureStudio`
-CMake module that consumers (`mujoco_ros`, `mujoco_sim`) use to find, verify,
-and link the library. Not to be confused with `mujoco_ros_studio`, the
+colcon build installs the tree and the `ConfigureStudio` CMake module that
+consumers (`mujoco_ros`, `mujoco_sim`) use to build, verify, and link the
+library. Not to be confused with `mujoco_ros_studio`, the
 `mujoco_ros` library that hosts the ROS server on Studio.
 
 ## Layout
 
-- `install_studio_library.sh` — builds `library/` and installs it into
-  `MUJOCO_DIR` (see Install).
-- `cmake/ConfigureStudio.cmake` — finds `libmujoco_studio.so` in `MUJOCO_DIR`,
-  verifies its stamp against `library/`, imports `mujoco::studio`, and stages
-  the library into the install space of the stage owner. Consumers call
-  `find_package(mujoco_studio)` (ROS 1: a `catkin` component) and then
-  `include(ConfigureStudio)`.
-- `test/` — CMake `-P` contracts for `ConfigureStudio`, the install script,
-  and the package layout.
+- `cmake/ConfigureStudio.cmake` — checks `MUJOCO_DIR`, compares the stamp in it
+  with `library/`, builds the library when the stamp does not match, imports
+  `mujoco::studio`, and stages the library into the install space of the stage
+  owner. Consumers call `find_package(mujoco_studio)` (ROS 1: a `catkin`
+  component) and then `include(ConfigureStudio)`.
+- `cmake/BuildStudioLibrary.cmake` — the configure-time build and install of
+  `library/` into `MUJOCO_DIR` that `ConfigureStudio` runs on a stamp mismatch.
+- `test/` — CMake `-P` contracts for `ConfigureStudio` and the package layout.
 - `library/CMakeLists.txt` — the Studio root project: imports the release
   `libmujoco` from `MUJOCO_DIR`, fetches Abseil, then adds the two
   subdirectories below.
@@ -82,30 +81,53 @@ and link the library. Not to be confused with `mujoco_ros_studio`, the
 
 ## Install
 
-```bash
-MUJOCO_DIR=$HOME/.mujoco/mujoco-4.0.1 ./install_studio_library.sh [work_dir]
-```
+There is nothing to install by hand. `include(ConfigureStudio)` runs at
+configure time and needs `MUJOCO_DIR` (CMake variable or environment variable)
+to hold the MuJoCo 4.0.1 release (`lib/libmujoco.so.4.0.1` and
+`include/mujoco/mujoco.h`); it stops with an error otherwise. Studio is always
+required: `-DWITH_STUDIO=OFF` (or any value but `ON`) is rejected.
 
-`MUJOCO_DIR` must hold the MuJoCo 4.0.1 release. The script configures and
-builds `library/` against the release `libmujoco.so` and installs
-`lib/libmujoco_studio.so`, `lib/assets/`, `include/mujoco/studio/`, and
-`lib/mujoco_studio.stamp` into `MUJOCO_DIR`. Pass `work_dir` to keep the build
-tree for fast reruns. The first build fetches the dependencies (Filament is the
-large one) and needs network access.
+The stamp `lib/mujoco_studio.stamp` in `MUJOCO_DIR` records `pin=4.0.1` and a
+`source_hash` of `library/` (all files except `README*` and `build/`).
+`ConfigureStudio` recomputes the hash at configure time:
 
-The stamp records `pin=4.0.1` and a `source_hash` of `library/` (all files
-except `README*` and `build/`). `ConfigureStudio` recomputes the hash at
-configure time and rejects a library built from another tree; rerun the script
-after any edit under `library/`, including a reformat by the pre-commit hooks.
+- **Stamp matches** (library, headers, pin and hash all current): nothing is
+  compiled, and `MUJOCO_DIR` is not written to. Editing a file under
+  `library/` re-runs configure, so the next build notices.
+- **Anything else** (first configure, another MuJoCo pin, an edited tree, a
+  missing library): the library is configured, built and installed into
+  `MUJOCO_DIR` (`lib/libmujoco_studio.so`, `lib/assets/`,
+  `include/mujoco/studio/`), then the stamp is written. `MUJOCO_DIR` must be
+  writable for this; configure stops before compiling when it is not. A failing
+  dependency fetch or build stops the configure and leaves no stamp.
+
+The first build fetches the dependencies (Filament is the large one) and needs
+network access. These settings (CMake variable or environment variable) steer
+the build:
+
+- `MJR_STUDIO_DEPS_DIR` — the `_deps` directory of an earlier Studio build.
+  Each `<name>-src` tree in it replaces its download
+  (`FETCHCONTENT_SOURCE_DIR_<NAME>`). FetchContent skips the patch step and the
+  generated dependency `CMakeLists.txt` copy for such a tree, so it must be
+  one that an earlier Studio build already patched and populated; a tree taken
+  from anywhere else builds unpatched or fails. A `MUJOCO_CMAKE_DEP_CACHE`
+  tarball is unpacked and patched like a download.
+- `MJR_STUDIO_BUILD_DIR` — where the Studio build tree lives (default
+  `<build dir>/mujoco_studio_build`). Keep it between runs for incremental
+  rebuilds.
+- `MUJOCO_CMAKE_DEP_CACHE`, `FETCHCONTENT_BASE_DIR`,
+  `FETCHCONTENT_FULLY_DISCONNECTED` — passed to the Studio build unchanged.
+
 `ConfigureStudio` hashes the `library/` directory next to its own `cmake/`
 directory, in the source tree and in the install space alike. A consumer that
 needs another tree sets `-DMJR_STUDIO_SOURCE_DIR=<dir>`.
 
-`mujoco_ros` picks the library up through `WITH_STUDIO` (`AUTO` by default,
-`ON` fails when the library is missing), builds its Studio host library
-`mujoco_ros_studio`, and is the only package that stages
-`libmujoco_studio.so` into its install space (`MJR_STAGE_STUDIO_LIBRARY`). The `mujoco_sim` package builds the plain `mujoco_server`
-against it when configured with `-DBUILD_MIDDLEWARE_FREE=ON`.
+`mujoco_ros` builds its Studio host library `mujoco_ros_studio` and is the only
+package that stages `libmujoco_studio.so` into its install space
+(`MJR_STAGE_STUDIO_LIBRARY`). The `mujoco_sim` package builds the plain
+`mujoco_server` against it when configured with `-DBUILD_MIDDLEWARE_FREE=ON`.
+Build the packages that include `ConfigureStudio` one after another, not in
+parallel, so two configures never rebuild the same `MUJOCO_DIR` at once.
 
 ## ROS-free use
 
@@ -150,7 +172,7 @@ There is no patch series to rebase. Port the upstream changes into
    The sources use this repository's clang-format style, not upstream's, so
    upstream hunks do not apply verbatim; port them by hand and let the hooks
    reformat.
-3. Bump `MUJOCO_VERSION` in `install_studio_library.sh`, `VERSION` in
-   `library/CMakeLists.txt`, and `MJR_MUJOCO_PIN` in
+3. Bump `VERSION` in `library/CMakeLists.txt` and `MJR_MUJOCO_PIN` in
    `cmake/ConfigureStudio.cmake`.
-4. Run the install script against the new release and rebuild `mujoco_ros`.
+4. Point `MUJOCO_DIR` at the new release and rebuild `mujoco_ros`; configure
+   rebuilds the Studio library against it.

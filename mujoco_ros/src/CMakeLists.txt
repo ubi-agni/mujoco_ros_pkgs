@@ -127,43 +127,41 @@ else()
   )
 endif()
 
-if(MJR_WITH_STUDIO)
-  # Attaches the Middleware Core to a Studio-owned simulation.
-  add_library(mujoco_ros_studio_adapter OBJECT
-    studio/studio_adapter.cpp
-    studio/studio_control_backend.cpp
-    studio/initial_load.cpp
-    studio/studio_server.cpp
-    studio/viewer_registry.cpp
-  )
-  set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
-  target_link_libraries(mujoco_ros_studio_adapter
-    PUBLIC
-      mujoco_ros_middleware
-      mujoco_ros_render_core
-      mujoco::studio
-    PRIVATE
-      project_option
-      project_warning
-  )
+# Attaches the Middleware Core to a Studio-owned simulation.
+add_library(mujoco_ros_studio_adapter OBJECT
+  studio/studio_adapter.cpp
+  studio/studio_control_backend.cpp
+  studio/initial_load.cpp
+  studio/studio_server.cpp
+  studio/viewer_registry.cpp
+)
+set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(mujoco_ros_studio_adapter
+  PUBLIC
+    mujoco_ros_middleware
+    mujoco_ros_render_core
+    mujoco::studio
+  PRIVATE
+    project_option
+    project_warning
+)
 
-  # Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
-  # Studio stays a private link: only the executable that calls LaunchStudio needs it.
-  add_library(mujoco_ros_studio SHARED
-    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
-    studio/ros_studio_server.cpp
-  )
-  target_link_libraries(mujoco_ros_studio
-    PUBLIC ${PROJECT_NAME}
-    PRIVATE mujoco::studio project_option project_warning
-  )
+# Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
+# Studio stays a private link: only the executable that calls LaunchStudio needs it.
+add_library(mujoco_ros_studio SHARED
+  $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+  studio/ros_studio_server.cpp
+)
+target_link_libraries(mujoco_ros_studio
+  PUBLIC ${PROJECT_NAME}
+  PRIVATE mujoco::studio project_option project_warning
+)
 
-  # The ROS Simulation Server runs on the Studio host only.
-  add_executable(mujoco_server mujoco_server_main.cpp)
-  target_link_libraries(mujoco_server
-    PRIVATE
-      mujoco_ros_studio
-      project_option
-      project_warning
-  )
-endif()
+# The ROS Simulation Server runs on the Studio host only.
+add_executable(mujoco_server mujoco_server_main.cpp)
+target_link_libraries(mujoco_server
+  PRIVATE
+    mujoco_ros_studio
+    project_option
+    project_warning
+)

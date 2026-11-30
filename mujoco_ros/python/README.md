@@ -9,8 +9,8 @@ reference lives in `docs/python_bindings/python_bindings.rst`.
 ## Build Dependencies
 
 The bindings are built as part of the `mujoco_ros` package with
-`BUILD_PYTHON_BINDINGS=ON`. They need `WITH_STUDIO=ON`; without Studio the
-build skips them with a warning.
+`BUILD_PYTHON_BINDINGS=ON`. They run on the Studio host, which every
+`mujoco_ros` build includes.
 
 - ROS 1: `py_binding_tools` and `pybind11_catkin`
 - ROS 2: `py_binding_tools`, `ament_cmake_python`, and `pybind11_vendor`

@@ -345,9 +345,7 @@ add_test(NAME render_backend_config_contract
 set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
 
 set(MJR_PRODUCTION_BINARIES $<TARGET_FILE:${PROJECT_NAME}> $<TARGET_FILE:mujoco_ros_render_core>)
-if(MJR_WITH_STUDIO)
-  list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:mujoco_ros_studio> $<TARGET_FILE:mujoco_server>)
-endif()
+list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:mujoco_ros_studio> $<TARGET_FILE:mujoco_server>)
 if(TARGET pymujoco_ros)
   list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:pymujoco_ros>)
 endif()
@@ -366,198 +364,196 @@ set_tests_properties(production_owner_audit_detects_owners PROPERTIES TIMEOUT 30
 
 # Studio needs an X display even in opengl_headless mode. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
-if(MJR_WITH_STUDIO)
-  set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
-  file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")
+set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")
 
-  # launch_server brings up the Studio-hosted mujoco_server; /clock must follow Studio stepping.
-  if(ROS_VERSION EQUAL 1)
-    foreach(UNPAUSE true false)
-      add_rostest(launch/mujoco_server.test
-        ARGS unpause:=${UNPAUSE} studio_home:=${MJR_STUDIO_TEST_HOME}
-        DEPENDENCIES mujoco_server
-      )
-    endforeach()
-    foreach(STUDIO_CHECK camera plugins)
-      add_rostest(launch/mujoco_server_${STUDIO_CHECK}.test
-        ARGS studio_home:=${MJR_STUDIO_TEST_HOME}
-        DEPENDENCIES mujoco_server mujoco_testplugin
-      )
-    endforeach()
-  elseif(ROS_VERSION EQUAL 2)
-    add_launch_test(launch/mujoco_server.test.py
-      TARGET mujoco_server_launch_test
-      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
-      TIMEOUT 120
-    )
-    add_launch_test(launch/mujoco_server_camera.test.py
-      TARGET mujoco_server_camera_launch_test
-      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
-        "modelfile:=${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
-      TIMEOUT 120
-    )
-    add_launch_test(launch/mujoco_server_plugins.test.py
-      TARGET mujoco_server_plugins_launch_test
-      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
-        "plugin_config:=${CMAKE_CURRENT_SOURCE_DIR}/launch/mujoco_server_plugins.params.yaml"
-      TIMEOUT 120
-    )
-  endif()
-
-  foreach(SIG INT TERM)
-    add_test(NAME mujoco_server_exits_on_sig${SIG}
-      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/signal_exit_test.sh ${ROS_VERSION}
-        $<TARGET_FILE:mujoco_server> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml ${SIG} 10
-    )
-    set_tests_properties(mujoco_server_exits_on_sig${SIG} PROPERTIES
-      TIMEOUT 40
-      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+# launch_server brings up the Studio-hosted mujoco_server; /clock must follow Studio stepping.
+if(ROS_VERSION EQUAL 1)
+  foreach(UNPAUSE true false)
+    add_rostest(launch/mujoco_server.test
+      ARGS unpause:=${UNPAUSE} studio_home:=${MJR_STUDIO_TEST_HOME}
+      DEPENDENCIES mujoco_server
     )
   endforeach()
-
-  # Configuration the Studio host cannot honor must stop the startup, not be dropped.
-  set(MJR_SERVER_MODEL "modelfile:=${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml")
-  if(ROS_VERSION EQUAL 1)
-    set(MJR_INITIAL_STATE_PARAM "initial_joint_positions/joint_map:={joint1: 0.1}")
-    set(MJR_NOT_A_BOOL_ERROR "sim_time_rewind must be a bool")
-  else()
-    set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
-    set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
-  endif()
-  set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool)
-  set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
-  set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
-  set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
-  set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
-  set(MJR_REJECT_sim_time_rewind_not_bool "${MJR_NOT_A_BOOL_ERROR}" "sim_time_rewind:=maybe")
-  foreach(CASE ${MJR_REJECT_CASES})
-    set(CASE_ARGS ${MJR_REJECT_${CASE}})
-    if(NOT CASE STREQUAL "missing_model")
-      list(APPEND CASE_ARGS "${MJR_SERVER_MODEL}")
-    endif()
-    add_test(NAME mujoco_server_rejects_${CASE}
-      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_rejects_test.sh ${ROS_VERSION}
-        $<TARGET_FILE:mujoco_server> ${CASE_ARGS}
-    )
-    set_tests_properties(mujoco_server_rejects_${CASE} PROPERTIES
-      TIMEOUT 60
-      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+  foreach(STUDIO_CHECK camera plugins)
+    add_rostest(launch/mujoco_server_${STUDIO_CHECK}.test
+      ARGS studio_home:=${MJR_STUDIO_TEST_HOME}
+      DEPENDENCIES mujoco_server mujoco_testplugin
     )
   endforeach()
+elseif(ROS_VERSION EQUAL 2)
+  add_launch_test(launch/mujoco_server.test.py
+    TARGET mujoco_server_launch_test
+    ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+    TIMEOUT 120
+  )
+  add_launch_test(launch/mujoco_server_camera.test.py
+    TARGET mujoco_server_camera_launch_test
+    ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+      "modelfile:=${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
+    TIMEOUT 120
+  )
+  add_launch_test(launch/mujoco_server_plugins.test.py
+    TARGET mujoco_server_plugins_launch_test
+    ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+      "plugin_config:=${CMAKE_CURRENT_SOURCE_DIR}/launch/mujoco_server_plugins.params.yaml"
+    TIMEOUT 120
+  )
+endif()
 
-  # Every start names the sim time policy; enabling rewind warns.
-  set(MJR_TIME_LOG_CASES default rewind)
-  set(MJR_TIME_LOG_default "sim_time_rewind disabled")
-  set(MJR_TIME_LOG_rewind "WARN: sim_time_rewind enabled" "sim_time_rewind:=true")
-  foreach(CASE ${MJR_TIME_LOG_CASES})
-    add_test(NAME mujoco_server_logs_sim_time_${CASE}
-      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_startup_log_test.sh ${ROS_VERSION}
-        $<TARGET_FILE:mujoco_server> ${MJR_TIME_LOG_${CASE}} "${MJR_SERVER_MODEL}"
-    )
-    set_tests_properties(mujoco_server_logs_sim_time_${CASE} PROPERTIES
-      TIMEOUT 60
-      ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
-    )
-  endforeach()
+foreach(SIG INT TERM)
+  add_test(NAME mujoco_server_exits_on_sig${SIG}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/signal_exit_test.sh ${ROS_VERSION}
+      $<TARGET_FILE:mujoco_server> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml ${SIG} 10
+  )
+  set_tests_properties(mujoco_server_exits_on_sig${SIG} PROPERTIES
+    TIMEOUT 40
+    ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+  )
+endforeach()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
-    target_link_libraries(studio_sim_control_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+# Configuration the Studio host cannot honor must stop the startup, not be dropped.
+set(MJR_SERVER_MODEL "modelfile:=${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml")
+if(ROS_VERSION EQUAL 1)
+  set(MJR_INITIAL_STATE_PARAM "initial_joint_positions/joint_map:={joint1: 0.1}")
+  set(MJR_NOT_A_BOOL_ERROR "sim_time_rewind must be a bool")
+else()
+  set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
+  set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
+endif()
+set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool)
+set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
+set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
+set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
+set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
+set(MJR_REJECT_sim_time_rewind_not_bool "${MJR_NOT_A_BOOL_ERROR}" "sim_time_rewind:=maybe")
+foreach(CASE ${MJR_REJECT_CASES})
+  set(CASE_ARGS ${MJR_REJECT_${CASE}})
+  if(NOT CASE STREQUAL "missing_model")
+    list(APPEND CASE_ARGS "${MJR_SERVER_MODEL}")
   endif()
-  if(TARGET studio_sim_control_test)
-    target_compile_definitions(studio_sim_control_test PRIVATE
-      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
-      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
-    )
-    target_link_libraries(studio_sim_control_test mujoco::studio project_option)
-  endif()
+  add_test(NAME mujoco_server_rejects_${CASE}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_rejects_test.sh ${ROS_VERSION}
+      $<TARGET_FILE:mujoco_server> ${CASE_ARGS}
+  )
+  set_tests_properties(mujoco_server_rejects_${CASE} PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+  )
+endforeach()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
-    target_link_libraries(studio_id_bounds_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
-  endif()
-  if(TARGET studio_id_bounds_test)
-    target_link_libraries(studio_id_bounds_test mujoco::studio project_option)
-    target_compile_definitions(studio_id_bounds_test PRIVATE
-      TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
-    )
-    # Studio headers (spec_editor.h) use C++20 std::span.
-    set_target_properties(studio_id_bounds_test PROPERTIES CXX_STANDARD 20)
-  endif()
+# Every start names the sim time policy; enabling rewind warns.
+set(MJR_TIME_LOG_CASES default rewind)
+set(MJR_TIME_LOG_default "sim_time_rewind disabled")
+set(MJR_TIME_LOG_rewind "WARN: sim_time_rewind enabled" "sim_time_rewind:=true")
+foreach(CASE ${MJR_TIME_LOG_CASES})
+  add_test(NAME mujoco_server_logs_sim_time_${CASE}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_startup_log_test.sh ${ROS_VERSION}
+      $<TARGET_FILE:mujoco_server> ${MJR_TIME_LOG_${CASE}} "${MJR_SERVER_MODEL}"
+  )
+  set_tests_properties(mujoco_server_logs_sim_time_${CASE} PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "HOME=${MJR_STUDIO_TEST_HOME}"
+  )
+endforeach()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
-    target_link_libraries(studio_adapter_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
-  endif()
-  if(TARGET studio_adapter_test)
-    target_sources(studio_adapter_test PRIVATE
-      $<TARGET_OBJECTS:mujoco_ros_middleware>
-      $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
-      ../src/runtime_options.cpp
-    )
-    target_compile_definitions(studio_adapter_test PRIVATE
-      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
-      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
-      TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
-    )
-    target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
-    # Studio headers (spec_editor.h) use C++20 std::span.
-    set_target_properties(studio_adapter_test PROPERTIES CXX_STANDARD 20)
-  endif()
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_sim_control_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_sim_control_test)
+  target_compile_definitions(studio_sim_control_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_link_libraries(studio_sim_control_test mujoco::studio project_option)
+endif()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
-    target_link_libraries(studio_offscreen_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
-  endif()
-  if(TARGET studio_offscreen_test)
-    target_sources(studio_offscreen_test PRIVATE
-      $<TARGET_OBJECTS:mujoco_ros_middleware>
-      $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
-      ../src/runtime_options.cpp
-    )
-    target_compile_definitions(studio_offscreen_test PRIVATE
-      TEST_MODEL_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
-      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
-    )
-    target_link_libraries(studio_offscreen_test mujoco_ros_studio_adapter project_option)
-  endif()
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_id_bounds_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_id_bounds_test)
+  target_link_libraries(studio_id_bounds_test mujoco::studio project_option)
+  target_compile_definitions(studio_id_bounds_test PRIVATE
+    TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
+  )
+  # Studio headers (spec_editor.h) use C++20 std::span.
+  set_target_properties(studio_id_bounds_test PROPERTIES CXX_STANDARD 20)
+endif()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
-    target_link_libraries(studio_server_embed_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
-  endif()
-  if(TARGET studio_server_embed_test)
-    target_compile_definitions(studio_server_embed_test PRIVATE
-      TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
-      TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
-    )
-    target_link_libraries(studio_server_embed_test mujoco_ros_studio project_option)
-  endif()
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_adapter_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_adapter_test)
+  target_sources(studio_adapter_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(studio_adapter_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
+  )
+  target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
+  # Studio headers (spec_editor.h) use C++20 std::span.
+  set_target_properties(studio_adapter_test PROPERTIES CXX_STANDARD 20)
+endif()
 
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
-    target_link_libraries(initial_load_test gtest_main)
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
-  endif()
-  if(TARGET initial_load_test)
-    target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp)
-    target_include_directories(initial_load_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
-    target_compile_definitions(initial_load_test PRIVATE
-      TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
-    )
-    target_link_libraries(initial_load_test ${PROJECT_NAME} project_option)
-  endif()
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_offscreen_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_offscreen_test)
+  target_sources(studio_offscreen_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(studio_offscreen_test PRIVATE
+    TEST_MODEL_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_link_libraries(studio_offscreen_test mujoco_ros_studio_adapter project_option)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+  target_link_libraries(studio_server_embed_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+endif()
+if(TARGET studio_server_embed_test)
+  target_compile_definitions(studio_server_embed_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_link_libraries(studio_server_embed_test mujoco_ros_studio project_option)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+  target_link_libraries(initial_load_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+endif()
+if(TARGET initial_load_test)
+  target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp)
+  target_include_directories(initial_load_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
+  target_compile_definitions(initial_load_test PRIVATE
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+  )
+  target_link_libraries(initial_load_test ${PROJECT_NAME} project_option)
 endif()
 
 if(ROS_VERSION EQUAL 1)

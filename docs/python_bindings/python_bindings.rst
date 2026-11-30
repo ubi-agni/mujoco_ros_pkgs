@@ -4,7 +4,7 @@ Python Bindings
 The ``mujoco_ros`` Python bindings run a Simulation Server inside the Python process. MuJoCo Studio owns the
 model, the physics loop and the window; the Middleware Core adds the ROS interface, plugins and Runtime Options.
 ``MujocoEnv`` attaches to both. It never owns a model or a physics loop of its own.
-The bindings build in both ROS 1 and ROS 2 workspaces and need a build with ``WITH_STUDIO=ON``.
+The bindings build in both ROS 1 and ROS 2 workspaces with ``BUILD_PYTHON_BINDINGS=ON``; the Studio host they run on is part of every ``mujoco_ros`` build.
 
 Basic Use
 ---------

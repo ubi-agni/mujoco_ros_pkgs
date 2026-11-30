@@ -33,7 +33,7 @@ Active hybrid packages:
 | Package | Purpose |
 | --- | --- |
 | `mujoco_ros` | Core simulator wrapper, Studio-hosted server, rendering, plugin loading, ROS API |
-| `mujoco_studio` | Owned MuJoCo Studio sources, the `libmujoco_studio.so` install script, and `ConfigureStudio` (no ROS dependencies) |
+| `mujoco_studio` | Owned MuJoCo Studio sources and `ConfigureStudio`, which builds `libmujoco_studio.so` at configure time (no ROS dependencies) |
 | `mujoco_sim` | Plain `mujoco_server` with ordered initial load (ROS-free / FastDDS path; still finds Studio via `mujoco_ros` until extract-studio-description-core) |
 | `mujoco_ros_msgs` | Shared ROS 1 / ROS 2 messages, services, and actions |
 | `mujoco_ros_testing_utils` | Shared test fixtures and test assets |
@@ -68,9 +68,12 @@ export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
 export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 ```
 
-The Studio host needs `libmujoco_studio.so` in `MUJOCO_DIR`; build it once
-with `MUJOCO_DIR=$MUJOCO_DIR mujoco_studio/install_studio_library.sh` (see
-`mujoco_studio/README.md`).
+The Studio host is always built. The first configure compiles
+`libmujoco_studio.so` into `MUJOCO_DIR` (so `MUJOCO_DIR` must be writable) and
+needs network access to fetch Filament and the other Studio dependencies; later
+configures reuse it until `mujoco_studio/library/` changes. See
+`mujoco_studio/README.md` for the build overrides (`MJR_STUDIO_DEPS_DIR`,
+`MJR_STUDIO_BUILD_DIR`, `MUJOCO_CMAKE_DEP_CACHE`).
 
 For ROS 1:
 

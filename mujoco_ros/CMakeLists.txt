@@ -191,16 +191,6 @@ if(NOT ROS_VERSION EQUAL 2)
   )
 endif()
 
-set(MJR_STUDIO_LIBRARY_NAME "")
-if(MJR_WITH_STUDIO)
-  set(MJR_STUDIO_LIBRARY_NAME mujoco_ros_studio)
-else()
-  message(WARNING
-    "mujoco_server is NOT built: the MuJoCo Studio host is off (WITH_STUDIO=${WITH_STUDIO}). "
-    "launch_server launch files will not start, and no desktop entry is installed. Run "
-    "mujoco_studio/install_studio_library.sh and rebuild.")
-endif()
-
 if (ROS_VERSION EQUAL "1")
   # ##################################
   # # catkin specific configuration ##
@@ -232,7 +222,7 @@ if (ROS_VERSION EQUAL "1")
     LIBRARIES
       ${PROJECT_NAME}
       mujoco_ros_render_core
-      ${MJR_STUDIO_LIBRARY_NAME}
+      mujoco_ros_studio
     DEPENDS
       mujoco
     CFG_EXTRAS
@@ -325,13 +315,11 @@ if (ROS_VERSION EQUAL "1")
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
-  if(MJR_WITH_STUDIO)
-    install(TARGETS mujoco_ros_studio
-      EXPORT export_${PROJECT_NAME}
-      LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-    )
-    install(TARGETS mujoco_server RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
-  endif()
+  install(TARGETS mujoco_ros_studio
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  )
+  install(TARGETS mujoco_server RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
   install(EXPORT export_${PROJECT_NAME}
     FILE ${PROJECT_NAME}Targets.cmake
@@ -460,20 +448,18 @@ else()
     DESTINATION share/${PROJECT_NAME}/cmake
   )
 
-  if(MJR_WITH_STUDIO)
-    install(TARGETS mujoco_ros_studio
-      EXPORT export_${PROJECT_NAME}
-      LIBRARY DESTINATION lib
-    )
-    install(TARGETS mujoco_server RUNTIME DESTINATION lib/${PROJECT_NAME})
-  endif()
+  install(TARGETS mujoco_ros_studio
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION lib
+  )
+  install(TARGETS mujoco_server RUNTIME DESTINATION lib/${PROJECT_NAME})
 
   ament_package(
     CONFIG_EXTRAS ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
   )
 endif()
 
-if(DEFINED ENV{HOME} AND MJR_WITH_STUDIO)
+if(DEFINED ENV{HOME})
   set(MUJOCO_ROS_EXEC "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/mujoco_server")
   set(MUJOCO_ROS_ICON "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/assets/mj_ros_icon.png")
   configure_file(

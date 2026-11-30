@@ -103,13 +103,19 @@ target_link_libraries(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
     SDL2::SDL2-static
 )
 
+# The dependency fetchers run in function scope, so read the source dirs back from FetchContent;
+# they differ from <build>/_deps when a dependency tree is pre-seeded.
+foreach(_font atkinson_hyperlegible_next font_awesome atkinson_hyperlegible_mono)
+    FetchContent_GetProperties(${_font})
+endforeach()
+
 set(STUDIO_ASSETS_STAGE_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets)
 add_custom_target(mujoco_studio_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory "${STUDIO_ASSETS_STAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_BINARY_DIR}/_deps/atkinson_hyperlegible_next-src/fonts/variable/AtkinsonHyperlegibleNext[wght].ttf"
-            "${CMAKE_BINARY_DIR}/_deps/font_awesome-src/fonts/fontawesome-webfont.ttf"
-            "${CMAKE_BINARY_DIR}/_deps/atkinson_hyperlegible_mono-src/fonts/ttf/AtkinsonHyperlegibleMono-Regular.ttf"
+            "${atkinson_hyperlegible_next_SOURCE_DIR}/fonts/variable/AtkinsonHyperlegibleNext[wght].ttf"
+            "${font_awesome_SOURCE_DIR}/fonts/fontawesome-webfont.ttf"
+            "${atkinson_hyperlegible_mono_SOURCE_DIR}/fonts/ttf/AtkinsonHyperlegibleMono-Regular.ttf"
             "${STUDIO_ASSETS_STAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_BINARY_DIR}/src/render/filament/assets"

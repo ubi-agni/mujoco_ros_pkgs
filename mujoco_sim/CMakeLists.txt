@@ -26,8 +26,6 @@ if(BUILD_MIDDLEWARE_FREE)
     find_package(mujoco_studio REQUIRED)
   endif()
 
-  # The plain server cannot run without Studio: fail at configure instead of building nothing.
-  set(WITH_STUDIO ON CACHE STRING "" FORCE)
   include(ConfigureStudio)
 
   add_executable(mujoco_server src/mujoco_server_main.cpp)

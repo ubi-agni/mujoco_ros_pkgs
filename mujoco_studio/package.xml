@@ -4,8 +4,8 @@
   <name>mujoco_studio</name>
   <version>2.2.0</version>
   <description>
-    Owned MuJoCo Studio sources, the script that builds libmujoco_studio.so against a MuJoCo release,
-    and the ConfigureStudio CMake module that finds and verifies that library.
+    Owned MuJoCo Studio sources and the ConfigureStudio CMake module that builds
+    libmujoco_studio.so against a MuJoCo release at configure time and links it.
   </description>
 
   <maintainer email="dleins@techfak.uni-bielefeld.de">David P. Leins</maintainer>
