@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: SimControl port, load-failure flag, ModelPlugin post_reset.
+// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset.
 
 #include "studio/app.h"
 
@@ -153,6 +153,7 @@ App::App(Config config)
     , may_mutate_(std::move(config.may_mutate))
     , viewer_role_(std::move(config.viewer_role))
     , take_control_(std::move(config.take_control))
+    , log_debug_(std::move(config.log_debug))
 {
 	spec_editor_.SetMutationGuard(may_mutate_);
 	Console::Init();
@@ -238,6 +239,11 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 	renderer_config.software_rendering = IsSoftware(mode);
 	renderer_config.graphics_api       = IsOpenGl(mode) || IsWebGl(mode) ? mjGRAPHICS_API_OPENGL : mjGRAPHICS_API_VULKAN;
 	renderer_                          = std::make_unique<Renderer>(renderer_config);
+	if (log_debug_) {
+		const char *env = std::getenv("MUJOCO_FILAMENT_FEATURE_LEVEL");
+		log_debug_("Filament tier chosen: active=FEATURE_LEVEL_" + std::to_string(renderer_->GetFeatureLevel()) +
+		           " (MUJOCO_FILAMENT_FEATURE_LEVEL=" + (env && *env ? env : "unset") + ")");
+	}
 
 	// Define two render targets: one for rendering to the window, and one for
 	// RenderToTexture.

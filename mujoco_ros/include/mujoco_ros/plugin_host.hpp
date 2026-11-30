@@ -65,14 +65,21 @@ public:
 
 private:
 	friend class PluginHost;
-	GeomPairBinding(ModelGeneration model_generation, PluginGeneration generation, const std::shared_ptr<State> &state)
-	    : model_generation_(model_generation), generation_(generation), state_(state)
+	GeomPairBinding(ModelGeneration model_generation, PluginGeneration generation, const std::shared_ptr<State> &state,
+	                std::function<void(const std::string &)> log_debug = {})
+	    : model_generation_(model_generation)
+	    , generation_(generation)
+	    , state_(state)
+	    , log_debug_(std::move(log_debug))
+	    , last_acquire_log_(std::make_shared<std::atomic<int>>(-1))
 	{
 	}
 
 	ModelGeneration model_generation_;
 	PluginGeneration generation_;
 	std::weak_ptr<State> state_;
+	std::function<void(const std::string &)> log_debug_;
+	std::shared_ptr<std::atomic<int>> last_acquire_log_;
 };
 
 struct PluginLoadReport
@@ -170,7 +177,10 @@ private:
 class PluginHost
 {
 public:
-	explicit PluginHost(IPluginAdapterFactory &factory) : factory_(factory) {}
+	explicit PluginHost(IPluginAdapterFactory &factory, std::function<void(const std::string &)> log_debug = {})
+	    : factory_(factory), log_debug_(std::move(log_debug))
+	{
+	}
 	~PluginHost();
 
 	PluginHost(const PluginHost &)            = delete;
@@ -214,6 +224,7 @@ private:
 	void DispatchReadyLocked(ModelGeneration model_generation, const char *phase, const char *operation, Args &&...args);
 
 	IPluginAdapterFactory &factory_;
+	std::function<void(const std::string &)> log_debug_;
 	// Load and quiescence release the callback lock around plugin code and worker drain.
 	std::mutex lifecycle_mutex_;
 	mutable std::mutex mutex_;

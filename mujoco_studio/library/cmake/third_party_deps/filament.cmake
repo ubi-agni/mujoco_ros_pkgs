@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Modified by NEURA Robotics: patch path relative to this project; shared C++ runtime.
+# Changed by us (David P. Leins): patch path relative to this project; shared C++ runtime.
 
 set(MUJOCO_DEP_VERSION_filament
     0643fd0f4363b85295fcaccd067a042072e483dd  # rc/1.79.0

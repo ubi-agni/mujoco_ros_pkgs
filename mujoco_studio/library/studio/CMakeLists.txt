@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Modified by NEURA Robotics: builds only the Linux Studio shared library; the mujoco_studio
+# Changed by us (David P. Leins): builds only the Linux Studio shared library; the mujoco_studio
 # executable, the WASM targets and the macOS/Windows sources are dropped.
 
 cmake_minimum_required(VERSION 3.16)

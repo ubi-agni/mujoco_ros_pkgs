@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Modified by NEURA Robotics: builds only the Studio shared library (libmujoco_studio.so) and
+# Changed by us (David P. Leins): builds only the Studio shared library (libmujoco_studio.so) and
 # links it against the MuJoCo release in MUJOCO_DIR instead of building libmujoco.
 
 cmake_minimum_required(VERSION 3.16)

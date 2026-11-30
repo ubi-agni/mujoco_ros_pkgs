@@ -83,7 +83,25 @@ StudioAdapter::~StudioAdapter()
 
 std::function<bool()> StudioAdapter::ViewerMutationGuard()
 {
-	return [this] { return static_cast<bool>(viewers_.TryAcquireActiveOperation(native_viewer_)); };
+	return [this] {
+		const bool allowed = static_cast<bool>(viewers_.TryAcquireActiveOperation(native_viewer_));
+		const int state    = allowed ? 1 : 0;
+		if (last_mutation_guard_state_.exchange(state) != state && !allowed) {
+			backend_.ControlLogDebug("Active lease denied for native viewer");
+		}
+		return allowed;
+	};
+}
+
+bool StudioAdapter::NativeViewerTakeControl()
+{
+	const bool granted = viewers_.TryTakeControl(native_viewer_);
+	if (granted) {
+		backend_.ControlLogDebug("Active lease granted to native viewer");
+	} else {
+		backend_.ControlLogDebug("Active lease take-control denied for native viewer");
+	}
+	return granted;
 }
 
 mujoco::studio::ViewerRoleStatus StudioAdapter::NativeViewerRoleStatus() const
@@ -122,6 +140,8 @@ void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model
 	adapter.backend_.OnModelLoaded();
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
 	adapter.rebind_pending_   = true;
+	adapter.backend_.ControlLogDebug("Model loaded: generation=" + std::to_string(adapter.model_generation_.value()) +
+	                                 (model ? "" : " (empty)"));
 	// The host renders from its own model and data copies, so the freed model is never read.
 	if (model == nullptr) {
 		adapter.offscreen_.Quiesce();
@@ -152,6 +172,9 @@ bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *dat
 		adapter.rebind_pending_ = false;
 		adapter.time_policy_.OnModelBound(*data);
 		const auto report = adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
+		adapter.backend_.ControlLogDebug(
+		    "Plugins rebound: generation=" + std::to_string(adapter.model_generation_.value()) + ", adapters=" +
+		    std::to_string(report.statistics.size()) + ", failures=" + std::to_string(report.failures.size()));
 		for (const auto &failure : report.failures) {
 			adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
 			                                 "' failed: " + failure.error);
@@ -216,6 +239,10 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 	adapter.BindOffscreen(*model);
 	// Studio hands the live, mutable model out as const here.
 	const auto result = adapter.core_.AfterRecompile(const_cast<mjModel *>(model), data, adapter.model_generation_);
+	adapter.backend_.ControlLogDebug(
+	    "Model recompiled: generation=" + std::to_string(adapter.model_generation_.value()) +
+	    ", adapters=" + std::to_string(result.plugins.statistics.size()) +
+	    ", failures=" + std::to_string(result.plugins.failures.size()));
 	for (const auto &failure : result.plugins.failures) {
 		adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
 		                                 "' failed: " + failure.error);

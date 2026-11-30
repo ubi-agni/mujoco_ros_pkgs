@@ -75,4 +75,23 @@ GraphicsMode GraphicsModeFromString(std::string_view str, GraphicsMode default_m
 	}
 }
 
+std::string_view GraphicsModeToString(GraphicsMode gfx_mode)
+{
+	switch (gfx_mode) {
+		case GraphicsMode::FilamentOpenGl:
+			return "opengl";
+		case GraphicsMode::FilamentVulkan:
+			return "vulkan";
+		case GraphicsMode::FilamentVulkanSoftware:
+			return "vulkan_software";
+		case GraphicsMode::FilamentWebGl:
+			return "webgl";
+		case GraphicsMode::FilamentOpenGlHeadless:
+			return "opengl_headless";
+		case GraphicsMode::FilamentOpenGlSoftware:
+			return "opengl_software";
+	}
+	return "unknown";
+}
+
 } // namespace mujoco::studio

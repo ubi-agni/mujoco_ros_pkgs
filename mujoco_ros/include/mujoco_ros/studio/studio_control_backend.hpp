@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <future>
 #include <mutex>
 #include <optional>
@@ -31,7 +32,8 @@ class StudioControlBackend : public middleware::IControlBackend
 {
 public:
 	/// `eval_mode` enables admin_hash checks for pause requests (see ControlSetAdminHash).
-	explicit StudioControlBackend(bool eval_mode);
+	/// `log_debug` is the optional verbose breadcrumb sink (empty: silent).
+	explicit StudioControlBackend(bool eval_mode, std::function<void(const std::string &)> log_debug = {});
 
 	// --- Studio adapter side ---
 	/// Main thread, from LauncherConfig::on_app_ready while physics may already run: store only.
@@ -106,6 +108,7 @@ private:
 	std::future<void> Submit(std::function<void(mujoco::studio::SimControl &)> apply);
 
 	const bool eval_mode_;
+	std::function<void(const std::string &)> log_debug_;
 	mutable std::mutex admin_hash_mutex_;
 	std::string admin_hash_;
 

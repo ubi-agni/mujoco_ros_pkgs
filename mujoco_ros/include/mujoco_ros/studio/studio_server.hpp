@@ -70,6 +70,8 @@ struct StudioServerOptions
 	PluginFactoryBuilder plugin_factory;
 	/// Prefix of the server's own log lines.
 	std::string log_prefix = "[mujoco_server]";
+	/// Optional verbose breadcrumb sink (empty: silent). Wired to MJR_DEBUG by the ROS server.
+	std::function<void(const std::string &)> log_debug;
 	/// Startup Runtime Options patch, applied to the initial model before its first step.
 	std::optional<RuntimeOptionsPatch> runtime_options;
 

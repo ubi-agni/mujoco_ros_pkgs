@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: ModelPlugin post_reset callback.
+// Changed by us (David P. Leins): ModelPlugin post_reset callback.
 
 #ifndef MUJOCO_STUDIO_UX_PLUGIN_H_
 #define MUJOCO_STUDIO_UX_PLUGIN_H_

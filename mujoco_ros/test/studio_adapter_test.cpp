@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <sstream>
@@ -1152,8 +1153,8 @@ TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
 	};
 	EXPECT_EQ(count("ViewerRoleGui();"), 1);
 	EXPECT_EQ(count("AttemptTakeControl(viewer_role_, take_control_"), 1);
-	// File open, save XML/MJB, Compile and Reload, Physics, Visualization.
-	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(may_mutate_))"), 5);
+	// Gated GUI sections that call MutationAllowed (same sites as AppRoutesSharedWritesThroughGateHelpers).
+	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(may_mutate_))"), 8);
 }
 
 // App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
@@ -1224,6 +1225,102 @@ TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)
 	mj_deleteData(d);
 	mj_deleteModel(m);
 	mj_deleteSpec(spec);
+}
+
+TEST(StudioBreadcrumbs, ControlLogDebugForwardsWhenSetAndStaysSilentWhenUnset)
+{
+	mujoco_ros::studio::StudioControlBackend silent(/*eval_mode=*/false);
+	EXPECT_NO_THROW(silent.ControlLogDebug("ignored"));
+
+	std::vector<std::string> logs;
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false,
+	                                                 [&](const std::string &msg) { logs.push_back(msg); });
+	backend.ControlLogDebug("hello");
+	backend.ControlLogDebug("world");
+	ASSERT_EQ(logs.size(), 2u);
+	EXPECT_EQ(logs[0], "hello");
+	EXPECT_EQ(logs[1], "world");
+}
+
+TEST(StudioBreadcrumbs, ActiveLeaseAndLoadRebindAreEdgeTriggered)
+{
+	std::vector<std::string> logs;
+	mujoco_ros::studio::StudioControlBackend backend(
+	    /*eval_mode=*/false, [&](const std::string &msg) { logs.push_back(msg); });
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
+	CountingFactory factory;
+	core.AttachPluginFactory(factory);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+
+	auto guard = adapter.ViewerMutationGuard();
+	EXPECT_TRUE(guard());
+	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
+	EXPECT_FALSE(guard());
+	EXPECT_FALSE(guard());
+	EXPECT_FALSE(guard());
+	ASSERT_EQ(std::count(logs.begin(), logs.end(), "Active lease denied for native viewer"), 1);
+
+	// Occupied Active slot: Passive re-registration cannot steal; take-control is denied.
+	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(adapter.Viewers().Register(kOther, mujoco_ros::studio::ViewerKind::Native),
+	          mujoco_ros::studio::ViewerRole::Active);
+	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	logs.clear();
+	EXPECT_FALSE(adapter.NativeViewerTakeControl());
+	EXPECT_EQ(logs.size(), 1u);
+	EXPECT_EQ(logs[0], "Active lease take-control denied for native viewer");
+
+	ASSERT_TRUE(adapter.Viewers().Unregister(kOther));
+	logs.clear();
+	EXPECT_TRUE(adapter.NativeViewerTakeControl());
+	EXPECT_EQ(logs.size(), 1u);
+	EXPECT_EQ(logs[0], "Active lease granted to native viewer");
+
+	char err[200] = "";
+	mjSpec *spec =
+	    mj_parseXMLString("<mujoco><worldbody><body><joint name='joint1'/><geom size='.1'/></body></worldbody></mujoco>",
+	                      nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	mjModel *model = mj_compile(spec, nullptr);
+	ASSERT_NE(model, nullptr);
+	mjData *data = mj_makeData(model);
+	ASSERT_NE(data, nullptr);
+
+	logs.clear();
+	bool invoked_load = false;
+	mujoco::studio::ForEachPlugin<ModelPlugin>([&](ModelPlugin *plugin) {
+		if (plugin->name == nullptr || std::string(plugin->name) != "mujoco_ros.middleware") {
+			return;
+		}
+		ASSERT_NE(plugin->post_model_loaded, nullptr);
+		plugin->post_model_loaded(plugin, model, "breadcrumb.xml");
+		invoked_load = true;
+	});
+	ASSERT_TRUE(invoked_load);
+	ASSERT_EQ(logs.size(), 1u);
+	EXPECT_EQ(logs[0], "Model loaded: generation=1");
+
+	bool invoked_update = false;
+	mujoco::studio::ForEachPlugin<ModelPlugin>([&](ModelPlugin *plugin) {
+		if (plugin->name == nullptr || std::string(plugin->name) != "mujoco_ros.middleware") {
+			return;
+		}
+		ASSERT_NE(plugin->do_update, nullptr);
+		plugin->do_update(plugin, model, data);
+		invoked_update = true;
+	});
+	ASSERT_TRUE(invoked_update);
+	ASSERT_EQ(logs.size(), 2u);
+	EXPECT_EQ(logs[1], "Plugins rebound: generation=1, adapters=1, failures=0");
+
+	mj_deleteData(data);
+	mj_deleteModel(model);
+	mj_deleteSpec(spec);
+	adapter.Shutdown();
 }
 
 } // namespace

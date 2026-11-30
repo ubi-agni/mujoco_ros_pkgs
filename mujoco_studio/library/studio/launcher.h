@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: embedder callbacks, quit request and signal handling.
+// Changed by us (David P. Leins): embedder callbacks, quit request and signal handling.
 
 #ifndef MUJOCO_STUDIO_LAUNCHER_H_
 #define MUJOCO_STUDIO_LAUNCHER_H_
@@ -42,6 +42,9 @@ struct LauncherConfig
 	std::string model_file = "";
 
 	std::string gfx_mode = "";
+
+	// Optional verbose breadcrumb sink (empty: silent).
+	std::function<void(const std::string &)> log_debug;
 
 	// Called once right after the App is created, before the initial model is
 	// loaded, so no step has run yet. The physics thread is already running:

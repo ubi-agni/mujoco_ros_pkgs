@@ -70,7 +70,7 @@ public:
 	/// registry no longer knows reads as Passive.
 	mujoco::studio::ViewerRoleStatus NativeViewerRoleStatus() const;
 	/// For LauncherConfig::take_control. The registry decides: vacant-only, never a steal.
-	bool NativeViewerTakeControl() { return viewers_.TryTakeControl(native_viewer_); }
+	bool NativeViewerTakeControl();
 	/// Any thread: Studio recompiles its model in place on its next update.
 	void RequestRecompile() { recompile_requested_ = true; }
 
@@ -104,6 +104,8 @@ private:
 	ModelGeneration model_generation_;
 	bool rebind_pending_ = false;
 	std::atomic<bool> recompile_requested_{ false };
+	/// Edge-trigger for Active-lease deny breadcrumbs (-1 unset, 0 denied, 1 allowed).
+	std::atomic<int> last_mutation_guard_state_{ -1 };
 	rendering::FrameStatusCode last_offscreen_error_ = rendering::FrameStatusCode::kOk;
 };
 

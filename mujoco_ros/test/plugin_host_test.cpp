@@ -719,5 +719,54 @@ TEST(PluginHost, QuiescenceWaitsForCallbackBeforeDestroyingGeneration)
 	          (std::vector<std::string>{ "load:0", "activate:0", "control:0", "control-exit:0", "destroy:0" }));
 }
 
+TEST(PluginHost, GeomPairBreadcrumbsAreEdgeTriggered)
+{
+	EventLog log;
+	std::vector<std::string> crumbs;
+	PairFactory factory(log);
+	PluginHost host(factory, [&](const std::string &msg) { crumbs.push_back(msg); });
+
+	std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> spec(mj_parseXMLString(kContactModel, nullptr, nullptr, 0),
+	                                                       mj_deleteSpec);
+	ASSERT_NE(spec, nullptr);
+	std::unique_ptr<mjModel, decltype(&mj_deleteModel)> model(mj_compile(spec.get(), nullptr), mj_deleteModel);
+	ASSERT_NE(model, nullptr);
+	std::unique_ptr<mjData, decltype(&mj_deleteData)> data(mj_makeData(model.get()), mj_deleteData);
+	ASSERT_NE(data, nullptr);
+
+	const auto report = host.LoadGeneration(model.get(), data.get(), ModelGeneration(1), PluginGeneration(1));
+	ASSERT_EQ(std::count_if(crumbs.begin(), crumbs.end(),
+	                        [](const std::string &s) { return s.find("Geom-pair owner bound:") == 0; }),
+	          1);
+	ASSERT_EQ(std::count_if(crumbs.begin(), crumbs.end(),
+	                        [](const std::string &s) { return s.find("Geom-pair owner denied for '") == 0; }),
+	          1);
+	EXPECT_NE(std::find_if(crumbs.begin(), crumbs.end(),
+	                       [](const std::string &s) {
+		                       return s == "Geom-pair owner bound: 'pair-owner-3' (can_suppress=false)";
+	                       }),
+	          crumbs.end());
+	EXPECT_NE(std::find_if(crumbs.begin(), crumbs.end(),
+	                       [](const std::string &s) {
+		                       return s == "Geom-pair owner denied for 'pair-owner-4': already owned by 'pair-owner-3'";
+	                       }),
+	          crumbs.end());
+
+	crumbs.clear();
+	ASSERT_TRUE(report.geom_pairs.Acquire());
+	ASSERT_TRUE(report.geom_pairs.Acquire());
+	ASSERT_TRUE(report.geom_pairs.Acquire());
+	ASSERT_EQ(crumbs.size(), 1u);
+	EXPECT_EQ(crumbs[0], "Geom-pair lease acquired (generation=1)");
+
+	host.QuiesceAndDestroy();
+	crumbs.clear();
+	EXPECT_FALSE(report.geom_pairs.Acquire());
+	EXPECT_FALSE(report.geom_pairs.Acquire());
+	EXPECT_FALSE(report.geom_pairs.Acquire());
+	ASSERT_EQ(crumbs.size(), 1u);
+	EXPECT_EQ(crumbs[0], "Geom-pair lease denied (generation=1)");
+}
+
 } // namespace
 } // namespace mujoco_ros

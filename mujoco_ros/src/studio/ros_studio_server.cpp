@@ -136,6 +136,7 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 	options.eval_mode       = params.eval_mode;
 	options.admin_hash      = admin_hash;
 	options.sim_time_rewind = params.sim_time_rewind;
+	options.log_debug       = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
 	return options;
 }
 

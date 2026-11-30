@@ -540,7 +540,12 @@ void MiddlewareCore::AttachPluginFactory(IPluginAdapterFactory &factory)
 		plugin_host_->QuiesceAndDestroy();
 	}
 	plugin_factory_ = &factory;
-	plugin_host_    = std::make_unique<PluginHost>(factory);
+	plugin_host_    = std::make_unique<PluginHost>(
+       factory, [weak = std::weak_ptr<int>(log_lifetime_), &backend = Backend()](const std::string &msg) {
+          if (!weak.expired()) {
+             backend.ControlLogDebug(msg);
+          }
+       });
 }
 
 PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *data, ModelGeneration model_generation)

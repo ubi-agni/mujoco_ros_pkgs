@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: disable Filament subpasses; configure feature tier
+// Changed by us (David P. Leins): disable Filament subpasses; configure feature tier
 // via MUJOCO_FILAMENT_FEATURE_LEVEL (default max, clamped by backend).
 
 #include "render/filament/core/filament_context.h"

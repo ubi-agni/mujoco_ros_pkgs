@@ -217,6 +217,8 @@ private:
 	// Plugin Host. Declared last so plugins are destroyed first.
 	IPluginAdapterFactory *plugin_factory_ = nullptr;
 	std::shared_ptr<void> plugin_lifetime_ = std::make_shared<int>(0);
+	/// Keeps geom-pair breadcrumb lambdas safe if a binding outlives this Core.
+	std::shared_ptr<int> log_lifetime_ = std::make_shared<int>(0);
 	std::atomic<std::uint64_t> plugin_generation_{ 0 };
 	std::atomic<std::uint64_t> plugin_model_generation_{ 0 };
 	std::unique_ptr<PluginHost> plugin_host_;

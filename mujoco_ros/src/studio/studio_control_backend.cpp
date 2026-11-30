@@ -30,7 +30,10 @@ thread_local bool in_physics_callback = false;
 
 } // namespace
 
-StudioControlBackend::StudioControlBackend(bool eval_mode) : eval_mode_(eval_mode) {}
+StudioControlBackend::StudioControlBackend(bool eval_mode, std::function<void(const std::string &)> log_debug)
+    : eval_mode_(eval_mode), log_debug_(std::move(log_debug))
+{
+}
 
 StudioControlBackend::PhysicsScope::PhysicsScope() : previous_(in_physics_callback)
 {
@@ -321,7 +324,12 @@ bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_
 	ThrowUnsupported("Model load result");
 }
 
-void StudioControlBackend::ControlLogDebug(const std::string & /*message*/) {}
+void StudioControlBackend::ControlLogDebug(const std::string &message)
+{
+	if (log_debug_) {
+		log_debug_(message);
+	}
+}
 
 void StudioControlBackend::ControlLogWarn(const std::string &message)
 {

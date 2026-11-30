@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Added by NEURA Robotics: pause, single-step and speed port for embedders.
+// Changed by us (David P. Leins): pause, single-step and speed port for embedders.
 
 #include "studio/sim/sim_control.h"
 

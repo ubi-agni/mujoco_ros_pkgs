@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Modified by NEURA Robotics: takes the MuJoCo headers from the imported release mujoco::mujoco
+# Changed by us (David P. Leins): takes the MuJoCo headers from the imported release mujoco::mujoco
 # and drops the Emscripten material path.
 
 cmake_minimum_required(VERSION 3.16)

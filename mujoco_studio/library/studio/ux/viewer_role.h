@@ -1,4 +1,4 @@
-// Modified by NEURA Robotics: UI reflection of the host's Active/Passive viewer role and the Take control request.
+// Changed by us (David P. Leins): UI reflection of the host's Active/Passive viewer role and the Take control request.
 
 #ifndef MUJOCO_STUDIO_UX_VIEWER_ROLE_H_
 #define MUJOCO_STUDIO_UX_VIEWER_ROLE_H_

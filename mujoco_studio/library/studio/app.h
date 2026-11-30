@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: SimControl port, load-failure flag, ModelPlugin post_reset.
+// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset.
 
 #ifndef MUJOCO_STUDIO_APP_H_
 #define MUJOCO_STUDIO_APP_H_
@@ -86,6 +86,9 @@ public:
 		// See LauncherConfig::viewer_role / take_control.
 		ViewerRoleProvider viewer_role;
 		TakeControlRequest take_control;
+
+		// Optional verbose breadcrumb sink (empty: silent).
+		std::function<void(const std::string &)> log_debug;
 	};
 
 	explicit App(Config config);
@@ -382,6 +385,7 @@ private:
 	ViewerRoleProvider viewer_role_;
 	TakeControlRequest take_control_;
 	TakeControlNotice take_control_notice_;
+	std::function<void(const std::string &)> log_debug_;
 	SpecEditor spec_editor_;
 	// Window state storage (e.g. collapsing header open/closed state), keyed
 	// "<window name>/<id>", which ImGui does not serialize. Entries stay

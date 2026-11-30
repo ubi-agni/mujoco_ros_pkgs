@@ -1,4 +1,4 @@
-// Modified by NEURA Robotics: host gate for viewer actions that mutate the shared simulation.
+// Changed by us (David P. Leins): host gate for viewer actions that mutate the shared simulation.
 
 #ifndef MUJOCO_STUDIO_UX_MUTATION_GUARD_H_
 #define MUJOCO_STUDIO_UX_MUTATION_GUARD_H_

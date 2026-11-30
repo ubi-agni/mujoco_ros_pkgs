@@ -42,9 +42,12 @@ library. Not to be confused with `mujoco_ros_studio`, the
   (Filament, SDL2, Dear ImGui, ImPlot, libwebp, fonts) with their upstream
   pins and patches.
 - `library/LICENSE` — upstream Apache-2.0 license. DeepMind headers stay on
-  every file; files we changed carry a `Modified by NEURA Robotics` notice.
+  every file; files we changed carry a `Changed by us (David P. Leins)` notice.
 
-## Neura changes
+## Changed by us
+
+Maintainer / author: David P. Leins.
+
 
 1. `mujoco::studio::SimControl` (`studio/sim/sim_control.h`): pause get/set,
    `RequestSingleStep`, speed get/set. `SetSpeed` snaps to the GUI's speed
@@ -171,7 +174,7 @@ There is no patch series to rebase. Port the upstream changes into
 1. Diff upstream `studio/`, `src/render/filament/`, the private engine
    headers, and the Studio dependency pins in `cmake/` between the old and the
    new tag (`git diff 4.0.1 <new> -- studio src/render/filament ...`).
-2. Port that diff into `library/`, keeping the Neura changes above and our
+2. Port that diff into `library/`, keeping the changes above and our
    `CMakeLists.txt` files. Pull in any new private header the sources include.
    The sources use this repository's clang-format style, not upstream's, so
    upstream hunks do not apply verbatim; port them by hand and let the hooks

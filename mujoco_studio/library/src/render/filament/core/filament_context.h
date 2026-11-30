@@ -64,6 +64,8 @@ public:
 
 	filament::Engine::Backend GetBackend() const { return backend_; }
 
+	int GetFeatureLevel() const { return static_cast<int>(engine_->getActiveFeatureLevel()); }
+
 	ObjectManager *GetObjectManager() const { return object_manager_.get(); }
 
 	MaterialManager *GetMaterialManager() const { return material_manager_.get(); }

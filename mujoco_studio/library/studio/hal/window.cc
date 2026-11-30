@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: explicit control of SDL window visibility.
+// Changed by us (David P. Leins): explicit control of SDL window visibility.
 
 #include "studio/hal/window.h"
 

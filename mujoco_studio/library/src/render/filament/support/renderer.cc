@@ -24,11 +24,17 @@
 
 #include <mujoco/mjrfilament.h>
 #include <mujoco/mujoco.h>
+#include "render/filament/core/filament_context.h"
 #include "render/filament/support/mjrf_ptr.h"
 
 namespace mujoco {
 
 Renderer::Renderer(const mjrfContextConfig &config) : ctx_(CreateContext(config)) {}
+
+int Renderer::GetFeatureLevel() const
+{
+	return FilamentContext::downcast(ctx_.get())->GetFeatureLevel();
+}
 
 Renderer::~Renderer()
 {

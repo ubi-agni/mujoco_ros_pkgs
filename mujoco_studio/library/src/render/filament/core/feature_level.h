@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified by NEURA Robotics: MUJOCO_FILAMENT_FEATURE_LEVEL env parsing.
+// Changed by us (David P. Leins): MUJOCO_FILAMENT_FEATURE_LEVEL env parsing.
 
 #ifndef MUJOCO_SRC_RENDER_FILAMENT_CORE_FEATURE_LEVEL_H_
 #define MUJOCO_SRC_RENDER_FILAMENT_CORE_FEATURE_LEVEL_H_

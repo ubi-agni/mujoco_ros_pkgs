@@ -78,7 +78,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	}
 	const TempFile temp_file{ load.temp_file };
 
-	StudioControlBackend backend(options.eval_mode);
+	StudioControlBackend backend(options.eval_mode, options.log_debug);
 	// Plugins hold offscreen cameras and come from the factory, so both outlive the Core that owns the plugins.
 	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
 	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());
@@ -107,6 +107,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.model_file     = load.model_file;
 	config.handle_signals = options.handle_signals;
 	config.quit_requested = options.quit_requested;
+	config.log_debug      = options.log_debug;
 	config.may_mutate     = adapter.ViewerMutationGuard();
 	config.viewer_role    = [&adapter] { return adapter.NativeViewerRoleStatus(); };
 	config.take_control   = [&adapter] { return adapter.NativeViewerTakeControl(); };

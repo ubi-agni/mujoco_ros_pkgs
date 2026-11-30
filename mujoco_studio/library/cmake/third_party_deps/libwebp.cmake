@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Modified by NEURA Robotics: patch path relative to this project.
+# Changed by us (David P. Leins): patch path relative to this project.
 
 set(MUJOCO_DEP_VERSION_libwebp
     v1.6.0

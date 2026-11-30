@@ -125,6 +125,9 @@ public:
 
 	float GetGpuFrameMs() const { return gpu_frame_ms_; }
 
+	// Active Filament feature tier (FEATURE_LEVEL_0..3).
+	int GetFeatureLevel() const;
+
 	// Returns the underlying Filament context.
 	mjrfContext *GetContext() { return ctx_.get(); }
 

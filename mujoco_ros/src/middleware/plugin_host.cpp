@@ -47,15 +47,29 @@ std::string ExceptionMessage(const char *operation)
 
 std::optional<GeomPairBinding::Lease> GeomPairBinding::Acquire() const
 {
+	auto emit_edge = [this](bool acquired) {
+		if (!last_acquire_log_) {
+			return;
+		}
+		const int state = acquired ? 1 : 0;
+		if (last_acquire_log_->exchange(state) != state && log_debug_) {
+			log_debug_((acquired ? "Geom-pair lease acquired (generation=" : "Geom-pair lease denied (generation=") +
+			           std::to_string(generation_.value()) + ")");
+		}
+	};
+
 	auto state = state_.lock();
 	if (!state || !state->accepting.load()) {
+		emit_edge(false);
 		return std::nullopt;
 	}
 
 	std::shared_lock lock(state->mutex);
 	if (!state->accepting.load()) {
+		emit_edge(false);
 		return std::nullopt;
 	}
+	emit_edge(true);
 	return Lease(std::move(state), std::move(lock));
 }
 
@@ -74,7 +88,7 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 	PluginLoadReport report;
 	report.model_generation = model_generation;
 	report.generation       = generation;
-	report.geom_pairs       = GeomPairBinding(model_generation, generation, nullptr);
+	report.geom_pairs       = GeomPairBinding(model_generation, generation, nullptr, log_debug_);
 	model_generation_       = model_generation;
 	generation_             = generation;
 	diagnostics_.clear();
@@ -171,8 +185,13 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 		auto *consumer = entry.adapter->GeomPairConsumer();
 		if (consumer && owner) {
 			const auto existing_owner = MakeFailure(owner, "geom_pair_owner", {});
+			const auto denied         = MakeFailure(entry.adapter.get(), "geom_pair_owner", {});
 			report_failure(MakeFailure(entry.adapter.get(), "geom_pair_owner",
 			                           "geom pair consumer already registered by '" + existing_owner.name + "'"));
+			if (log_debug_) {
+				log_debug_("Geom-pair owner denied for '" + denied.name + "': already owned by '" + existing_owner.name +
+				           "'");
+			}
 			continue;
 		}
 		try {
@@ -180,6 +199,10 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 			if (consumer) {
 				geom_pairs_ = std::make_shared<GeomPairBinding::State>(*consumer);
 				owner       = entry.adapter.get();
+				if (log_debug_) {
+					log_debug_("Geom-pair owner bound: '" + entry.adapter->Name() +
+					           "' (can_suppress=" + (consumer->CanSuppress() ? "true" : "false") + ")");
+				}
 			}
 			entry.ready = true;
 		} catch (...) {
@@ -187,7 +210,7 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 		}
 	}
 
-	report.geom_pairs  = GeomPairBinding(model_generation, generation, geom_pairs_);
+	report.geom_pairs  = GeomPairBinding(model_generation, generation, geom_pairs_, log_debug_);
 	generation_active_ = true;
 	return report;
 }
