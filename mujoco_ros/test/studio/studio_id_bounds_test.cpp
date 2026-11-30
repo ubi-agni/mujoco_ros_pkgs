@@ -84,7 +84,7 @@ TEST(StudioIdBounds, StalePerturbSelectionIsRejectedOnSmallerModel)
 	ASSERT_NE(spec, nullptr);
 	mjModel *model = mj_compile(spec, nullptr);
 	ASSERT_NE(model, nullptr);
-	mjData *data   = mj_makeData(model);
+	mjData *data = mj_makeData(model);
 	mj_forward(model, data);
 
 	mjvCamera cam;

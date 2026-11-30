@@ -72,7 +72,7 @@ if(NOT EXISTS "${EXPECTED_MUJOCO_DIR}/lib/libmujoco.so.4.0.1")
 endif()
 
 get_filename_component(_mujoco_module_dir
-  "${STANDALONE_SOURCE_DIR}/../../cmake" ABSOLUTE
+  "${STANDALONE_SOURCE_DIR}/../../../cmake" ABSOLUTE
 )
 get_filename_component(_expected_mujoco_library
   "${EXPECTED_MUJOCO_DIR}/lib/libmujoco.so.4.0.1" REALPATH

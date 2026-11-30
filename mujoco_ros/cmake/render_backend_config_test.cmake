@@ -11,7 +11,7 @@ set(_active_cmake_files
   "${_repo_root}/mujoco_ros/cmake/mujoco_ros-extras.installspace.in"
   "${_repo_root}/mujoco_ros/cmake/mujoco_ros-extras.develspace.in"
   "${_repo_root}/mujoco_ros/render_core/mujoco_ros_render_coreConfig.cmake.in"
-  "${_repo_root}/mujoco_ros/test/render_core_standalone/run_installed_smoke.cmake"
+  "${_repo_root}/mujoco_ros/test/render/render_core_standalone/run_installed_smoke.cmake"
 )
 foreach(_active_file IN LISTS _active_cmake_files)
   if(NOT EXISTS "${_active_file}")

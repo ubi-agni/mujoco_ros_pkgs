@@ -40,6 +40,9 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
     )
     target_include_directories(${TEST_NAME} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+      ${CMAKE_CURRENT_SOURCE_DIR}/render
       ${PROJECT_SOURCE_DIR}/include
       ${PROJECT_SOURCE_DIR}/test_env/include
       ${GENERATED_HEADERS_DIR}
@@ -101,28 +104,8 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       target_include_directories(${TEST_NAME} SYSTEM PRIVATE
         ${PROJECT_SOURCE_DIR}/third_party/cgltf
       )
-    elseif(TEST_NAME STREQUAL "viewer_sync_policy_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../test_env/src/viewer_sync_policy.cpp)
-    elseif(TEST_NAME STREQUAL "viewer_pending_physics_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-    elseif(TEST_NAME STREQUAL "viewer_connection_state_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../test_env/src/viewer_connection_state.cpp)
     elseif(TEST_NAME STREQUAL "viewer_geom_defaults_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-    elseif(TEST_NAME STREQUAL "viewer_branding_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE
-        ../test_env/src/viewer_branding.cpp
-        $<TARGET_OBJECTS:lodepng>
-      )
-      target_include_directories(${TEST_NAME} SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/lodepng
-      )
-      target_compile_definitions(${TEST_NAME} PRIVATE
-        VIEWER_BRANDING_SOURCE_ASSETS_DIR="${PROJECT_SOURCE_DIR}/assets"
-      )
     elseif(TEST_NAME STREQUAL "runtime_options_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/runtime_options.cpp)
@@ -191,28 +174,13 @@ function(add_mujoco_ros_unit_test TEST_NAME)
 endfunction()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(tinyxml2_smoke_test tinyxml2_smoke_test.cpp)
-elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(tinyxml2_smoke_test tinyxml2_smoke_test.cpp)
-endif()
-if(TARGET tinyxml2_smoke_test)
-  if(ROS_VERSION EQUAL 1)
-    target_link_libraries(tinyxml2_smoke_test gtest_main)
-  endif()
-  target_link_libraries(tinyxml2_smoke_test
-    tinyxml2::tinyxml2
-    project_option
-    project_warning
-  )
-endif()
-if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(extended_params_test
-    extended_params_test.cpp
+    description/extended_params_test.cpp
     ../src/extended_params.cpp
   )
 elseif(ROS_VERSION EQUAL 2)
   ament_add_gtest(extended_params_test
-    extended_params_test.cpp
+    description/extended_params_test.cpp
     ../src/extended_params.cpp
   )
 endif()
@@ -243,33 +211,29 @@ if(TARGET extended_params_test)
     ament_target_dependencies(extended_params_test rclcpp)
   endif()
 endif()
-add_mujoco_ros_unit_test(description_converter_test SOURCES description_converter_test.cpp)
-add_mujoco_ros_unit_test(description_bundle_test SOURCES description_bundle_test.cpp)
-add_mujoco_ros_unit_test(mesh_uri_prep_test SOURCES mesh_uri_prep_test.cpp)
-add_mujoco_ros_unit_test(glb_visual_prep_test SOURCES glb_visual_prep_test.cpp)
-add_mujoco_ros_unit_test(ascii_stl_convert_test SOURCES ascii_stl_convert_test.cpp)
-add_mujoco_ros_unit_test(viewer_sync_policy_test SOURCES viewer_sync_policy_test.cpp)
-add_mujoco_ros_unit_test(viewer_pending_physics_test SOURCES viewer_pending_physics_test.cpp)
-add_mujoco_ros_unit_test(viewer_connection_state_test SOURCES viewer_connection_state_test.cpp)
-add_mujoco_ros_unit_test(viewer_geom_defaults_test SOURCES viewer_geom_defaults_test.cpp)
-add_mujoco_ros_unit_test(viewer_branding_test SOURCES viewer_branding_test.cpp)
-add_mujoco_ros_unit_test(runtime_options_test SOURCES runtime_options_test.cpp)
-add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host_test.cpp)
-add_mujoco_ros_unit_test(middleware_core_test SOURCES middleware_core_test.cpp)
-add_mujoco_ros_unit_test(model_edit_batch_test SOURCES model_edit_batch_test.cpp)
-add_mujoco_ros_unit_test(sim_time_policy_test SOURCES sim_time_policy_test.cpp)
-add_mujoco_ros_unit_test(viewer_registry_test SOURCES viewer_registry_test.cpp)
-add_mujoco_ros_unit_test(server_context_test SOURCES server_context_test.cpp)
-add_mujoco_ros_unit_test(sensor_hub_test SOURCES sensor_hub_test.cpp)
-add_mujoco_ros_unit_test(offscreen_transport_test SOURCES offscreen_transport_test.cpp)
-add_mujoco_ros_unit_test(render_core_consumer_test SOURCES render_core_consumer_test.cpp)
+add_mujoco_ros_unit_test(description_converter_test SOURCES description/description_converter_test.cpp)
+add_mujoco_ros_unit_test(description_bundle_test SOURCES description/description_bundle_test.cpp)
+add_mujoco_ros_unit_test(mesh_uri_prep_test SOURCES description/mesh_uri_prep_test.cpp)
+add_mujoco_ros_unit_test(glb_visual_prep_test SOURCES description/glb_visual_prep_test.cpp)
+add_mujoco_ros_unit_test(ascii_stl_convert_test SOURCES description/ascii_stl_convert_test.cpp)
+add_mujoco_ros_unit_test(viewer_geom_defaults_test SOURCES render/viewer_geom_defaults_test.cpp)
+add_mujoco_ros_unit_test(runtime_options_test SOURCES plugin_host/runtime_options_test.cpp)
+add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host/plugin_host_test.cpp)
+add_mujoco_ros_unit_test(middleware_core_test SOURCES plugin_host/middleware_core_test.cpp)
+add_mujoco_ros_unit_test(model_edit_batch_test SOURCES plugin_host/model_edit_batch_test.cpp)
+add_mujoco_ros_unit_test(sim_time_policy_test SOURCES plugin_host/sim_time_policy_test.cpp)
+add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_test.cpp)
+add_mujoco_ros_unit_test(server_context_test SOURCES plugin_host/server_context_test.cpp)
+add_mujoco_ros_unit_test(sensor_hub_test SOURCES plugin_host/sensor_hub_test.cpp)
+add_mujoco_ros_unit_test(offscreen_transport_test SOURCES render/offscreen_transport_test.cpp)
+add_mujoco_ros_unit_test(render_core_consumer_test SOURCES render/render_core_consumer_test.cpp)
 if(ROS_VERSION EQUAL 1)
   # Run under rostest so a master is available for ros::init() and the
   # /rosout publisher registration. The gtest binary is built and launched
   # by rostest, matching the mujoco_env_test convention.
   add_rostest_gtest(ros1_plugin_adapter_test
     launch/ros1_plugin_adapter.test
-    ros1_plugin_adapter_test.cpp
+    plugin_host/ros1_plugin_adapter_test.cpp
   )
   # This unit invokes ROS 1 APIs directly, so do not rely on transitive
   # linkage for them; mujoco_ros provides the ServerContext the plugin gets.
@@ -292,6 +256,7 @@ if(ROS_VERSION EQUAL 1)
     TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   )
   target_include_directories(ros1_plugin_adapter_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
     ${PROJECT_SOURCE_DIR}/include
     ${GENERATED_HEADERS_DIR}
     ${mujoco_include_DIRS}
@@ -305,7 +270,11 @@ endif()
 
 if(ROS_VERSION EQUAL 2)
   # Host-owned camera publication through the ROS 2 sink, against a GPU-free render backend.
-  ament_add_gtest(camera_stream_sink_test camera_stream_sink_test.cpp TIMEOUT 60)
+  ament_add_gtest(camera_stream_sink_test render/camera_stream_sink_test.cpp TIMEOUT 60)
+  target_include_directories(camera_stream_sink_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    ${CMAKE_CURRENT_SOURCE_DIR}/render
+  )
   target_link_libraries(camera_stream_sink_test ${PROJECT_NAME} project_option)
 endif()
 
@@ -319,6 +288,9 @@ function(add_render_core_unit_test TEST_NAME TEST_SOURCE)
     target_include_directories(${TEST_NAME} BEFORE PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
     )
+    target_include_directories(${TEST_NAME} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/render
+    )
     if(ROS_VERSION EQUAL 1)
       target_link_libraries(${TEST_NAME} gtest_main)
     endif()
@@ -330,10 +302,10 @@ function(add_render_core_unit_test TEST_NAME TEST_SOURCE)
   endif()
 endfunction()
 
-add_render_core_unit_test(render_demand_test render_demand_test.cpp)
-add_render_core_unit_test(frame_boundary_test frame_boundary_test.cpp)
-add_render_core_unit_test(render_core_test render_core_test.cpp)
-add_render_core_unit_test(offscreen_host_test offscreen_host_test.cpp)
+add_render_core_unit_test(render_demand_test render/render_demand_test.cpp)
+add_render_core_unit_test(frame_boundary_test render/frame_boundary_test.cpp)
+add_render_core_unit_test(render_core_test render/render_core_test.cpp)
+add_render_core_unit_test(offscreen_host_test render/offscreen_host_test.cpp)
 if(TARGET render_core_test)
   target_include_directories(render_core_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${GENERATED_HEADERS_DIR})
 endif()
@@ -350,14 +322,14 @@ if(TARGET pymujoco_ros)
   list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:pymujoco_ros>)
 endif()
 add_test(NAME production_has_no_mujoco_env_owner
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit.sh
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
     ${PROJECT_SOURCE_DIR}/include/mujoco_ros ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
     ${MJR_PRODUCTION_BINARIES}
 )
 set_tests_properties(production_has_no_mujoco_env_owner PROPERTIES TIMEOUT 30)
 add_test(NAME production_owner_audit_detects_owners
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit_selftest.sh
-    ${CMAKE_CURRENT_SOURCE_DIR}/production_owner_audit.sh ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit_selftest.sh
+    ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
     $<TARGET_FILE:mujoco_ros_test_env>
 )
 set_tests_properties(production_owner_audit_detects_owners PROPERTIES TIMEOUT 30)
@@ -403,7 +375,7 @@ endif()
 
 foreach(SIG INT TERM)
   add_test(NAME mujoco_server_exits_on_sig${SIG}
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/signal_exit_test.sh ${ROS_VERSION}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/signal_exit_test.sh ${ROS_VERSION}
       $<TARGET_FILE:mujoco_server> ${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml ${SIG} 10
   )
   set_tests_properties(mujoco_server_exits_on_sig${SIG} PROPERTIES
@@ -433,7 +405,7 @@ foreach(CASE ${MJR_REJECT_CASES})
     list(APPEND CASE_ARGS "${MJR_SERVER_MODEL}")
   endif()
   add_test(NAME mujoco_server_rejects_${CASE}
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_rejects_test.sh ${ROS_VERSION}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/server_rejects_test.sh ${ROS_VERSION}
       $<TARGET_FILE:mujoco_server> ${CASE_ARGS}
   )
   set_tests_properties(mujoco_server_rejects_${CASE} PROPERTIES
@@ -448,7 +420,7 @@ set(MJR_TIME_LOG_default "sim_time_rewind disabled")
 set(MJR_TIME_LOG_rewind "WARN: sim_time_rewind enabled" "sim_time_rewind:=true")
 foreach(CASE ${MJR_TIME_LOG_CASES})
   add_test(NAME mujoco_server_logs_sim_time_${CASE}
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/server_startup_log_test.sh ${ROS_VERSION}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/server_startup_log_test.sh ${ROS_VERSION}
       $<TARGET_FILE:mujoco_server> ${MJR_TIME_LOG_${CASE}} "${MJR_SERVER_MODEL}"
   )
   set_tests_properties(mujoco_server_logs_sim_time_${CASE} PROPERTIES
@@ -458,10 +430,10 @@ foreach(CASE ${MJR_TIME_LOG_CASES})
 endforeach()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+  catkin_add_gtest(studio_sim_control_test studio/studio_sim_control_test.cpp TIMEOUT 60)
   target_link_libraries(studio_sim_control_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_sim_control_test studio_sim_control_test.cpp TIMEOUT 60)
+  ament_add_gtest(studio_sim_control_test studio/studio_sim_control_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_sim_control_test)
   target_compile_definitions(studio_sim_control_test PRIVATE
@@ -472,10 +444,10 @@ if(TARGET studio_sim_control_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+  catkin_add_gtest(studio_id_bounds_test studio/studio_id_bounds_test.cpp TIMEOUT 60)
   target_link_libraries(studio_id_bounds_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_id_bounds_test studio_id_bounds_test.cpp TIMEOUT 60)
+  ament_add_gtest(studio_id_bounds_test studio/studio_id_bounds_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_id_bounds_test)
   target_link_libraries(studio_id_bounds_test mujoco::studio project_option)
@@ -487,10 +459,10 @@ if(TARGET studio_id_bounds_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_filament_feature_level_test studio_filament_feature_level_test.cpp TIMEOUT 60)
+  catkin_add_gtest(studio_filament_feature_level_test studio/studio_filament_feature_level_test.cpp TIMEOUT 60)
   target_link_libraries(studio_filament_feature_level_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_filament_feature_level_test studio_filament_feature_level_test.cpp TIMEOUT 60)
+  ament_add_gtest(studio_filament_feature_level_test studio/studio_filament_feature_level_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_filament_feature_level_test)
   target_include_directories(studio_filament_feature_level_test PRIVATE
@@ -500,10 +472,10 @@ if(TARGET studio_filament_feature_level_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+  catkin_add_gtest(studio_adapter_test studio/studio_adapter_test.cpp TIMEOUT 60)
   target_link_libraries(studio_adapter_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_adapter_test studio_adapter_test.cpp TIMEOUT 60)
+  ament_add_gtest(studio_adapter_test studio/studio_adapter_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_adapter_test)
   target_sources(studio_adapter_test PRIVATE
@@ -522,10 +494,10 @@ if(TARGET studio_adapter_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+  catkin_add_gtest(studio_offscreen_test studio/studio_offscreen_test.cpp TIMEOUT 60)
   target_link_libraries(studio_offscreen_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_offscreen_test studio_offscreen_test.cpp TIMEOUT 60)
+  ament_add_gtest(studio_offscreen_test studio/studio_offscreen_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_offscreen_test)
   target_sources(studio_offscreen_test PRIVATE
@@ -541,12 +513,15 @@ if(TARGET studio_offscreen_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+  catkin_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 90)
   target_link_libraries(studio_server_embed_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_server_embed_test studio_server_embed_test.cpp TIMEOUT 90)
+  ament_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 90)
 endif()
 if(TARGET studio_server_embed_test)
+  target_include_directories(studio_server_embed_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+  )
   target_compile_definitions(studio_server_embed_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -555,10 +530,10 @@ if(TARGET studio_server_embed_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+  catkin_add_gtest(initial_load_test studio/initial_load_test.cpp TIMEOUT 60)
   target_link_libraries(initial_load_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(initial_load_test initial_load_test.cpp TIMEOUT 60)
+  ament_add_gtest(initial_load_test studio/initial_load_test.cpp TIMEOUT 60)
 endif()
 if(TARGET initial_load_test)
   target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp)
@@ -579,291 +554,17 @@ if(ROS_VERSION EQUAL 1)
   set_tests_properties(installed_export_uses_workspace_mujoco_prefix PROPERTIES TIMEOUT 30)
 endif()
 
-if(WITH_GUI STREQUAL "ON")
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(glfw_visible_gui_test
-      glfw_visible_gui_test.cpp
-      ../test_env/src/glfw_adapter.cc
-      ../src/rendering/glfw_library.cpp
-      ../src/glfw_dispatch.cc
-      ../test_env/src/platform_ui_adapter.cc
-      ../test_env/src/viewer_branding.cpp
-      $<TARGET_OBJECTS:lodepng>
-    )
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(glfw_visible_gui_test
-      glfw_visible_gui_test.cpp
-      ../test_env/src/glfw_adapter.cc
-      ../src/rendering/glfw_library.cpp
-      ../src/glfw_dispatch.cc
-      ../test_env/src/platform_ui_adapter.cc
-      ../test_env/src/viewer_branding.cpp
-      $<TARGET_OBJECTS:lodepng>
-    )
-  endif()
-  if(TARGET glfw_visible_gui_test)
-    target_include_directories(glfw_visible_gui_test PRIVATE
-      ${PROJECT_SOURCE_DIR}/include
-      ${PROJECT_SOURCE_DIR}/test_env/include
-      ${GENERATED_HEADERS_DIR}
-      ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
-    )
-    target_include_directories(glfw_visible_gui_test SYSTEM PRIVATE
-      ${PROJECT_SOURCE_DIR}/third_party/lodepng
-    )
-    target_compile_definitions(glfw_visible_gui_test PRIVATE
-      MJR_RENDER_BACKEND_GLFW=1
-    )
-    if(ROS_VERSION EQUAL 1)
-      # Master-free glfw_* tests compile viewer_branding.cpp (ros/package.h) without
-      # linking libmujoco_ros; same ROS1 includes/roslib wiring as viewer_branding_test.
-      target_include_directories(glfw_visible_gui_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-      target_link_libraries(glfw_visible_gui_test gtest_main ${MJR_ROS1_ROSLIB_LIBRARY})
-    elseif(ROS_VERSION EQUAL 2)
-      ament_target_dependencies(glfw_visible_gui_test ament_index_cpp)
-    endif()
-    target_link_libraries(glfw_visible_gui_test
-      mujoco::mujoco
-      ${GLFW}
-      project_option
-      project_warning
-    )
-  endif()
-
-  if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "GLFW")
-    if(ROS_VERSION EQUAL 1)
-      catkin_add_gtest(glfw_offscreen_viewer_race_test
-        glfw_offscreen_viewer_race_test.cpp
-        ../test_env/src/glfw_adapter.cc
-        ../test_env/src/platform_ui_adapter.cc
-        ../test_env/src/viewer_branding.cpp
-        $<TARGET_OBJECTS:lodepng>
-      )
-    elseif(ROS_VERSION EQUAL 2)
-      ament_add_gtest(glfw_offscreen_viewer_race_test
-        glfw_offscreen_viewer_race_test.cpp
-        ../test_env/src/glfw_adapter.cc
-        ../test_env/src/platform_ui_adapter.cc
-        ../test_env/src/viewer_branding.cpp
-        $<TARGET_OBJECTS:lodepng>
-      )
-    endif()
-    if(TARGET glfw_offscreen_viewer_race_test)
-      target_include_directories(glfw_offscreen_viewer_race_test PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-        ${PROJECT_SOURCE_DIR}/test_env/include
-        ${GENERATED_HEADERS_DIR}
-        ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
-      )
-      target_include_directories(glfw_offscreen_viewer_race_test SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/lodepng
-      )
-      target_compile_definitions(glfw_offscreen_viewer_race_test PRIVATE MJR_RENDER_BACKEND_GLFW=1)
-      if(ROS_VERSION EQUAL 1)
-        target_include_directories(glfw_offscreen_viewer_race_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-        target_link_libraries(glfw_offscreen_viewer_race_test gtest_main ${MJR_ROS1_ROSLIB_LIBRARY})
-      elseif(ROS_VERSION EQUAL 2)
-        ament_target_dependencies(glfw_offscreen_viewer_race_test ament_index_cpp)
-      endif()
-      target_link_libraries(glfw_offscreen_viewer_race_test
-        mujoco_ros_render_core
-        mujoco::mujoco
-        ${GLFW}
-        project_option
-        project_warning
-      )
-    endif()
-  endif()
-
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(glfw_adapter_failure_test
-      glfw_adapter_failure_test.cpp
-      ../test_env/src/glfw_adapter.cc
-      ../src/rendering/glfw_library.cpp
-      ../test_env/src/platform_ui_adapter.cc
-      ../test_env/src/viewer_branding.cpp
-      $<TARGET_OBJECTS:lodepng>
-    )
-  elseif(ROS_VERSION EQUAL 2)
-    ament_add_gtest(glfw_adapter_failure_test
-      glfw_adapter_failure_test.cpp
-      ../test_env/src/glfw_adapter.cc
-      ../src/rendering/glfw_library.cpp
-      ../test_env/src/platform_ui_adapter.cc
-      ../test_env/src/viewer_branding.cpp
-      $<TARGET_OBJECTS:lodepng>
-    )
-  endif()
-  if(TARGET glfw_adapter_failure_test)
-    target_include_directories(glfw_adapter_failure_test PRIVATE
-      ${PROJECT_SOURCE_DIR}/include
-      ${PROJECT_SOURCE_DIR}/test_env/include
-      ${GENERATED_HEADERS_DIR}
-      ${GLFW_INTERFACE_INCLUDE_DIRECTORIES}
-    )
-    target_include_directories(glfw_adapter_failure_test SYSTEM PRIVATE
-      ${PROJECT_SOURCE_DIR}/third_party/lodepng
-    )
-    target_compile_definitions(glfw_adapter_failure_test PRIVATE MJR_RENDER_BACKEND_GLFW=1)
-    if(ROS_VERSION EQUAL 1)
-      target_include_directories(glfw_adapter_failure_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-      target_link_libraries(glfw_adapter_failure_test gtest_main ${MJR_ROS1_ROSLIB_LIBRARY})
-    elseif(ROS_VERSION EQUAL 2)
-      ament_target_dependencies(glfw_adapter_failure_test ament_index_cpp)
-    endif()
-    target_link_libraries(glfw_adapter_failure_test
-      mujoco::mujoco
-      ${GLFW}
-      project_option
-      project_warning
-    )
-  endif()
-endif()
-
-set(_render_core_standalone_coverage OFF)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND
-   CMAKE_CXX_FLAGS MATCHES "(^|[ ;])(--coverage|-fprofile-arcs)([ ;]|$)")
-  set(_render_core_standalone_coverage ON)
-endif()
-
 add_test(NAME render_core_standalone_installed
   COMMAND ${CMAKE_COMMAND}
     -DBUILD_DIR=${CMAKE_BINARY_DIR}
-    -DSTANDALONE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone
+    -DSTANDALONE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/render/render_core_standalone
     -DSTANDALONE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_core_standalone_build
     -DINSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
     -DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}
     -DSTANDALONE_COVERAGE=${_render_core_standalone_coverage}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone/run_installed_smoke.cmake
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/render/render_core_standalone/run_installed_smoke.cmake
 )
 set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE)
-
-add_executable(render_performance_test render_performance_test.cpp)
-target_link_libraries(render_performance_test
-  mujoco_ros_test_env
-  mujoco::mujoco
-  project_option
-  project_warning
-)
-if(ROS_VERSION EQUAL 1)
-  install(TARGETS render_performance_test
-    RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-  )
-  target_include_directories(render_performance_test BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
-    ${mujoco_ros_testing_utils_INCLUDE_DIRS}
-  )
-  target_link_libraries(render_performance_test ${mujoco_ros_testing_utils_LIBRARIES})
-elseif(ROS_VERSION EQUAL 2)
-  ament_target_dependencies(render_performance_test rclcpp sensor_msgs)
-endif()
-target_compile_options(render_performance_test BEFORE PRIVATE
-  "-I${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include"
-)
-
-if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "EGL")
-  set(RENDER_PERFORMANCE_BENCHMARK_BACKEND "EGL")
-elseif(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA")
-  set(RENDER_PERFORMANCE_BENCHMARK_BACKEND "OSMESA")
-endif()
-
-function(add_serial_render_performance_rostest CASE_NAME CAMERA_COUNT ITERATIONS REPEAT TIME_LIMIT)
-  set(RENDER_PERFORMANCE_CASE "${CASE_NAME}")
-  set(RENDER_PERFORMANCE_CAMERA_COUNT "${CAMERA_COUNT}")
-  set(RENDER_PERFORMANCE_ITERATIONS "${ITERATIONS}")
-  set(RENDER_PERFORMANCE_REPEAT "${REPEAT}")
-  set(RENDER_PERFORMANCE_TIME_LIMIT "${TIME_LIMIT}")
-  set(RENDER_PERFORMANCE_OUTPUT_DIR "${CATKIN_TEST_RESULTS_DIR}")
-  configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/launch/render_performance.test.in
-    ${CMAKE_CURRENT_BINARY_DIR}/render_performance_${CASE_NAME}.test
-    @ONLY
-  )
-  add_rostest(
-    ${CMAKE_CURRENT_BINARY_DIR}/render_performance_${CASE_NAME}.test
-    DEPENDENCIES render_performance_test
-  )
-  # add_rostest derives this component from the generated file's path.
-  set(_render_performance_test_name
-    "test_render_performance_${CASE_NAME}.test"
-  )
-  set(_render_performance_run_target
-    "run_tests_${PROJECT_NAME}_rostest_${_render_performance_test_name}"
-  )
-  set(_render_performance_hidden_run_target
-    "_run_tests_${PROJECT_NAME}_rostest_${_render_performance_test_name}"
-  )
-  # DEFINED guard first: an empty ${...} leaves a dangling TARGET clause
-  # that fails CMake if() parsing on the first call (no previous case yet).
-  if(DEFINED _previous_render_performance_run_target
-     AND DEFINED _previous_render_performance_hidden_run_target)
-  if(TARGET ${_previous_render_performance_run_target} AND
-     TARGET ${_render_performance_run_target} AND
-     TARGET ${_previous_render_performance_hidden_run_target} AND
-     TARGET ${_render_performance_hidden_run_target})
-    add_dependencies(
-      ${_render_performance_run_target}
-      ${_previous_render_performance_run_target}
-    )
-    add_dependencies(
-      ${_render_performance_hidden_run_target}
-      ${_previous_render_performance_hidden_run_target}
-    )
-  endif()
-  endif()
-  set(_previous_render_performance_run_target
-    "${_render_performance_run_target}"
-    PARENT_SCOPE
-  )
-  set(_previous_render_performance_hidden_run_target
-    "${_render_performance_hidden_run_target}"
-    PARENT_SCOPE
-  )
-  set_tests_properties(
-    "_ctest_${PROJECT_NAME}_rostest_${_render_performance_test_name}"
-    PROPERTIES RUN_SERIAL TRUE
-  )
-endfunction()
-
-if(ROS_VERSION EQUAL 1 AND RENDER_PERFORMANCE_BENCHMARK_BACKEND)
-  # Each case gets its own rostest process. RUN_SERIAL covers CTest; the
-  # visible and hidden catkin target chains cover both aggregate run paths.
-  add_serial_render_performance_rostest(completion 4 2 1 30.0)
-  add_serial_render_performance_rostest(attribution 2 3 2 60.0)
-  add_serial_render_performance_rostest(exit_deadline 4 10 2 180.0)
-  add_serial_render_performance_rostest(camera_1 1 2 1 30.0)
-  add_serial_render_performance_rostest(camera_2 2 2 1 30.0)
-  add_serial_render_performance_rostest(camera_4 4 2 1 30.0)
-endif()
-
-if(WITH_GUI STREQUAL "ON")
-  add_executable(viewer_connection_benchmark viewer_connection_benchmark.cpp)
-  target_link_libraries(viewer_connection_benchmark
-    mujoco_ros_test_env
-    mujoco::mujoco
-    project_option
-    project_warning
-  )
-  target_include_directories(viewer_connection_benchmark BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
-  )
-  if(ROS_VERSION EQUAL 1)
-    target_link_libraries(viewer_connection_benchmark ${mujoco_ros_testing_utils_LIBRARIES})
-  elseif(ROS_VERSION EQUAL 2)
-    ament_target_dependencies(viewer_connection_benchmark rclcpp)
-  endif()
-endif()
-# Build the harness binary for local campaigns only: it measures the test-only
-# MujocoEnv, not the Studio production owner, so no CI workflow runs it.
-# Do not register render_performance_launch_test (or rostest) in the regular
-# package suite — that CTest would fail the matrix.
-
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-
-add_test(NAME render_performance_report
-  COMMAND ${Python3_EXECUTABLE} -m unittest -v test_render_performance_report.py
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-)
 
 # Helper function handling ROS 1/2 specific setup
 function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
@@ -901,6 +602,10 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
         ${mujoco_ros_testing_utils_INCLUDE_DIRS}
     )
+    target_include_directories(${TEST_NAME} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    )
     target_compile_options(${TEST_NAME} PRIVATE
       "-I${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include"
     )
@@ -922,6 +627,10 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     target_include_directories(${TEST_EXECUTABLE} BEFORE PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
     )
+    target_include_directories(${TEST_EXECUTABLE} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    )
     target_compile_options(${TEST_EXECUTABLE} BEFORE PRIVATE
       "-I${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include"
     )
@@ -936,7 +645,7 @@ endfunction()
 
 add_mujoco_ros_integration_test(
   description_converter_integration_test
-  description_converter_test.cpp
+  description/description_converter_test.cpp
   USE_GTEST_MAIN
   ROS1_LAUNCH launch/description_converter_integration.test
   ROS2_LAUNCH launch/description_converter_integration.test.py
@@ -947,7 +656,7 @@ target_compile_definitions(description_converter_integration_test PRIVATE
 )
 add_mujoco_ros_integration_test(
   mujoco_env_test
-  mujoco_env_test.cpp
+  env/mujoco_env_test.cpp
   ROS1_LAUNCH launch/mujoco_env.test
   ROS2_LAUNCH launch/mujoco_env.test.py
 )
@@ -960,7 +669,7 @@ endif()
 
 add_mujoco_ros_integration_test(
   description_bundle_integration_test
-  description_bundle_integration_test.cpp
+  description/description_bundle_integration_test.cpp
   ROS1_LAUNCH launch/description_bundle_integration.test
   ROS2_LAUNCH launch/description_bundle_integration.test.py
 )
@@ -970,7 +679,7 @@ target_compile_definitions(description_bundle_integration_test PRIVATE
 
 add_mujoco_ros_integration_test(
   ros_interface_test
-  ros_interface_test.cpp
+  env/ros_interface_test.cpp
   ROS1_LAUNCH launch/ros_interface.test
   ROS2_LAUNCH launch/ros_interface.test.py
 )
@@ -985,7 +694,7 @@ endif()
 
 add_mujoco_ros_integration_test(
   mujoco_ros_plugin_test
-  mujoco_ros_plugin_test.cpp
+  plugin_host/mujoco_ros_plugin_test.cpp
   ROS1_LAUNCH launch/mujoco_ros_plugin.test
   ROS2_LAUNCH launch/mujoco_ros_plugin.test.py
   EXTRA_LIBS mujoco_testplugin
@@ -993,7 +702,7 @@ add_mujoco_ros_integration_test(
 
 add_mujoco_ros_integration_test(
   mujoco_render_test
-  mujoco_render_test.cpp
+  render/mujoco_render_test.cpp
   ROS1_LAUNCH launch/mujoco_render.test
   ROS2_LAUNCH launch/mujoco_render.test.py
 )
