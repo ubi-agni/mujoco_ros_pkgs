@@ -47,7 +47,11 @@ def _launch_setup(context, *args, **kwargs):
         'realtime': LaunchConfiguration('realtime'),
         'num_mj_threads': LaunchConfiguration('mujoco_threads'),
         'log_level': log_level,
+        'web_viewer.enable': LaunchConfiguration('web_viewer'),
     }
+    web_viewer_port = LaunchConfiguration('web_viewer_port').perform(context)
+    if web_viewer_port:
+        params['web_viewer.port'] = int(web_viewer_port)
 
     # Description bundle — only set keys the user actually passed.
     _maybe_set(params, 'urdf.source', LaunchConfiguration('urdf_source').perform(context))
@@ -270,6 +274,17 @@ def generate_launch_description():
                 default_value='',
                 description="Optional. 'true'/'false' for description.convert_ascii_stl "
                 '(ASCII STL → temp binary cache). Empty = false (OBJ fallback).',
+            ),
+            DeclareLaunchArgument(
+                'web_viewer',
+                default_value='false',
+                description='Whether to serve the browser viewer. Bind address and client '
+                'directories are node parameters (web_viewer.*).',
+            ),
+            DeclareLaunchArgument(
+                'web_viewer_port',
+                default_value='',
+                description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port.",
             ),
             DeclareLaunchArgument('use_sim_time'),
             SetEnvironmentVariable(

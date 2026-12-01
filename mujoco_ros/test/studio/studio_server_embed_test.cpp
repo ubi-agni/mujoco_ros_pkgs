@@ -3,7 +3,12 @@
 // the web viewer enabled, against fixture client files and loopback browsers.
 
 #include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/ros_version.hpp>
 #include <mujoco_ros/studio/studio_server.hpp>
+#if MJR_ROS_VERSION == ROS_2
+#include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <rclcpp/rclcpp.hpp>
+#endif
 
 #include "middleware_fakes.hpp"
 #include "web_test_client.hpp"
@@ -210,6 +215,11 @@ protected:
 			quit_.store(true);
 			worker_.join();
 		}
+#if MJR_ROS_VERSION == ROS_2
+		if (rclcpp::ok()) {
+			rclcpp::shutdown();
+		}
+#endif
 		std::filesystem::remove_all(root_);
 	}
 
@@ -408,5 +418,43 @@ TEST_F(StudioServerWebViewer, ListenerFailureAbortsStartupWhenEnabled)
 	EXPECT_NE(exited_.get(), 0);
 	EXPECT_FALSE(ready_.load());
 }
+
+#if MJR_ROS_VERSION == ROS_2
+// The production entrypoint: parameters in, a listening viewer out. Port 0 must come back as the bound port.
+TEST_F(StudioServerWebViewer, RosEntrypointStartsConfiguredViewer)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	node_options.append_parameter_override("unpause", true);
+	node_options.append_parameter_override("web_viewer.enable", true);
+	node_options.append_parameter_override("web_viewer.port", 0);
+	node_options.append_parameter_override("web_viewer.dist_dir", web_.dist_dir);
+	node_options.append_parameter_override("web_viewer.assets_dir", web_.assets_dir);
+	auto node     = std::make_shared<rclcpp::Node>("web_entrypoint_test", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+
+	mujoco_ros::studio::RosStudioEmbedding embedding;
+	embedding.quit_requested = [this] { return quit_.load(); };
+	embedding.on_ready       = [this](StudioServerHandle &h, mujoco_ros::SensorHub &) {
+      web_port_.store(h.WebViewerPort());
+      ready_.store(true);
+	};
+	std::packaged_task<int()> task(
+	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	exited_ = task.get_future();
+	worker_ = std::thread(std::move(task));
+
+	EXPECT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
+	ASSERT_TRUE(ready_.load()) << "the server never reported ready";
+	EXPECT_GT(web_port_.load(), 0);
+	EXPECT_EQ(Quit(), 0);
+}
+#endif
 
 } // namespace

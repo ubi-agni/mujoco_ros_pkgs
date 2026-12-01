@@ -36,6 +36,9 @@
   <arg name="srdf_topic"           default="" description="Topic publishing SRDF as a latched std_msgs/String when srdf_source:=topic. Server defaults to robot_description_semantic if unset." />
   <arg name="convert_ascii_stl"    default="" description="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
 
+  <arg name="web_viewer"           default="false" description="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer.*)." />
+  <arg name="web_viewer_port"      default=""      description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
+
   <arg name="use_sim_time" />
 
   <let unless="$(var verbose)" name="log_level" value="info" />
@@ -51,37 +54,74 @@
   <let if="$(eval '\'$(var debug)\' != \'true\' and \'$(var debug_server)\' != \'true\' and \'$(var valgrind)\' != \'true\'')"
        name="launch_prefix" value="" />
 
+  <let name="server_args" value="--admin-hash $(var admin_hash) --ros-args --log-level mujoco_server:=$(var log_level) --log-level mujoco_ros_plugin_loader:=$(var log_level) --log-level Viewer:=$(var log_level)" />
+
   <set_env name="RCUTILS_CONSOLE_OUTPUT_FORMAT" value="[{severity}] [{time}] [{name}] [{function_name}]: {message}"/>
   <set_env name="RCUTILS_COLORIZED_OUTPUT" value="1"/>
   <set_env if="$(eval '\'$(var debug)\' != \'true\' and \'$(var debug_server)\' != \'true\' and \'$(var valgrind)\' != \'true\' and \'$(var profile)\' == \'true\'')"
            name="CPUPROFILE" value="/tmp/profile.out" />
 
-  <node pkg="mujoco_ros" exec="mujoco_server" output="screen"
-        launch-prefix="$(var launch_prefix)"
-        args="--admin-hash $(var admin_hash) --ros-args --log-level mujoco_server:=$(var log_level) --log-level mujoco_ros_plugin_loader:=$(var log_level) --log-level Viewer:=$(var log_level)">
-    <param name="use_sim_time"         value="$(var use_sim_time)"/>
-    <param name="ns"                   value="$(var ns)" />
-    <param name="unpause"              value="$(var unpause)" />
-    <param name="headless"             value="$(var headless)" />
-    <param name="render_offscreen"     value="$(var render_offscreen)" />
-    <param name="no_render"            value="$(var no_render)" />
-    <param name="num_steps"            value="$(var num_sim_steps)" />
-    <param name="eval_mode"            value="$(var eval_mode)" />
-    <param name="sim_time_rewind"      value="$(var sim_time_rewind)" />
-    <param name="modelfile"            value="$(var modelfile)" />
-    <param name="wait_for_xml"         value="$(var wait_for_xml)" />
-    <param name="realtime"             value="$(var realtime)" />
-    <param name="num_mj_threads"       value="$(var mujoco_threads)" />
-    <!-- Empty strings treated as unset by parameter_interface (ROS 2 param has no if=). -->
-    <param name="urdf.source"          value="$(var urdf_source)" />
-    <param name="urdf.path"            value="$(var urdf_path)" />
-    <param name="urdf.topic"           value="$(var urdf_topic)" />
-    <param name="srdf.source"          value="$(var srdf_source)" />
-    <param name="srdf.path"            value="$(var srdf_path)" />
-    <param name="srdf.topic"           value="$(var srdf_topic)" />
-    <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
-    <param from="$(var initial_joint_states)" />
-    <param from="$(var mujoco_plugin_config)" />
-  </node>
+  <!-- ROS 2 launch params have no if=, so the port override needs its own node entry to stay typed int. -->
+  <group if="$(eval '\'$(var web_viewer_port)\' == \'\'')">
+    <node pkg="mujoco_ros" exec="mujoco_server" output="screen"
+          launch-prefix="$(var launch_prefix)"
+          args="$(var server_args)">
+      <param name="use_sim_time"         value="$(var use_sim_time)"/>
+      <param name="ns"                   value="$(var ns)" />
+      <param name="unpause"              value="$(var unpause)" />
+      <param name="headless"             value="$(var headless)" />
+      <param name="render_offscreen"     value="$(var render_offscreen)" />
+      <param name="no_render"            value="$(var no_render)" />
+      <param name="num_steps"            value="$(var num_sim_steps)" />
+      <param name="eval_mode"            value="$(var eval_mode)" />
+      <param name="sim_time_rewind"      value="$(var sim_time_rewind)" />
+      <param name="modelfile"            value="$(var modelfile)" />
+      <param name="wait_for_xml"         value="$(var wait_for_xml)" />
+      <param name="realtime"             value="$(var realtime)" />
+      <param name="num_mj_threads"       value="$(var mujoco_threads)" />
+      <param name="web_viewer.enable"    value="$(var web_viewer)" />
+      <!-- Empty strings treated as unset by parameter_interface (ROS 2 param has no if=). -->
+      <param name="urdf.source"          value="$(var urdf_source)" />
+      <param name="urdf.path"            value="$(var urdf_path)" />
+      <param name="urdf.topic"           value="$(var urdf_topic)" />
+      <param name="srdf.source"          value="$(var srdf_source)" />
+      <param name="srdf.path"            value="$(var srdf_path)" />
+      <param name="srdf.topic"           value="$(var srdf_topic)" />
+      <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
+      <param from="$(var initial_joint_states)" />
+      <param from="$(var mujoco_plugin_config)" />
+    </node>
+  </group>
+  <group unless="$(eval '\'$(var web_viewer_port)\' == \'\'')">
+    <node pkg="mujoco_ros" exec="mujoco_server" output="screen"
+          launch-prefix="$(var launch_prefix)"
+          args="$(var server_args)">
+      <param name="use_sim_time"         value="$(var use_sim_time)"/>
+      <param name="ns"                   value="$(var ns)" />
+      <param name="unpause"              value="$(var unpause)" />
+      <param name="headless"             value="$(var headless)" />
+      <param name="render_offscreen"     value="$(var render_offscreen)" />
+      <param name="no_render"            value="$(var no_render)" />
+      <param name="num_steps"            value="$(var num_sim_steps)" />
+      <param name="eval_mode"            value="$(var eval_mode)" />
+      <param name="sim_time_rewind"      value="$(var sim_time_rewind)" />
+      <param name="modelfile"            value="$(var modelfile)" />
+      <param name="wait_for_xml"         value="$(var wait_for_xml)" />
+      <param name="realtime"             value="$(var realtime)" />
+      <param name="num_mj_threads"       value="$(var mujoco_threads)" />
+      <param name="web_viewer.enable"    value="$(var web_viewer)" />
+      <param name="web_viewer.port"      value="$(var web_viewer_port)" type="int" />
+      <!-- Empty strings treated as unset by parameter_interface (ROS 2 param has no if=). -->
+      <param name="urdf.source"          value="$(var urdf_source)" />
+      <param name="urdf.path"            value="$(var urdf_path)" />
+      <param name="urdf.topic"           value="$(var urdf_topic)" />
+      <param name="srdf.source"          value="$(var srdf_source)" />
+      <param name="srdf.path"            value="$(var srdf_path)" />
+      <param name="srdf.topic"           value="$(var srdf_topic)" />
+      <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
+      <param from="$(var initial_joint_states)" />
+      <param from="$(var mujoco_plugin_config)" />
+    </node>
+  </group>
 
 </launch>

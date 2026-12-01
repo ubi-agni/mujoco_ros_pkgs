@@ -5,6 +5,8 @@
 #include <mujoco_ros/offscreen_camera_publisher.hpp>
 #include <mujoco_ros/util.hpp>
 
+#include "web_viewer_params.hpp"
+
 #if MJR_ROS_VERSION == ROS_1
 #include <mujoco_ros/ros_one/camera_stream_sink.hpp>
 #include <mujoco_ros/ros_one/middleware_ports.hpp>
@@ -19,7 +21,13 @@
 #include <rosgraph_msgs/msg/clock.hpp>
 #endif
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstring>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -55,6 +63,7 @@ struct ServerParams
 	std::optional<double> realtime;
 	std::string modelfile;
 	std::map<std::string, std::string> bundle;
+	web::WebViewerOptions web_viewer;
 	// Configured features the Studio host cannot honor yet.
 	bool has_initial_state = false;
 };
@@ -80,6 +89,33 @@ void RejectUnsupported(const ServerParams &params)
 	         "set/get_geom_properties, set/get_gravity, set/get_eq_constraint_parameters, get_sim_info, "
 	         "get_plugin_stats, set_rt_factor, load_initial_joint_states and get_loading_request_state are "
 	         "absent. Calls to them will block or fail; drive the simulation from the Studio UI instead.");
+}
+
+constexpr int kMaxPort = 65535;
+
+void CheckPort(std::int64_t port)
+{
+	if (port < 0 || port > kMaxPort) {
+		throw std::runtime_error("web_viewer.port must be in [0, " + std::to_string(kMaxPort) + "], got " +
+		                         std::to_string(port));
+	}
+}
+
+// Logged once the listener is bound, so port 0 reports the port the OS chose.
+void LogWebViewerUrl(StudioServerOptions &options)
+{
+	if (!options.web_viewer || !options.web_viewer->enable) {
+		return;
+	}
+	const std::string bind_address = options.web_viewer->bind_address;
+	auto next                      = std::move(options.on_ready);
+	options.on_ready               = [bind_address, next = std::move(next)](StudioServerHandle &handle) {
+      MJR_INFO("Web viewer ready: open %s in a browser to watch the simulation",
+               WebViewerUrl(bind_address, handle.WebViewerPort()).c_str());
+      if (next) {
+         next(handle);
+      }
+	};
 }
 
 bool PublishesCameras(const ServerParams &params)
@@ -129,14 +165,16 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 {
 	StudioServerOptions options;
 	// Studio still needs a display in its headless mode; it only hides the window.
-	options.gfx_mode        = params.headless || params.no_render ? "opengl_headless" : "";
-	options.modelfile       = params.modelfile;
-	options.bundle          = TryParseDescriptionBundleFromMap(params.bundle);
-	options.start_paused    = !params.unpause;
-	options.eval_mode       = params.eval_mode;
-	options.admin_hash      = admin_hash;
-	options.sim_time_rewind = params.sim_time_rewind;
-	options.log_debug       = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
+	options.gfx_mode              = params.headless || params.no_render ? "opengl_headless" : "";
+	options.modelfile             = params.modelfile;
+	options.bundle                = TryParseDescriptionBundleFromMap(params.bundle);
+	options.start_paused          = !params.unpause;
+	options.eval_mode             = params.eval_mode;
+	options.admin_hash            = admin_hash;
+	options.sim_time_rewind       = params.sim_time_rewind;
+	options.web_viewer            = params.web_viewer;
+	options.log_debug             = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
+	options.web_viewer->log_debug = options.log_debug;
 	return options;
 }
 
@@ -172,6 +210,44 @@ private:
 	ros::Publisher pub_;
 };
 
+// nh.param would keep the default for a mistyped value and hide the configured listener.
+template <typename T>
+void ReadStrict(const ros::NodeHandle &nh, const std::string &key, T &value)
+{
+	if (nh.hasParam(key) && !nh.getParam(key, value)) {
+		throw std::runtime_error(key + " has the wrong type");
+	}
+}
+
+// getParam(int&) rounds a double (8080.7 becomes 8081) and reports success, so the XmlRpc type is checked.
+void ReadStrict(const ros::NodeHandle &nh, const std::string &key, int &value)
+{
+	if (!nh.hasParam(key)) {
+		return;
+	}
+	XmlRpc::XmlRpcValue raw;
+	if (!nh.getParam(key, raw) || raw.getType() != XmlRpc::XmlRpcValue::TypeInt) {
+		throw std::runtime_error(key + " has the wrong type");
+	}
+	value = static_cast<int>(raw);
+}
+
+} // namespace
+
+web::WebViewerOptions ReadWebViewerOptions(const ros::NodeHandle &nh)
+{
+	web::WebViewerOptions web;
+	ReadStrict(nh, "web_viewer/enable", web.enable);
+	ReadStrict(nh, "web_viewer/bind_address", web.bind_address);
+	ReadStrict(nh, "web_viewer/port", web.port);
+	CheckPort(web.port);
+	ReadStrict(nh, "web_viewer/dist_dir", web.dist_dir);
+	ReadStrict(nh, "web_viewer/assets_dir", web.assets_dir);
+	return web;
+}
+
+namespace {
+
 ServerParams ReadParams(const ros::NodeHandle &nh)
 {
 	ServerParams p;
@@ -200,6 +276,7 @@ ServerParams ReadParams(const ros::NodeHandle &nh)
 			p.bundle[canonical] = value;
 		}
 	}
+	p.web_viewer = ReadWebViewerOptions(nh);
 	p.has_initial_state =
 	    nh.hasParam("initial_joint_positions/joint_map") || nh.hasParam("initial_joint_velocities/joint_map");
 	return p;
@@ -226,6 +303,7 @@ int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
+	LogWebViewerUrl(options);
 	return RunStudioServer(options);
 }
 
@@ -261,6 +339,24 @@ void ReadParam(const rclcpp::Node &node, const std::string &key, T &value)
 	}
 }
 
+} // namespace
+
+web::WebViewerOptions ReadWebViewerOptions(const rclcpp::Node &node)
+{
+	web::WebViewerOptions web;
+	ReadParam(node, "web_viewer.enable", web.enable);
+	ReadParam(node, "web_viewer.bind_address", web.bind_address);
+	std::int64_t port = web.port;
+	ReadParam(node, "web_viewer.port", port);
+	CheckPort(port);
+	web.port = static_cast<int>(port);
+	ReadParam(node, "web_viewer.dist_dir", web.dist_dir);
+	ReadParam(node, "web_viewer.assets_dir", web.assets_dir);
+	return web;
+}
+
+namespace {
+
 ServerParams ReadParams(const rclcpp::Node &node)
 {
 	ServerParams p;
@@ -287,6 +383,7 @@ ServerParams ReadParams(const rclcpp::Node &node)
 			p.bundle[key] = value;
 		}
 	}
+	p.web_viewer        = ReadWebViewerOptions(node);
 	p.has_initial_state = !node.list_parameters({ "initial_joint_states", "initial_joint_velocities" }, 0).names.empty();
 	return p;
 }
@@ -313,9 +410,26 @@ int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_pt
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
+	LogWebViewerUrl(options);
 	return RunStudioServer(options);
 }
 
 #endif
+
+std::string WebViewerUrl(const std::string &bind_address, int port)
+{
+	std::string host = bind_address;
+	if (bind_address == "0.0.0.0" || bind_address == "::") {
+		char name[HOST_NAME_MAX + 1] = {};
+		if (gethostname(name, sizeof(name) - 1) != 0) {
+			throw std::runtime_error(std::string("cannot read the hostname for the web viewer address: ") +
+			                         std::strerror(errno));
+		}
+		host = name;
+	} else if (bind_address.find(':') != std::string::npos) {
+		host = "[" + bind_address + "]";
+	}
+	return "http://" + host + ":" + std::to_string(port) + "/";
+}
 
 } // namespace mujoco_ros::studio

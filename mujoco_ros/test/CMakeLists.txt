@@ -613,6 +613,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_server_embed_test)
   target_include_directories(studio_server_embed_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/studio
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
     ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
     ${MUJOCO_DIR}/include
@@ -622,6 +623,19 @@ if(TARGET studio_server_embed_test)
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
   )
   target_link_libraries(studio_server_embed_test mujoco_ros_studio Boost::headers ZLIB::ZLIB project_option)
+endif()
+
+# Reads the web viewer parameters through the flavor's real parameter reader. ROS 1 needs a master for parameters.
+if(ROS_VERSION EQUAL 1)
+  add_rostest_gtest(web_params_test launch/web_params_test.test studio/web_params_test.cpp)
+  target_link_libraries(web_params_test gtest_main ${catkin_LIBRARIES})
+  target_include_directories(web_params_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(web_params_test studio/web_params_test.cpp TIMEOUT 60)
+endif()
+if(TARGET web_params_test)
+  target_include_directories(web_params_test PRIVATE ${PROJECT_SOURCE_DIR}/src/studio)
+  target_link_libraries(web_params_test mujoco_ros_studio project_option)
 endif()
 
 if(ROS_VERSION EQUAL 1)

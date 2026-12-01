@@ -35,6 +35,9 @@
   <arg name="srdf_topic"           default="" doc="Topic publishing SRDF as a latched std_msgs/String when srdf_source:=topic. Server defaults to robot_description_semantic if unset." />
   <arg name="convert_ascii_stl"    default="" doc="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
 
+  <arg name="web_viewer"           default="false" doc="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer/*)." />
+  <arg name="web_viewer_port"      default=""      doc="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
+
   <arg name="use_sim_time" />
 
   <arg if="$(eval arg('debug') and not arg('debug_server'))" name="launch_prefix" value="gdb --args" />
@@ -66,6 +69,8 @@
     <param name="wait_for_xml"         value="$(arg wait_for_xml)" />
     <param name="realtime"             value="$(arg realtime)" />
     <param name="num_mj_threads"       value="$(arg mujoco_threads)" />
+    <param name="web_viewer/enable"    value="$(arg web_viewer)" />
+    <param if="$(eval arg('web_viewer_port') != '')" name="web_viewer/port" value="$(arg web_viewer_port)" type="int" />
     <param if="$(eval arg('urdf_source') != '')" name="urdf/source" value="$(arg urdf_source)" />
     <param if="$(eval arg('urdf_path') != '')" name="urdf/path" value="$(arg urdf_path)" />
     <param if="$(eval arg('urdf_topic') != '')" name="urdf/topic" value="$(arg urdf_topic)" />
