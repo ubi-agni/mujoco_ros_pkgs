@@ -29,6 +29,16 @@ target_include_directories(mujoco_ros_web_model_store PUBLIC
 )
 target_link_libraries(mujoco_ros_web_model_store PUBLIC ZLIB::ZLIB PRIVATE project_option project_warning)
 
+# Browser sessions of the web viewer: roster, /state flow control, UI slot and ViewerRegistry hooks.
+add_library(mujoco_ros_web_session OBJECT
+  studio/web/session_table.cpp
+)
+set_property(TARGET mujoco_ros_web_session PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_include_directories(mujoco_ros_web_session PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+)
+target_link_libraries(mujoco_ros_web_session PRIVATE project_option project_warning)
+
 # Simulation Middleware Core: internal library (object files folded into mujoco_ros).
 add_library(mujoco_ros_middleware OBJECT
   middleware/middleware_core.cpp
