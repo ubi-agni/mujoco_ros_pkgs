@@ -104,6 +104,15 @@ For a headless server with no GUI or offscreen rendering:
 
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true no_render:=true
 
+Optional browser viewer
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Install ``mujoco-studio==4.0.1`` and ``mujoco-studio-wasm==4.0.1``, then launch
+with ``web_viewer:=true``. Open the address from the ``Web viewer ready`` log
+line. Pass ``web_viewer_port:=<port>`` to pick the port (``0`` chooses a free
+one). Browsers stay Passive in this release. Full steps:
+:doc:`/ros_api/mujoco_server_options/mujoco_server_options`.
+
 .. warning::
 
    Resetting or reloading a simulation resets simulated time to zero. Until https://github.com/ros/actionlib/pull/203 is available in your ROS installation, action servers can ignore goals until simulated time catches up to the previous value. Build the patched actionlib branch in workspaces that depend heavily on actions.

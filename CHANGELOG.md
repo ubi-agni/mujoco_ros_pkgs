@@ -8,8 +8,10 @@
 * [minor] Plugins submit name-keyed compiled-`mjModel` DOF/actuator edit batches via `ServerContext::SubmitModelEditBatch`; Core applies them on the physics thread between steps (including while paused) (feat/mujoco-4)
 * [minor] `MUJOCO_FILAMENT_FEATURE_LEVEL` override (`0..3`, unset/empty = max supported tier) and verbose Studio diagnostic breadcrumbs (feat/mujoco-4)
 * [minor] Opt-in `sim_time_rewind` launch policy (default `false`: reset/reload keeps sim time monotonic) (feat/mujoco-4)
+* [minor] Opt-in web viewer: the Studio host serves the stock MuJoCo Studio browser client (`web_viewer.enable`, default off; `bind_address` default `127.0.0.1`, `port` default `8080`, `dist_dir` and `assets_dir` overrides). Launch args `web_viewer` / `web_viewer_port` map to enable and port. Once bound, the server logs `Web viewer ready: open <url> in a browser to watch the simulation` (wildcard binds use the machine hostname). It needs pip `mujoco-studio==4.0.1` and `mujoco-studio-wasm==4.0.1` and fails startup on another host MuJoCo version. Browsers are always Passive; one browser holds the UI slot, the others view only. WebSocket upgrades from another origin get HTTP 403, and HTTP responses carry no CORS grant. Builds need Boost (Beast) and zlib (feat/mujoco-4)
 
 ### Changed
+* [major] Passive viewers, native included, can no longer unload the model, quit, change threads, write the keyframe index, open file dialogs, save the Studio config, or single-step while paused; pause, resume and speed stay available (feat/mujoco-4)
 * [major] Bump MuJoCo dependency pin to `4.0.1` across CMake, Docker, CI, and docs (feat/mujoco-4)
 * [major] Python `MujocoEnv` attaches in-process to a Studio-owned host (`BUILD_PYTHON_BINDINGS=ON` requires Python >= 3.11 / MuJoCo 4.0.1; Studio builds across every `mujoco_ros` CI leg with pre-seeded Filament) (feat/mujoco-4)
 * [minor] Demote legacy C++ `MujocoEnv` to test-only `mujoco_ros_test_env`; run host offscreen submits with one in-flight render turn (feat/mujoco-4)

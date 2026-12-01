@@ -133,6 +133,142 @@ Example (ASCII STL convert on)::
 ``initial_joint_states``
   YAML file loaded into the server namespace. Defaults to ``$(find mujoco_ros)/config/initial_joint_states.yaml``.
 
+Web Viewer
+----------
+
+The server can serve the stock MuJoCo Studio browser client from inside the
+Studio host. It is off by default: a disabled listener binds no port and runs
+no probe. It is configured with private parameters of the server node, read
+once at startup. The launch files expose the two you need most as launch
+arguments, ``web_viewer`` and ``web_viewer_port``.
+
+``web_viewer/enable`` (ROS 2: ``web_viewer.enable``)
+  Starts the listener when ``true``. Defaults to ``false``.
+
+``web_viewer/bind_address`` (ROS 2: ``web_viewer.bind_address``)
+  IPv4 or IPv6 address to listen on. Defaults to ``127.0.0.1`` (loopback only).
+  A non-loopback address logs a warning, because the viewer has no
+  authentication.
+
+``web_viewer/port`` (ROS 2: ``web_viewer.port``)
+  TCP port in ``[0, 65535]``. Defaults to ``8080``. ``0`` picks a free port.
+  Once bound, the server logs the address to open, for example
+  ``Web viewer ready: open http://127.0.0.1:8080/ in a browser to watch the simulation``.
+  A wildcard bind address (``0.0.0.0`` or ``::``) cannot be opened as such, so
+  the logged address uses the hostname of the machine instead.
+
+``web_viewer/dist_dir`` (ROS 2: ``web_viewer.dist_dir``)
+  Directory with the browser client (``index.html``, ``web_client.wasm``),
+  served at ``/``. Defaults to the one from the pip package
+  ``mujoco-studio-wasm``.
+
+``web_viewer/assets_dir`` (ROS 2: ``web_viewer.assets_dir``)
+  Directory with the Studio fonts, materials and image-based lighting that the
+  client fetches from ``/assets/``. Defaults to the ``assets`` directory of the
+  pip package ``mujoco-studio``.
+
+A parameter of the wrong type or a port outside the range stops the server at
+startup.
+
+Enable it
+^^^^^^^^^
+
+1. Install the client files. Both packages must be exactly ``4.0.1``, the
+   version the server is built against:
+
+   .. code-block:: bash
+
+      pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1
+
+   The client files come from ``mujoco-studio-wasm``. The browser assets come
+   from ``mujoco-studio``. The server runs ``python3`` from ``PATH`` once at
+   startup to find them. If you set both directory parameters, it runs no
+   probe.
+
+2. Start the server with the viewer enabled. With the launch files, pass
+   ``web_viewer:=true``. Add ``web_viewer_port:=<port>`` to change the port
+   (empty keeps the default, ``0`` picks a free one):
+
+   .. code-block:: bash
+
+      roslaunch mujoco_ros launch_server.launch use_sim_time:=false web_viewer:=true         # ROS 1
+      ros2 launch mujoco_ros launch_server.launch.xml use_sim_time:=false web_viewer:=true   # ROS 2
+
+   Without the launch files, set the parameter on the ``mujoco_server`` node.
+   On ROS 1, add it to your launch file:
+
+   .. code-block:: xml
+
+      <param name="web_viewer/enable" value="true" />
+
+   On ROS 2:
+
+   .. code-block:: bash
+
+      ros2 run mujoco_ros mujoco_server --ros-args -p web_viewer.enable:=true
+
+3. Open the address from the ``Web viewer ready`` log line in a browser.
+
+Startup fails if the client files are missing or are another version, if the
+port is busy, or if the host MuJoCo library is not ``4.0.1`` (the version the
+browser client embeds). An error in the web viewer while serving ends the
+server with that error. Building the server needs Boost (Beast) and zlib.
+
+What a browser can do
+^^^^^^^^^^^^^^^^^^^^^
+
+Browsers are always **Passive** viewers. They never take the Active role, and
+the Active slot of the native viewer is unaffected.
+
+* Every browser sees the simulation. Up to eight browsers can watch next to
+  the one that holds the UI.
+* One browser holds the UI slot and sees Studio's UI. Other browsers view only.
+  When the holder leaves, the slot is vacant. A viewing browser can then
+  request it with the **Request control** button, which is granted only while
+  the slot is vacant. **Steal control** does nothing: the server ignores it.
+  The **Take control** button in the holder's UI is always rejected, because
+  browsers are Passive and never become Active.
+* The UI holder can pause, resume and change the speed, and use its own camera
+  and display settings.
+* Passive viewers (the native window too) can no longer unload the model,
+  change the thread count, write the keyframe index, open file dialogs, save
+  the Studio config, or single-step while paused. Quit is host-only: a browser
+  never quits the server.
+* The browser UI hides the SpecEditor, GuiPlugin windows, file dialogs,
+  picture-in-picture, screenshot and print, and the graphics mode menu.
+* Dropping a model on the page is refused.
+
+Network exposure
+^^^^^^^^^^^^^^^^
+
+The listener has no authentication. Keep it on loopback and reach it with an
+SSH tunnel:
+
+.. code-block:: bash
+
+   ssh -L 8080:127.0.0.1:8080 user@robot-host
+
+Then open ``http://127.0.0.1:8080/`` on your machine.
+
+The listener refuses a WebSocket upgrade whose ``Origin`` host and port differ
+from its ``Host`` header, with HTTP 403. This keeps web pages from other sites
+off ``/state`` and ``/ui``. HTTP responses carry no CORS header
+(``Access-Control-Allow-Origin``), so pages from other sites cannot read the
+model either; the browser client loads everything from the same origin.
+``ssh -L`` keeps the ``Host`` header, so it works.
+A reverse proxy that rewrites ``Host`` breaks ``/state`` and ``/ui``: configure
+it to pass the original ``Host`` through.
+
+Limits
+^^^^^^
+
+* A browser that does not read fast enough is closed when more than 16 MiB of
+  output wait for it (WebSocket close code 1008).
+* Close codes the browser client understands: 4001 (the UI slot is taken, or no
+  UI is available), 4002 (the session is full), 4003 (inactive), 4004 (model
+  drop refused). 1011 reports an internal error.
+* At most 256 connections are open at once.
+
 Access Control and Logging
 --------------------------
 

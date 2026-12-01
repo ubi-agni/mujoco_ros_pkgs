@@ -82,9 +82,9 @@ Env teardown (destroy, not reload) drains consumers and joins ``RenderCore`` bef
 Studio viewer roles
 -------------------
 
-Interactive Studio viewers share one simulation. The first connection is **Active**; later connections are **Passive**. Only the Active viewer can perturb bodies, commit SpecEditor changes, load or save the model, or write options and visualization flags into the shared model. A Passive viewer can observe, use its own camera and display settings, and pause, resume, or change the speed.
+Interactive Studio viewers share one simulation. The first connection is **Active**; later connections are **Passive**. Only the Active viewer can perturb bodies, commit SpecEditor changes, load or save the model, or write options and visualization flags into the shared model. A Passive viewer can observe, use its own camera and display settings, and pause, resume, or change the speed. It cannot single-step while paused, unload the model, change threads, write the keyframe index, open file dialogs, or save the Studio config. Quit is host-only.
 
-When the Active viewer disconnects, the Active slot stays vacant. A Passive viewer can then press **Take control**. There is no stealing from a live Active viewer and no automatic promotion. The host checks each Active-only operation. The UI only shows the current role. Web viewers stay Passive in this release.
+When the Active viewer disconnects, the Active slot stays vacant. A Passive viewer can then press **Take control**. There is no stealing from a live Active viewer and no automatic promotion. The host checks each Active-only operation. The UI only shows the current role. Web viewers stay Passive in this release; see the Web Viewer section of :doc:`../../ros_api/mujoco_server_options/mujoco_server_options`.
 
 The viewer roles do not gate the Simulation Control API, plugins, or the ROS and DDS interfaces.
 
