@@ -128,6 +128,9 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "web_session_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_web_session> ../src/studio/viewer_registry.cpp)
+    elseif(TEST_NAME STREQUAL "web_asset_probe_test")
+      set(MJR_UNIT_LINK_MAIN FALSE)
+      target_sources(${TEST_NAME} PRIVATE ../src/studio/web/asset_probe.cpp)
     elseif(TEST_NAME STREQUAL "server_context_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE
@@ -239,6 +242,7 @@ add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_tes
 add_mujoco_ros_unit_test(web_payload_test SOURCES studio/web_payload_test.cpp)
 add_mujoco_ros_unit_test(web_model_store_test SOURCES studio/web_model_store_test.cpp)
 add_mujoco_ros_unit_test(web_session_test SOURCES studio/web_session_test.cpp)
+add_mujoco_ros_unit_test(web_asset_probe_test SOURCES studio/web_asset_probe_test.cpp)
 add_mujoco_ros_unit_test(server_context_test SOURCES plugin_host/server_context_test.cpp)
 add_mujoco_ros_unit_test(sensor_hub_test SOURCES plugin_host/sensor_hub_test.cpp)
 add_mujoco_ros_unit_test(offscreen_transport_test SOURCES render/offscreen_transport_test.cpp)
@@ -540,6 +544,23 @@ if(TARGET studio_adapter_test)
   target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
   # Studio headers (spec_editor.h) use C++20 std::span.
   set_target_properties(studio_adapter_test PROPERTIES CXX_STANDARD 20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(web_viewer_listener_test studio/web_viewer_listener_test.cpp TIMEOUT 120)
+  target_link_libraries(web_viewer_listener_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(web_viewer_listener_test studio/web_viewer_listener_test.cpp TIMEOUT 120)
+endif()
+if(TARGET web_viewer_listener_test)
+  target_sources(web_viewer_listener_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ../src/runtime_options.cpp
+  )
+  target_link_libraries(web_viewer_listener_test mujoco_ros_studio_adapter Boost::headers project_option)
+  # studio/web/web_ui_port.h uses C++20 std::span.
+  target_compile_features(web_viewer_listener_test PRIVATE cxx_std_20)
 endif()
 
 if(ROS_VERSION EQUAL 1)

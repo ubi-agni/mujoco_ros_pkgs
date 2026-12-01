@@ -164,17 +164,28 @@ add_library(mujoco_ros_studio_adapter OBJECT
   studio/initial_load.cpp
   studio/studio_server.cpp
   studio/viewer_registry.cpp
+  studio/web/asset_probe.cpp
+  studio/web/model_store.cpp
+  studio/web/session_table.cpp
+  studio/web/web_viewer_listener.cpp
 )
 set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
+# Object libraries do not carry their link dependencies to the targets that fold in their objects, so ZLIB and
+# Threads are public.
 target_link_libraries(mujoco_ros_studio_adapter
   PUBLIC
     mujoco_ros_middleware
     mujoco_ros_render_core
     mujoco::studio
+    ZLIB::ZLIB
+    Threads::Threads
   PRIVATE
+    Boost::headers
     project_option
     project_warning
 )
+# studio/web/web_ui_port.h uses C++20 std::span.
+target_compile_features(mujoco_ros_studio_adapter PRIVATE cxx_std_20)
 
 # Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
 # Studio stays a private link: only the executable that calls LaunchStudio needs it.
@@ -184,7 +195,7 @@ add_library(mujoco_ros_studio SHARED
 )
 target_link_libraries(mujoco_ros_studio
   PUBLIC ${PROJECT_NAME}
-  PRIVATE mujoco::studio project_option project_warning
+  PRIVATE mujoco::studio ZLIB::ZLIB Threads::Threads project_option project_warning
 )
 
 # The ROS Simulation Server runs on the Studio host only.

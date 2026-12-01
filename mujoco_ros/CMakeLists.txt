@@ -109,6 +109,9 @@ else()
 endif()
 
 find_package(ZLIB REQUIRED)
+# Boost.Beast (header-only) serves the web viewer.
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
 
 # cmake-format: off
 configure_project_option(
