@@ -451,6 +451,18 @@ if(TARGET studio_sim_control_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_web_ui_port_test studio/studio_web_ui_port_test.cpp TIMEOUT 60)
+  target_link_libraries(studio_web_ui_port_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_web_ui_port_test studio/studio_web_ui_port_test.cpp TIMEOUT 60)
+endif()
+if(TARGET studio_web_ui_port_test)
+  target_link_libraries(studio_web_ui_port_test mujoco::studio project_option)
+  # web_ui_port.h uses C++20 std::span; the test uses std::latch.
+  set_target_properties(studio_web_ui_port_test PROPERTIES CXX_STANDARD 20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(studio_id_bounds_test studio/studio_id_bounds_test.cpp TIMEOUT 60)
   target_link_libraries(studio_id_bounds_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)

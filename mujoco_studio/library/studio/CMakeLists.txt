@@ -132,11 +132,19 @@ add_library(mujoco_studio_library SHARED
     app.h
     launcher.cc
     launcher.h
+    web/web_ui_port.cc
+    web/web_ui_port.h
+    ${PROJECT_SOURCE_DIR}/src/web/headless_ui_session.cc
+    ${PROJECT_SOURCE_DIR}/src/web/headless_ui_session.h
+    ${PROJECT_SOURCE_DIR}/src/web/logging.h
+    ${PROJECT_SOURCE_DIR}/src/web/ui_codec.cc
+    ${PROJECT_SOURCE_DIR}/src/web/ui_codec.h
 )
 target_include_directories(mujoco_studio_library
     PRIVATE
         ${PROJECT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src/web
 )
 target_link_libraries(mujoco_studio_library
     PRIVATE

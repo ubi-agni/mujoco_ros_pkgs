@@ -38,6 +38,8 @@ library. Not to be confused with `mujoco_ros_studio`, the
 - `library/src/engine/`, `library/src/user/` — the private engine headers
   Studio and the renderer include. The functions they declare are exported by
   the release `libmujoco.so`; no engine source is compiled here.
+- `library/src/web/` — the web viewer's UI wire codec and headless UI session,
+  vendored from mujoco-studio 4.0.1 (`mujoco/studio/web/`).
 - `library/cmake/` — `FindOrFetch` and the Studio dependency fetchers
   (Filament, SDL2, Dear ImGui, ImPlot, libwebp, fonts) with their upstream
   pins and patches.
@@ -85,6 +87,14 @@ Maintainer / author: David P. Leins.
    the backend). Override with `MUJOCO_FILAMENT_FEATURE_LEVEL=0|1|2|3`
    (`unset`/empty = max; `0` = lowest compatibility tier). Invalid values abort
    startup.
+10. `mujoco::studio::WebUiPort` (`studio/web/web_ui_port.h`) draws Studio's
+   UI in its own headless Dear ImGui and ImPlot context for one web viewer and
+   hands out Studio UI wire messages as bytes. The wire codec and session it
+   wraps (`library/src/web/`) are vendored from mujoco-studio 4.0.1
+   `mujoco/studio/web/`, reformatted to repository style. They include Dear
+   ImGui, which stays private to the library, so they are not installed. The
+   version script also exports their `mujoco::studio::netui` symbols; those are
+   not API.
 
 ## Install
 
