@@ -9,6 +9,16 @@ target_include_directories(lodepng SYSTEM PRIVATE
 target_link_libraries(lodepng PRIVATE project_option)
 add_library(mujoco_ros::lodepng ALIAS lodepng)
 
+# Browser state payload codec vendored from mujoco-studio (see third_party/mujoco_studio_web/README.md).
+add_library(mujoco_ros_web_payload OBJECT
+  ../third_party/mujoco_studio_web/state_payload.cc
+)
+set_property(TARGET mujoco_ros_web_payload PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_include_directories(mujoco_ros_web_payload PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web>
+)
+target_link_libraries(mujoco_ros_web_payload PUBLIC mujoco::mujoco)
+
 # Simulation Middleware Core: internal library (object files folded into mujoco_ros).
 add_library(mujoco_ros_middleware OBJECT
   middleware/middleware_core.cpp

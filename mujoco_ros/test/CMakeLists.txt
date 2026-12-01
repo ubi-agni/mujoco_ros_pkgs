@@ -115,6 +115,12 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "viewer_registry_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/studio/viewer_registry.cpp)
+    elseif(TEST_NAME STREQUAL "web_payload_test")
+      set(MJR_UNIT_LINK_MAIN FALSE)
+      target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_web_payload>)
+      target_include_directories(${TEST_NAME} PRIVATE
+        ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
+      )
     elseif(TEST_NAME STREQUAL "server_context_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE
@@ -223,6 +229,7 @@ add_mujoco_ros_unit_test(middleware_core_test SOURCES plugin_host/middleware_cor
 add_mujoco_ros_unit_test(model_edit_batch_test SOURCES plugin_host/model_edit_batch_test.cpp)
 add_mujoco_ros_unit_test(sim_time_policy_test SOURCES plugin_host/sim_time_policy_test.cpp)
 add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_test.cpp)
+add_mujoco_ros_unit_test(web_payload_test SOURCES studio/web_payload_test.cpp)
 add_mujoco_ros_unit_test(server_context_test SOURCES plugin_host/server_context_test.cpp)
 add_mujoco_ros_unit_test(sensor_hub_test SOURCES plugin_host/sensor_hub_test.cpp)
 add_mujoco_ros_unit_test(offscreen_transport_test SOURCES render/offscreen_transport_test.cpp)
