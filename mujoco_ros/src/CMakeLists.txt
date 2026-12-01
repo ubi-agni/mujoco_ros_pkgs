@@ -19,6 +19,16 @@ target_include_directories(mujoco_ros_web_payload PUBLIC
 )
 target_link_libraries(mujoco_ros_web_payload PUBLIC mujoco::mujoco)
 
+# Compiled model bundles served to the browser client (no ROS or Studio dependency).
+add_library(mujoco_ros_web_model_store OBJECT
+  studio/web/model_store.cpp
+)
+set_property(TARGET mujoco_ros_web_model_store PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_include_directories(mujoco_ros_web_model_store PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+)
+target_link_libraries(mujoco_ros_web_model_store PUBLIC ZLIB::ZLIB PRIVATE project_option project_warning)
+
 # Simulation Middleware Core: internal library (object files folded into mujoco_ros).
 add_library(mujoco_ros_middleware OBJECT
   middleware/middleware_core.cpp

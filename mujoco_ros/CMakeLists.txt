@@ -108,6 +108,8 @@ else()
   include(InstallMujocoToWorkspace)
 endif()
 
+find_package(ZLIB REQUIRED)
+
 # cmake-format: off
 configure_project_option(
   WARNINGS
