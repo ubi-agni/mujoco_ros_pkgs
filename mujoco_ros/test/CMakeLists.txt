@@ -472,6 +472,27 @@ if(TARGET studio_web_ui_port_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_viewer_ui_context_test studio/studio_viewer_ui_context_test.cpp TIMEOUT 180)
+  target_link_libraries(studio_viewer_ui_context_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_viewer_ui_context_test studio/studio_viewer_ui_context_test.cpp TIMEOUT 180)
+endif()
+if(TARGET studio_viewer_ui_context_test)
+  target_compile_definitions(studio_viewer_ui_context_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  # studio/app.h reaches SDL and Dear ImGui headers; the test uses imgui.h for ImGuiKey values only.
+  target_include_directories(studio_viewer_ui_context_test PRIVATE
+    ${MUJOCO_DIR}/include
+    ${MUJOCO_DIR}/include/SDL2
+  )
+  target_link_libraries(studio_viewer_ui_context_test mujoco::studio project_option)
+  # web_ui_port.h uses C++20 std::span.
+  target_compile_features(studio_viewer_ui_context_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(studio_id_bounds_test studio/studio_id_bounds_test.cpp TIMEOUT 60)
   target_link_libraries(studio_id_bounds_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)

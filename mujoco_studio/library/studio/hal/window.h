@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): the close button reports a request instead of quitting; ImGui context accessor.
 
 #ifndef MUJOCO_STUDIO_HAL_WINDOW_H_
 #define MUJOCO_STUDIO_HAL_WINDOW_H_
@@ -23,6 +25,8 @@
 #include <SDL_render.h>
 #include <SDL_video.h>
 #include "studio/hal/graphics_mode.h"
+
+struct ImGuiContext;
 
 namespace mujoco::studio {
 
@@ -54,8 +58,17 @@ public:
 	};
 
 	// Processes all pendings window events and prepares ImGui for input handling
-	// and GUI rendering. Returns the status of the window.
+	// and GUI rendering. Returns the status of the window. SDL_QUIT and
+	// SDL_APP_WILLENTERBACKGROUND quit; the close button only records a request
+	// (see TakeCloseRequest).
 	Status NewFrame();
+
+	// Returns whether the close button was pressed since the last call, and
+	// clears the request.
+	bool TakeCloseRequest();
+
+	// The Dear ImGui context this window created and feeds input to.
+	ImGuiContext *GetImGuiContext() const { return imgui_context_; }
 
 	// Finalizes ImGui input handling. Must call NewFrame first.
 	void EndFrame();
@@ -113,10 +126,12 @@ private:
 	int drawable_height_ = 0;
 	float scale_         = 1.0f;
 	Config config_;
-	void *native_window_        = nullptr;
-	SDL_Window *sdl_window_     = nullptr;
-	SDL_Renderer *sdl_renderer_ = nullptr;
-	bool should_exit_           = false;
+	void *native_window_         = nullptr;
+	SDL_Window *sdl_window_      = nullptr;
+	SDL_Renderer *sdl_renderer_  = nullptr;
+	ImGuiContext *imgui_context_ = nullptr;
+	bool should_exit_            = false;
+	bool close_requested_        = false;
 	std::string drop_file_;
 };
 

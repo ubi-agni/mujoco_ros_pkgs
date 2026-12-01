@@ -81,8 +81,11 @@ StudioAdapter::~StudioAdapter()
 	active.store(nullptr);
 }
 
-std::function<bool()> StudioAdapter::ViewerMutationGuard()
+std::function<bool()> StudioAdapter::ViewerMutationGuard(ViewerConnectionId id)
 {
+	if (id != native_viewer_) {
+		return [this, id] { return static_cast<bool>(viewers_.TryAcquireActiveOperation(id)); };
+	}
 	return [this] {
 		const bool allowed = static_cast<bool>(viewers_.TryAcquireActiveOperation(native_viewer_));
 		const int state    = allowed ? 1 : 0;
@@ -104,9 +107,9 @@ bool StudioAdapter::NativeViewerTakeControl()
 	return granted;
 }
 
-mujoco::studio::ViewerRoleStatus StudioAdapter::NativeViewerRoleStatus() const
+mujoco::studio::ViewerRoleStatus StudioAdapter::ViewerRoleStatus(ViewerConnectionId id) const
 {
-	const auto role = viewers_.Role(native_viewer_);
+	const auto role = viewers_.Role(id);
 	mujoco::studio::ViewerRoleStatus status;
 	status.active      = role && *role == ViewerRole::Active;
 	status.slot_vacant = viewers_.ActiveSlot() == ActiveSlotState::Vacant;

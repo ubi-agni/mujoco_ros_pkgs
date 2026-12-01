@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset.
+// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
+// guarded viewer actions and the Web UI frame.
 
 #ifndef MUJOCO_STUDIO_APP_H_
 #define MUJOCO_STUDIO_APP_H_
@@ -21,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -51,6 +53,9 @@
 #include "studio/ux/picture_gui.h"
 #include "studio/ux/spec_editor.h"
 #include "studio/ux/viewer_role.h"
+#include "studio/ux/viewer_ui_context.h"
+
+struct ImPlotContext;
 
 namespace mujoco::studio {
 
@@ -118,8 +123,24 @@ public:
 	// for building the GUI.
 	void BuildGui();
 
+	// Applies one Web viewer's input and builds its UI. Call inside
+	// WebUiPort::DriveFrame, which makes the port's contexts current; throws
+	// std::logic_error when the native contexts are current or `ctx` is not a
+	// Web context. Native-host features (Picture-in-Picture, the Filament scene
+	// editor, graphics mode, file dialogs, screenshot, print, config files, the
+	// SpecEditor and GuiPlugin windows) are not shown.
+	void BuildWebFrame(ViewerUiContext &ctx);
+
 	// Renders everything (e.g. the simulation and the GUI).
 	void Render();
+
+	// True when this App's Dear ImGui and ImPlot contexts are the current ones.
+	bool NativeUiContextsCurrent() const;
+
+	// The native window's UI context. It reads and writes the camera, perturb,
+	// visualization options and render flags the physics step and the host
+	// renderer use.
+	ViewerUiContext &native_ui_context() { return native_ui_context_; }
 
 	// Pause, speed, and single-step controls shared with the GUI.
 	SimControl &sim_control() { return sim_control_; }
@@ -128,6 +149,57 @@ public:
 	// to an empty model.
 	bool load_failed() const { return load_failed_; }
 	const std::string &load_error() const { return load_error_; }
+
+	enum FileDialog
+	{
+		FileDialog_None,
+		FileDialog_Load,
+		FileDialog_SaveXml,
+		FileDialog_SaveMjb,
+		FileDialog_PrintModel,
+		FileDialog_PrintData,
+		FileDialog_SaveScreenshot,
+		NumFileDialogs,
+	};
+
+	enum class ModelFormat
+	{
+		kXml,
+		kMjb,
+	};
+
+	// Viewer actions. Each one is the only path to its action: menu items,
+	// shortcuts, widgets and window events all call it with the acting viewer's
+	// context. It asks that context's guard right before acting and returns
+	// false, changing nothing, when refused. Actions on host files or the native
+	// window also refuse every non-native context. Call on the LaunchStudio
+	// thread while the physics lock is held, as the UI build and the input
+	// handlers do.
+	//
+	// Unloads the model at the next update.
+	bool RequestUnload(ViewerUiContext &ctx);
+	// Ends the main loop of the host process.
+	bool RequestQuit(ViewerUiContext &ctx);
+	// The native window's close button; a refused request is dropped.
+	bool RequestWindowClose(ViewerUiContext &ctx);
+	bool SetThreadCount(ViewerUiContext &ctx, int nthread);
+	// Selects a keyframe (-1: none) and resets the simulation to it.
+	bool SelectKeyframe(ViewerUiContext &ctx, int key);
+	// Opens a host file dialog; physics pauses while it is open.
+	bool OpenFileDialog(ViewerUiContext &ctx, FileDialog kind);
+	// Writes, resets or (when Dear ImGui asks) automatically writes the
+	// settings file.
+	bool SaveConfig(ViewerUiContext &ctx);
+	bool ResetConfig(ViewerUiContext &ctx);
+	bool MaybeSaveSettings(ViewerUiContext &ctx);
+	// Loads (dropped file, file dialog) or reloads the model at the next update.
+	bool RequestModelLoad(ViewerUiContext &ctx, std::string model_file);
+	bool RequestModelReload(ViewerUiContext &ctx);
+	bool SaveModel(ViewerUiContext &ctx, const std::string &path, ModelFormat format);
+	// Compiles the SpecEditor's spec into the model at the next update.
+	bool RequestRecompile(ViewerUiContext &ctx);
+	// Advances the paused simulation by one physics step.
+	bool RequestSingleStep(ViewerUiContext &ctx);
 
 private:
 	friend struct AppTestPeer;
@@ -168,12 +240,7 @@ private:
 	// The different ways in which the model can be built.
 	using BuildModelInfo = std::variant<EmptyModel, FileModel, BufferModel, RecompileModel, RecompileFromSpec>;
 
-	enum class SpecPropertiesMode
-	{
-		kSpec,
-		kModel,
-		kData,
-	};
+	using SpecPropertiesMode = ViewerUiContext::SpecPropertiesMode;
 
 	// UI state that is persisted across application runs
 	struct UiState
@@ -189,80 +256,31 @@ private:
 		void FromDict(const Dict &dict);
 	};
 
-	// UI state that is transient and only needed while the application runs
+	// UI state that is transient and only needed while the application runs. Per-viewer UI state lives in
+	// ViewerUiContext; what is left here is shared simulation state or belongs to the native window.
 	struct UiTempState
 	{
 		bool should_exit       = false;
 		bool update_threadpool = false;
 
-		// Windows.
-		bool help               = false;
-		bool info               = false;
-		bool profiler           = false;
-		bool profiler_show_iter = false;
+		// Native window only.
 		bool picture_in_picture = false;
-		bool options_panel      = true;
-		bool toolbar            = false;
-		bool view_gizmo         = true;
-		bool status_bar         = true;
-		bool console            = false;
-		bool inspector_panel    = true;
-		bool editor_panel       = false;
-		bool full_screen        = false;
-		bool style_editor       = false;
 		bool filament_editor    = false;
-		bool imgui_demo         = false;
-		bool implot_demo        = false;
-		float editor_split      = -1;
-		float explorer_split    = -1;
 
-		int camera_idx = kTumbleCameraIdx;
-		int key_idx    = -1;
-
-		// View gizmo camera animation.
-		ViewGizmoAnimation view_gizmo_animation;
+		int key_idx = -1;
 
 		// Controls.
 		int speed_index = 0;
-		float cam_speed = kMinFlySpeed;
-
-		// Spec editing.
-		SpecPropertiesMode spec_prop_mode = SpecPropertiesMode::kSpec;
-		mjsElement *curr_element          = nullptr;
-
-		// Watch.
-		char watch_field[1000] = "qpos";
-		int watch_index        = 0;
-
-		// State.
-		int state_sig = 0;
-		std::vector<mjtNum> state;
 
 		// Picture-in-Picture.
 		std::vector<PipState> pips;
 
 		// File dialogs.
-		enum FileDialog
-		{
-			FileDialog_None,
-			FileDialog_Load,
-			FileDialog_SaveXml,
-			FileDialog_SaveMjb,
-			FileDialog_PrintModel,
-			FileDialog_PrintData,
-			FileDialog_SaveScreenshot,
-			NumFileDialogs,
-		};
+		using enum FileDialog;
 		FileDialog file_dialog = FileDialog_None;
 		std::string last_path[NumFileDialogs];
 		char filename[1000] = "";
 	};
-
-	// Requests that the model be loaded from the given file at the next update.
-	void RequestModelLoad(std::string model_file);
-
-	// Requests that the currently loaded model be reloaded at the next update.
-	void RequestModelReload();
 
 	// (Re)builds the model based on the given configuration.
 	void BuildModel(const BuildModelInfo &info);
@@ -297,8 +315,8 @@ private:
 	void UpdateFilePaths(const std::string &resolved_path);
 
 	void ResetPhysics(bool notify_plugins = true);
-	// Viewer-initiated reset (key >= -1 also selects the keyframe); gated, denied is a no-op. Returns whether it ran.
-	bool ViewerReset(int key = -2);
+	// Viewer-initiated reset; gated, denied is a no-op. Returns whether it ran.
+	bool ViewerReset(ViewerUiContext &ctx);
 	void UpdatePhysics();
 	void PreStep(const mjModel *m, mjData *d);
 	void PostStep(const mjModel *m, mjData *d);
@@ -307,29 +325,44 @@ private:
 	void SaveSettings();
 	void ApplyWindowStateStorage();
 
-	void LoadHistory(int offset);
+	void LoadHistory(ViewerUiContext &ctx, int offset);
 	// Loads the frame selected in the timeline GUI if it differs from the frame
 	// the history buffer is currently at. Call after rendering a scrubber.
-	void ApplyTimelineScrub();
+	void ApplyTimelineScrub(ViewerUiContext &ctx);
 
 	void SetSpeedIndex(int idx);
 
+	static bool IsNative(const ViewerUiContext &ctx) { return ctx.host == ViewerUiContext::Host::kNative; }
+	// Width over height of the view `ctx` draws the scene in.
+	float AspectRatio(const ViewerUiContext &ctx) const;
+	// Resets a non-native context's model-dependent state where the model load
+	// path resets the native context's: the selection and perturb after every
+	// model change, the camera only when the native camera is reset too (or
+	// when its camera or body no longer exists).
+	void ResetForModelChange(ViewerUiContext &ctx);
+
+	// The UI build shared by the native window and Web viewers. The physics lock
+	// must be held.
+	void BuildUi(ViewerUiContext &ctx);
+	// Native-only UI: the Filament scene editor and GuiPlugin windows.
+	void HostOnlyGui();
+
 	void HandleWindowEvents();
-	void HandleMouseEvents();
-	void HandleKeyboardEvents();
+	void HandleMouseEvents(ViewerUiContext &ctx);
+	void HandleKeyboardEvents(ViewerUiContext &ctx);
 
 	void ProcessPendingLoads();
 
-	void MainMenuGui();
-	void ViewerRoleGui();
-	void ToolBarGui();
-	void StatusBarGui();
+	void MainMenuGui(ViewerUiContext &ctx);
+	void ViewerRoleGui(ViewerUiContext &ctx);
+	void ToolBarGui(ViewerUiContext &ctx);
+	void StatusBarGui(ViewerUiContext &ctx);
 	void HelpGui();
-	void FileDialogGui();
-	void ModelOptionsGui();
-	void DataInspectorGui();
-	void SpecExplorerGui();
-	void SpecEditorGui();
+	void FileDialogGui(ViewerUiContext &ctx);
+	void ModelOptionsGui(ViewerUiContext &ctx);
+	void DataInspectorGui(ViewerUiContext &ctx);
+	void SpecExplorerGui(ViewerUiContext &ctx);
+	void SpecEditorGui(ViewerUiContext &ctx);
 
 	mjSpec *spec() { return model_holder_->spec(); }
 	mjModel *model() { return model_holder_->model(); }
@@ -381,10 +414,8 @@ private:
 	SimProfiler profiler_;
 	SimHistory sim_history_;
 	SimulationTimelineState timeline_;
+	// The native viewer's guard. The physics thread applies the native perturb with it.
 	MutationGuard may_mutate_;
-	ViewerRoleProvider viewer_role_;
-	TakeControlRequest take_control_;
-	TakeControlNotice take_control_notice_;
 	std::function<void(const std::string &)> log_debug_;
 	SpecEditor spec_editor_;
 	// Window state storage (e.g. collapsing header open/closed state), keyed
@@ -404,6 +435,14 @@ private:
 	std::array<mjTimerStat, mjNTIMER> timer_prev_ = {};
 	UiState ui_;
 	UiTempState tmp_;
+
+	ViewerUiContext native_ui_context_;
+	ImPlotContext *implot_context_ = nullptr;
+	// Counts model replacements and recompiles; contexts compare it with ViewerUiContext::model_change.
+	std::uint64_t model_change_ = 0;
+	// Counts the loads that reset the native camera to the model's default; contexts compare it with
+	// ViewerUiContext::camera_reset.
+	std::uint64_t camera_reset_ = 0;
 
 	SimControl sim_control_{ &step_control_, &tmp_.speed_index };
 };

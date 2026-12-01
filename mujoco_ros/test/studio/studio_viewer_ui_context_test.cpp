@@ -1,0 +1,761 @@
+// Tests that each viewer's UI reads its own host guard and role: the native window and a Web viewer drawn through
+// WebUiPort share one App but never each other's UI state, Dear ImGui context or permissions. Dear ImGui is private
+// to libmujoco_studio, so imgui.h is used for ImGuiKey values only and Web input is built by hand in the Studio UI
+// wire layout (mujoco/studio/web/ui_codec.h).
+
+#include <gtest/gtest.h>
+
+#include <imgui.h>
+#include <mujoco/mujoco.h>
+#include <studio/app.h>
+#include <studio/hal/graphics_mode.h>
+#include <studio/io/resources.h>
+#include <studio/launcher.h>
+#include <studio/sim/step_control.h>
+#include <studio/ux/plugin.h>
+#include <studio/ux/viewer_role.h>
+#include <studio/ux/viewer_ui_context.h>
+#include <studio/web/web_ui_port.h>
+
+#include <signal.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cfloat>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace mujoco::studio {
+
+struct AppTestPeer
+{
+	static std::mutex &PhysicsMutex(App &app) { return app.physics_mutex_; }
+	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
+	static bool HasModel(App &app) { return app.has_model(); }
+	static int BodyId(App &app, const char *name) { return mj_name2id(app.model(), mjOBJ_BODY, name); }
+	static mjtNum Time(App &app) { return app.data()->time; }
+	static bool AnyAppliedForce(App &app)
+	{
+		for (int i = 0; i < 6 * app.model()->nbody; ++i) {
+			if (app.data()->xfrc_applied[i] != 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+	static int KeyIndex(App &app) { return app.tmp_.key_idx; }
+	static int ThreadCount(App &app) { return app.ui_.nthread; }
+	static bool ThreadPoolUpdatePending(App &app) { return app.tmp_.update_threadpool; }
+	static int OpenDialog(App &app) { return app.tmp_.file_dialog; }
+	static bool ShouldExit(App &app) { return app.tmp_.should_exit; }
+	static bool LoadPending(App &app) { return app.pending_load_.has_value(); }
+	static bool ReloadPending(App &app) { return app.pending_reload_; }
+	static bool RecompilePending(App &app) { return app.recompile_spec_; }
+	static void OpenDialogAsNative(App &app, App::FileDialog kind, const std::string &last_path)
+	{
+		app.tmp_.last_path[kind] = last_path;
+		app.tmp_.filename[0]     = 0;
+		app.tmp_.file_dialog     = kind;
+	}
+	static void CloseDialog(App &app) { app.tmp_.file_dialog = App::FileDialog_None; }
+	static std::string DialogFilename(App &app) { return app.tmp_.filename; }
+	static std::vector<int> TimerCounts(App &app)
+	{
+		std::vector<int> counts;
+		for (const mjTimerStat &timer : app.timer_prev_) {
+			counts.push_back(timer.number);
+		}
+		return counts;
+	}
+	static int SimTimerCount(App &app) { return app.data()->timer[mjTIMER_STEP].number; }
+	static void Pause(App &app)
+	{
+		app.step_control_.SetPauseState(mujoco::studio::StepControl::PauseState::kNormalPaused);
+	}
+};
+
+} // namespace mujoco::studio
+
+namespace {
+
+namespace fs = std::filesystem;
+using mujoco::studio::App;
+using mujoco::studio::AppTestPeer;
+using mujoco::studio::Bytes;
+using mujoco::studio::ViewerRoleStatus;
+using mujoco::studio::ViewerUiContext;
+using mujoco::studio::WebUiPort;
+
+// MessageHeader: u32 size, u16 flags, u8 kind, u8 version.
+constexpr std::uint8_t kCodecVersion = 1;
+constexpr std::uint8_t kKindHello    = 1;
+constexpr std::uint8_t kKindInput    = 2;
+constexpr std::size_t kHelloSize     = 8;
+
+// Input: header, u64 keys_down[4], u32 chars[64], f32 framebuffer_scale, f32 mouse_pos[2], f32 mouse_wheel[2],
+// u32 char_count, u32 mouse_down_mask, u16 screen_size[2]. A key's bit is its offset from ImGuiKey_NamedKey_BEGIN;
+// modifiers use the ImGuiKey_ReservedForMod* bits.
+constexpr std::size_t kInputSize                   = 328;
+constexpr std::size_t kInputKeysDownOffset         = 8;
+constexpr std::size_t kInputFramebufferScaleOffset = 296;
+constexpr std::size_t kInputMousePosOffset         = 300;
+constexpr std::size_t kInputMouseDownOffset        = 320;
+constexpr std::size_t kInputScreenSizeOffset       = 324;
+constexpr std::uint16_t kInputRequestKeyframe      = 1u << 0;
+constexpr std::uint16_t kScreenWidth               = 1280;
+constexpr std::uint16_t kScreenHeight              = 720;
+
+template <typename T>
+void Put(Bytes &bytes, std::size_t offset, T value)
+{
+	std::memcpy(bytes.data() + offset, &value, sizeof(value));
+}
+
+Bytes Header(std::size_t size, std::uint8_t kind, std::uint16_t flags = 0)
+{
+	Bytes bytes(size);
+	Put<std::uint32_t>(bytes, 0, static_cast<std::uint32_t>(size));
+	Put<std::uint16_t>(bytes, 4, flags);
+	Put<std::uint8_t>(bytes, 6, kind);
+	Put<std::uint8_t>(bytes, 7, kCodecVersion);
+	return bytes;
+}
+
+struct WebInput
+{
+	std::vector<ImGuiKey> keys;
+	float mouse_x            = -FLT_MAX;
+	float mouse_y            = -FLT_MAX;
+	std::uint32_t mouse_down = 0;
+};
+
+Bytes Encode(const WebInput &in)
+{
+	Bytes bytes = Header(kInputSize, kKindInput, kInputRequestKeyframe);
+	for (ImGuiKey key : in.keys) {
+		const int bit         = static_cast<int>(key) - ImGuiKey_NamedKey_BEGIN;
+		const std::size_t off = kInputKeysDownOffset + 8 * (bit / 64);
+		std::uint64_t word;
+		std::memcpy(&word, bytes.data() + off, sizeof(word));
+		word |= std::uint64_t{ 1 } << (bit % 64);
+		Put<std::uint64_t>(bytes, off, word);
+	}
+	Put<float>(bytes, kInputFramebufferScaleOffset, 1.0f);
+	Put<float>(bytes, kInputMousePosOffset, in.mouse_x);
+	Put<float>(bytes, kInputMousePosOffset + 4, in.mouse_y);
+	Put<std::uint32_t>(bytes, kInputMouseDownOffset, in.mouse_down);
+	Put<std::uint16_t>(bytes, kInputScreenSizeOffset, kScreenWidth);
+	Put<std::uint16_t>(bytes, kInputScreenSizeOffset + 2, kScreenHeight);
+	return bytes;
+}
+
+ViewerRoleStatus PassiveRole()
+{
+	return ViewerRoleStatus{ .active = false, .slot_vacant = false };
+}
+
+// One App with the test model, the native viewer's guard switchable, and one Web viewer's context and port.
+struct Harness
+{
+	fs::path dir;
+	fs::path ini;
+	std::atomic<bool> native_allowed{ false };
+	std::atomic<bool> web_allowed{ false };
+	std::unique_ptr<App> app;
+	ViewerUiContext web{ ViewerUiContext::Host::kWeb, [this] { return web_allowed.load(); }, PassiveRole, {} };
+	std::unique_ptr<WebUiPort> port;
+
+	Harness()
+	{
+		static int counter = 0;
+		dir                = fs::temp_directory_path() /
+		      ("studio_viewer_ui_context_test_" + std::to_string(getpid()) + "_" + std::to_string(counter++));
+		fs::remove_all(dir);
+		fs::create_directories(dir);
+		ini = dir / "studio.ini";
+	}
+
+	~Harness()
+	{
+		port.reset();
+		app.reset();
+		fs::remove_all(dir);
+	}
+
+	void Start(bool native_active)
+	{
+		native_allowed = native_active;
+		mujoco::studio::RegisterProviders();
+		App::Config config;
+		config.width       = 640;
+		config.height      = 480;
+		config.ini_path    = ini.string();
+		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.hide_window = true;
+		config.may_mutate  = [this] { return native_allowed.load(); };
+		config.viewer_role = [this] { return ViewerRoleStatus{ .active = native_allowed.load(), .slot_vacant = false }; };
+		app                = std::make_unique<App>(std::move(config));
+		app->LoadModelFromFile(TEST_MODEL_FILE);
+		if (app->load_failed()) {
+			throw std::runtime_error("test model failed to load: " + app->load_error());
+		}
+		NativeFrames(2);
+	}
+
+	void StartPort(std::unique_ptr<WebUiPort> existing = nullptr)
+	{
+		port = existing ? std::move(existing) : std::make_unique<WebUiPort>();
+		Bytes reply;
+		std::uint64_t generation = 0;
+		std::string error;
+		if (!port->StartSession(Header(kHelloSize, kKindHello), &reply, &generation, &error)) {
+			throw std::runtime_error("StartSession failed: " + error);
+		}
+	}
+
+	bool NativeFrame()
+	{
+		const bool running = app->Update();
+		app->BuildGui();
+		app->Render();
+		return running;
+	}
+
+	void NativeFrames(int n)
+	{
+		for (int i = 0; i < n; ++i) {
+			NativeFrame();
+		}
+	}
+
+	// The browser's input reaches Studio only through a drawn frame.
+	void WebFrame(const WebInput &in = {})
+	{
+		ASSERT_TRUE(port->PushInput(Encode(in)));
+		port->DriveFrame([this] { app->BuildWebFrame(web); });
+	}
+
+	template <typename Fn>
+	auto Locked(Fn &&fn)
+	{
+		const std::lock_guard<std::mutex> lock(AppTestPeer::PhysicsMutex(*app));
+		return fn();
+	}
+};
+
+int gui_plugin_updates = 0;
+
+// Studio plugins are process-wide and cannot be unregistered: register the counter once.
+void RegisterCountingGuiPlugin()
+{
+	static const bool registered = [] {
+		mujoco::studio::GuiPlugin plugin;
+		plugin.name   = "studio_viewer_ui_context_test.counter";
+		plugin.active = true;
+		plugin.update = [](mujoco::studio::GuiPlugin *) { ++gui_plugin_updates; };
+		mujoco::studio::RegisterPlugin(plugin);
+		return true;
+	}();
+	(void)registered;
+}
+
+// Passive native: the native viewer's own guard denies. Web: the native viewer is Active and allowed, so only the
+// Web viewer's guard stands between its action and the shared simulation.
+enum class Acting
+{
+	kPassiveNative,
+	kWeb,
+};
+
+class PassiveViewer : public ::testing::TestWithParam<Acting>
+{
+protected:
+	void SetUp() override
+	{
+		h.Start(/*native_active=*/GetParam() == Acting::kWeb);
+		if (GetParam() == Acting::kWeb) {
+			h.StartPort();
+			h.WebFrame();
+		}
+	}
+
+	ViewerUiContext &ctx() { return GetParam() == Acting::kWeb ? h.web : h.app->native_ui_context(); }
+
+	App &app() { return *h.app; }
+
+	Harness h;
+};
+
+TEST_P(PassiveViewer, PassiveRefusesUnload)
+{
+	const std::uint64_t before = AppTestPeer::ModelChange(app());
+	EXPECT_FALSE(h.Locked([&] { return app().RequestUnload(ctx()); }));
+	EXPECT_FALSE(AppTestPeer::LoadPending(app()));
+	h.NativeFrames(3);
+	EXPECT_EQ(AppTestPeer::ModelChange(app()), before);
+	EXPECT_TRUE(h.Locked([&] { return AppTestPeer::HasModel(app()); }));
+}
+
+TEST_P(PassiveViewer, PassiveRefusesQuit)
+{
+	EXPECT_FALSE(h.Locked([&] { return app().RequestQuit(ctx()); }));
+	EXPECT_FALSE(AppTestPeer::ShouldExit(app()));
+	EXPECT_TRUE(h.NativeFrame()) << "the main loop keeps running";
+}
+
+TEST_P(PassiveViewer, PassiveRefusesThreadsChange)
+{
+	const int before = AppTestPeer::ThreadCount(app());
+	EXPECT_FALSE(h.Locked([&] { return app().SetThreadCount(ctx(), before + 3); }));
+	EXPECT_EQ(AppTestPeer::ThreadCount(app()), before);
+	EXPECT_FALSE(AppTestPeer::ThreadPoolUpdatePending(app()));
+}
+
+TEST_P(PassiveViewer, PassiveRefusesKeyframeSelect)
+{
+	const int before = AppTestPeer::KeyIndex(app());
+	EXPECT_FALSE(h.Locked([&] { return app().SelectKeyframe(ctx(), before + 1); }));
+	EXPECT_EQ(AppTestPeer::KeyIndex(app()), before);
+}
+
+TEST_P(PassiveViewer, PassiveRefusesFileDialogs)
+{
+	for (int kind = App::FileDialog_Load; kind < App::NumFileDialogs; ++kind) {
+		EXPECT_FALSE(h.Locked([&] { return app().OpenFileDialog(ctx(), static_cast<App::FileDialog>(kind)); }))
+		    << "dialog " << kind;
+		EXPECT_EQ(AppTestPeer::OpenDialog(app()), App::FileDialog_None) << "dialog " << kind;
+	}
+	const mjtNum before = h.Locked([&] { return AppTestPeer::Time(app()); });
+	h.NativeFrames(3);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (h.Locked([&] { return AppTestPeer::Time(app()); }) == before && std::chrono::steady_clock::now() < deadline) {
+		h.NativeFrame();
+	}
+	EXPECT_GT(h.Locked([&] { return AppTestPeer::Time(app()); }), before) << "physics did not pause for a dialog";
+}
+
+TEST_P(PassiveViewer, PassiveRefusesConfigWrites)
+{
+	ASSERT_FALSE(fs::exists(h.ini));
+	EXPECT_FALSE(h.Locked([&] { return app().SaveConfig(ctx()); }));
+	EXPECT_FALSE(h.Locked([&] { return app().ResetConfig(ctx()); }));
+	EXPECT_FALSE(fs::exists(h.ini));
+	// Each write path below is checked on its own.
+	fs::remove(h.ini);
+
+	// Dear ImGui asks for the automatic save once its 5 s ini saving timer runs out after a layout change.
+	const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6500);
+	while (std::chrono::steady_clock::now() < until) {
+		if (GetParam() == Acting::kWeb) {
+			h.WebFrame();
+		} else {
+			h.NativeFrame();
+		}
+	}
+	EXPECT_FALSE(fs::exists(h.ini)) << "automatic settings save";
+	if (GetParam() == Acting::kPassiveNative) {
+		fs::remove(h.ini);
+		h.app.reset();
+		EXPECT_FALSE(fs::exists(h.ini)) << "save on exit";
+	}
+}
+
+TEST_P(PassiveViewer, PassiveRefusesModelLoad)
+{
+	const std::uint64_t before = AppTestPeer::ModelChange(app());
+	EXPECT_FALSE(h.Locked([&] { return app().RequestModelLoad(ctx(), TEST_MODEL_FILE); }));
+	EXPECT_FALSE(h.Locked([&] { return app().RequestModelReload(ctx()); }));
+	EXPECT_FALSE(AppTestPeer::LoadPending(app()));
+	EXPECT_FALSE(AppTestPeer::ReloadPending(app()));
+	h.NativeFrames(3);
+	EXPECT_EQ(AppTestPeer::ModelChange(app()), before);
+}
+
+TEST_P(PassiveViewer, PassiveRefusesModelSave)
+{
+	const fs::path xml = h.dir / "saved.xml";
+	const fs::path mjb = h.dir / "saved.mjb";
+	EXPECT_FALSE(h.Locked([&] { return app().SaveModel(ctx(), xml.string(), App::ModelFormat::kXml); }));
+	EXPECT_FALSE(h.Locked([&] { return app().SaveModel(ctx(), mjb.string(), App::ModelFormat::kMjb); }));
+	EXPECT_FALSE(fs::exists(xml));
+	EXPECT_FALSE(fs::exists(mjb));
+}
+
+TEST_P(PassiveViewer, PassiveRefusesSpecEditorRecompile)
+{
+	const std::uint64_t before = AppTestPeer::ModelChange(app());
+	EXPECT_FALSE(h.Locked([&] { return app().RequestRecompile(ctx()); }));
+	EXPECT_FALSE(AppTestPeer::RecompilePending(app()));
+	h.NativeFrames(3);
+	EXPECT_EQ(AppTestPeer::ModelChange(app()), before);
+}
+
+// Pauses the simulation and waits until the physics thread has stopped stepping.
+mjtNum PauseAndSettle(Harness &h)
+{
+	h.Locked([&] { AppTestPeer::Pause(*h.app); });
+	mjtNum time = h.Locked([&] { return AppTestPeer::Time(*h.app); });
+	for (int i = 0; i < 50; ++i) {
+		h.NativeFrame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const mjtNum now = h.Locked([&] { return AppTestPeer::Time(*h.app); });
+		if (now == time && i >= 5) {
+			break;
+		}
+		time = now;
+	}
+	return time;
+}
+
+// Runs native frames for a while, so the physics thread gets every chance to take a pending single step.
+void LetPhysicsRun(Harness &h)
+{
+	for (int i = 0; i < 20; ++i) {
+		h.NativeFrame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+}
+
+TEST_P(PassiveViewer, PassiveRefusesSingleStep)
+{
+	const mjtNum paused = PauseAndSettle(h);
+	EXPECT_FALSE(h.Locked([&] { return app().RequestSingleStep(ctx()); }));
+	LetPhysicsRun(h);
+	EXPECT_EQ(h.Locked([&] { return AppTestPeer::Time(app()); }), paused);
+}
+
+INSTANTIATE_TEST_SUITE_P(StudioViewerUiContext, PassiveViewer, ::testing::Values(Acting::kPassiveNative, Acting::kWeb),
+                         [](const ::testing::TestParamInfo<Acting> &info) {
+	                         return info.param == Acting::kWeb ? std::string("Web") : std::string("PassiveNative");
+                         });
+
+TEST(StudioViewerUiContext, ActiveNativeSingleSteps)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	const mjtNum paused = PauseAndSettle(h);
+	EXPECT_TRUE(h.Locked([&] { return h.app->RequestSingleStep(h.app->native_ui_context()); }));
+	LetPhysicsRun(h);
+	EXPECT_GT(h.Locked([&] { return AppTestPeer::Time(*h.app); }), paused);
+	LetPhysicsRun(h);
+	const mjtNum after = h.Locked([&] { return AppTestPeer::Time(*h.app); });
+	LetPhysicsRun(h);
+	EXPECT_EQ(h.Locked([&] { return AppTestPeer::Time(*h.app); }), after) << "one step, then paused again";
+}
+
+// Host files, the host's main loop and the native window are never a Web viewer's, whatever its role: an allowing
+// Web guard (as an Active Web viewer would have) must not reach them.
+TEST(StudioViewerUiContext, WebRefusedHostActionsEvenWhenGuardAllows)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.web_allowed = true;
+	h.StartPort();
+	h.WebFrame();
+
+	const int threads = AppTestPeer::ThreadCount(*h.app);
+	ASSERT_TRUE(h.Locked([&] { return h.app->SetThreadCount(h.web, threads + 1); }))
+	    << "the Web guard allows shared-state actions";
+
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestWindowClose(h.web); }));
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestQuit(h.web); }));
+	EXPECT_FALSE(AppTestPeer::ShouldExit(*h.app));
+	for (int kind = App::FileDialog_Load; kind < App::NumFileDialogs; ++kind) {
+		EXPECT_FALSE(h.Locked([&] { return h.app->OpenFileDialog(h.web, static_cast<App::FileDialog>(kind)); }))
+		    << "dialog " << kind;
+		EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_None) << "dialog " << kind;
+	}
+	ASSERT_FALSE(fs::exists(h.ini));
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveConfig(h.web); }));
+	EXPECT_FALSE(h.Locked([&] { return h.app->ResetConfig(h.web); }));
+	EXPECT_FALSE(fs::exists(h.ini));
+	const fs::path xml = h.dir / "saved.xml";
+	const fs::path mjb = h.dir / "saved.mjb";
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveModel(h.web, xml.string(), App::ModelFormat::kXml); }));
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveModel(h.web, mjb.string(), App::ModelFormat::kMjb); }));
+	EXPECT_FALSE(fs::exists(xml));
+	EXPECT_FALSE(fs::exists(mjb));
+
+	// Dear ImGui asks for the automatic save once its 5 s ini saving timer runs out after a layout change.
+	const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6500);
+	while (std::chrono::steady_clock::now() < until) {
+		h.WebFrame();
+	}
+	EXPECT_FALSE(fs::exists(h.ini)) << "automatic settings save";
+	EXPECT_TRUE(h.NativeFrame()) << "the main loop keeps running";
+}
+
+// A host file dialog opened by the native viewer belongs to the native window. Opening its popup copies the last
+// path into the dialog's file name, so a Web frame that drew it would show here.
+TEST(StudioViewerUiContext, WebFrameNeverDrawsFileDialog)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.web_allowed = true;
+	h.StartPort();
+	h.WebFrame();
+
+	h.Locked([&] { AppTestPeer::OpenDialogAsNative(*h.app, App::FileDialog_PrintModel, "/nonexistent/model.txt"); });
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+	}
+	EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_PrintModel);
+	EXPECT_EQ(AppTestPeer::DialogFilename(*h.app), "");
+	h.Locked([&] { AppTestPeer::CloseDialog(*h.app); });
+}
+
+TEST(StudioViewerUiContext, WebThemeMatchesNativeDefault)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	ASSERT_FALSE(fs::exists(h.ini)) << "the native theme is the default";
+	EXPECT_EQ(*h.web.theme, *h.app->native_ui_context().theme);
+}
+
+TEST(StudioViewerUiContext, WebFrameLeavesNativeTimersUnchanged)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.NativeFrame();
+	const std::vector<int> before = h.Locked([&] { return AppTestPeer::TimerCounts(*h.app); });
+	const int steps_before        = h.Locked([&] { return AppTestPeer::SimTimerCount(*h.app); });
+	const auto deadline           = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (h.Locked([&] { return AppTestPeer::SimTimerCount(*h.app); }) == steps_before &&
+	       std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	ASSERT_NE(h.Locked([&] { return AppTestPeer::SimTimerCount(*h.app); }), steps_before) << "physics steps";
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+	}
+	EXPECT_EQ(h.Locked([&] { return AppTestPeer::TimerCounts(*h.app); }), before);
+}
+
+// The native viewer keeps its camera across recompiles (every ROS spawn or delete) and resets it on a model load;
+// a Web viewer's camera does the same. Selection and perturb reset on every model change.
+TEST(StudioViewerUiContext, WebCameraResetsWhereNativeDoes)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.WebFrame();
+
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+	auto move_web_camera = [&] {
+		h.Locked([&] {
+			h.web.camera->lookat[0] = 12.5;
+			h.web.camera->distance  = 7.25;
+			h.web.perturb->select   = body;
+		});
+	};
+
+	move_web_camera();
+	ASSERT_TRUE(h.Locked([&] { return h.app->RequestRecompile(h.app->native_ui_context()); }));
+	const std::uint64_t before = AppTestPeer::ModelChange(*h.app);
+	h.NativeFrames(2);
+	ASSERT_GT(AppTestPeer::ModelChange(*h.app), before) << "the recompile ran";
+	h.WebFrame();
+	h.Locked([&] {
+		EXPECT_EQ(h.web.camera->lookat[0], 12.5) << "recompile keeps the camera";
+		EXPECT_EQ(h.web.camera->distance, 7.25);
+		EXPECT_EQ(h.web.perturb->select, 0) << "recompile resets the perturb";
+	});
+
+	move_web_camera();
+	ASSERT_TRUE(h.Locked([&] { return h.app->RequestModelLoad(h.app->native_ui_context(), TEST_MODEL_FILE); }));
+	const std::uint64_t before_load = AppTestPeer::ModelChange(*h.app);
+	h.NativeFrames(2);
+	ASSERT_GT(AppTestPeer::ModelChange(*h.app), before_load) << "the load ran";
+	h.WebFrame();
+	h.Locked([&] {
+		EXPECT_NE(h.web.camera->lookat[0], 12.5) << "a model load resets the camera";
+		EXPECT_EQ(h.web.perturb->select, 0);
+	});
+}
+
+TEST(StudioViewerUiContext, PassiveNativeIgnoresWindowClose)
+{
+	{
+		Harness h;
+		h.Start(/*native_active=*/false);
+		EXPECT_FALSE(h.Locked([&] { return h.app->RequestWindowClose(h.app->native_ui_context()); }));
+		EXPECT_FALSE(AppTestPeer::ShouldExit(*h.app));
+		EXPECT_TRUE(h.NativeFrame()) << "the main loop keeps running";
+	}
+
+	// SDL_QUIT (here from SIGINT) still ends the loop of a Passive native viewer.
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco::studio::LauncherConfig config;
+	config.window_width  = 320;
+	config.window_height = 240;
+	config.model_file    = TEST_MODEL_FILE;
+	config.gfx_mode      = "opengl_headless";
+	config.may_mutate    = [] { return false; };
+	config.viewer_role   = PassiveRole;
+	config.on_app_ready  = [](mujoco::studio::SimControl &) { kill(getpid(), SIGINT); };
+	char arg0[]          = "studio_viewer_ui_context_test";
+	char *argv[]         = { arg0, nullptr };
+	EXPECT_EQ(mujoco::studio::LaunchStudio(1, argv, config), 0);
+}
+
+TEST(StudioViewerUiContext, WebPerturbDragAppliesNoForce)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.WebFrame();
+
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+	h.Locked([&] {
+		h.web.perturb->select                      = body;
+		h.app->native_ui_context().perturb->select = body;
+	});
+
+	// Ctrl + left drag across the viewport center, which no panel covers.
+	const float x = kScreenWidth / 2.0f;
+	const float y = kScreenHeight / 2.0f;
+	h.WebFrame({ .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y });
+	h.WebFrame(
+	    { .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
+	// No native frame runs meanwhile: the native viewer's own mouse handling would end a native drag.
+	bool web_perturb_active    = false;
+	bool native_perturb_active = false;
+	bool force_seen            = false;
+	for (int i = 1; i <= 30; ++i) {
+		h.WebFrame({ .keys       = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl },
+		             .mouse_x    = x + 4.0f * i,
+		             .mouse_y    = y - 3.0f * i,
+		             .mouse_down = 1 });
+		// Let the physics thread step with whatever perturb is active.
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		h.Locked([&] {
+			web_perturb_active    = web_perturb_active || h.web.perturb->active != 0;
+			native_perturb_active = native_perturb_active || h.app->native_ui_context().perturb->active != 0;
+			force_seen            = force_seen || AppTestPeer::AnyAppliedForce(*h.app);
+		});
+	}
+	EXPECT_TRUE(web_perturb_active) << "the drag must reach the Web viewer's own perturb";
+	EXPECT_FALSE(native_perturb_active);
+	EXPECT_FALSE(force_seen);
+}
+
+TEST(StudioViewerUiContext, WebInputLeavesNativeUiStateUnchanged)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.WebFrame();
+
+	ViewerUiContext &native = h.app->native_ui_context();
+	const bool native_hull  = native.vis_options->flags[mjVIS_CONVEXHULL];
+	const bool web_hull     = h.web.vis_options->flags[mjVIS_CONVEXHULL];
+	ASSERT_FALSE(native.help);
+	ASSERT_FALSE(native.info);
+
+	for (ImGuiKey key : { ImGuiKey_F1, ImGuiKey_F2, ImGuiKey_H }) {
+		h.WebFrame({ .keys = { key } });
+		h.WebFrame();
+	}
+
+	// Double-click the base link: the Web camera looks at its middle.
+	h.Locked([&] {
+		h.web.camera->lookat[0] = 0;
+		h.web.camera->lookat[1] = 0;
+		h.web.camera->lookat[2] = 0.8;
+	});
+	const float x = kScreenWidth / 2.0f;
+	const float y = kScreenHeight / 2.0f;
+	h.WebFrame({ .mouse_x = x, .mouse_y = y });
+	h.WebFrame({ .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
+	h.WebFrame({ .mouse_x = x, .mouse_y = y });
+	h.WebFrame({ .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
+	h.WebFrame({ .mouse_x = x, .mouse_y = y });
+	h.NativeFrames(2);
+
+	const int base_link = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	EXPECT_TRUE(h.web.help);
+	EXPECT_TRUE(h.web.info);
+	EXPECT_NE(static_cast<bool>(h.web.vis_options->flags[mjVIS_CONVEXHULL]), web_hull);
+	EXPECT_EQ(h.Locked([&] { return h.web.perturb->select; }), base_link);
+
+	EXPECT_FALSE(native.help);
+	EXPECT_FALSE(native.info);
+	EXPECT_EQ(static_cast<bool>(native.vis_options->flags[mjVIS_CONVEXHULL]), native_hull);
+	EXPECT_EQ(h.Locked([&] { return native.perturb->select; }), 0);
+	EXPECT_EQ(native.curr_element, nullptr);
+}
+
+TEST(StudioViewerUiContext, WebUiPortKeepsNativeContextsCurrentInterleaved)
+{
+	RegisterCountingGuiPlugin();
+	Harness h;
+	h.Start(/*native_active=*/true);
+	ASSERT_TRUE(h.app->NativeUiContextsCurrent());
+	h.StartPort();
+	EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after the port is created";
+
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+		EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after Web frame " << i;
+		const int before = gui_plugin_updates;
+		h.NativeFrame();
+		EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after native frame " << i;
+		EXPECT_EQ(gui_plugin_updates, before + 1) << "native frame " << i << " still draws";
+	}
+
+	EXPECT_THROW(h.app->BuildWebFrame(h.web), std::logic_error) << "outside DriveFrame the native contexts are current";
+	ASSERT_TRUE(h.port->PushInput(Encode({})));
+	EXPECT_THROW(h.port->DriveFrame([&] { h.app->BuildWebFrame(h.app->native_ui_context()); }), std::logic_error);
+	EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after a failed Web frame";
+	h.NativeFrame();
+}
+
+TEST(StudioViewerUiContext, WebUiPortKeepsNativeContextsCurrentNullStart)
+{
+	// Created while no Dear ImGui context is current, the port must leave none current, so the App's new contexts
+	// become the current ones.
+	auto port = std::make_unique<WebUiPort>();
+	Harness h;
+	h.Start(/*native_active=*/true);
+	EXPECT_TRUE(h.app->NativeUiContextsCurrent());
+	h.StartPort(std::move(port));
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+		EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after Web frame " << i;
+		h.NativeFrame();
+		EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after native frame " << i;
+	}
+	h.port.reset();
+	EXPECT_TRUE(h.app->NativeUiContextsCurrent()) << "after the port is destroyed";
+	h.NativeFrame();
+}
+
+TEST(StudioViewerUiContext, WebFrameNeverRunsGuiPlugins)
+{
+	RegisterCountingGuiPlugin();
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.NativeFrame();
+	const int after_native = gui_plugin_updates;
+	ASSERT_GT(after_native, 0) << "the plugin window is open in the native viewer";
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+	}
+	EXPECT_EQ(gui_plugin_updates, after_native);
+}
+
+} // namespace

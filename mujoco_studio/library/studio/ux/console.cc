@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): WindowGui can leave out Clear and Logging.
 
 #include "studio/ux/console.h"
 
@@ -236,7 +238,7 @@ void Console::ClearLocked()
 	last_scroll_max_y_ = 0.0f;
 }
 
-void Console::WindowGui()
+void Console::WindowGui(bool host_controls)
 {
 	ScopedStyle style;
 	style.Font(ScopedFont::kMono);
@@ -262,7 +264,7 @@ void Console::WindowGui()
 			last_scroll_max_y_ = scroll_max_y;
 
 			if (ImGui::BeginPopupContextWindow("##ConsoleContext")) {
-				if (ImGui::MenuItem("Clear")) {
+				if (host_controls && ImGui::MenuItem("Clear")) {
 					ClearLocked();
 				}
 				if (ImGui::MenuItem("Copy All")) {
@@ -274,7 +276,7 @@ void Console::WindowGui()
 					}
 					copy_to_clipboard = std::move(all_text);
 				}
-				if (ImGui::BeginMenu("Logging")) {
+				if (host_controls && ImGui::BeginMenu("Logging")) {
 					mjLogConfig cfg   = mju_getLogConfig();
 					bool log_terminal = cfg.logto_console;
 					bool log_file     = cfg.logto_file;

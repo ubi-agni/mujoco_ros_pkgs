@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset.
+// Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
+// guarded viewer actions and the Web UI frame.
 
 #include "studio/app.h"
 
@@ -34,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -151,10 +153,17 @@ App::App(Config config)
     , ini_path_(std::move(config.ini_path))
     , hide_window_(config.hide_window)
     , may_mutate_(std::move(config.may_mutate))
-    , viewer_role_(std::move(config.viewer_role))
-    , take_control_(std::move(config.take_control))
     , log_debug_(std::move(config.log_debug))
+    , native_ui_context_(ViewerUiContext::Host::kNative, may_mutate_, std::move(config.viewer_role),
+                         std::move(config.take_control))
 {
+	native_ui_context_.camera       = &camera_;
+	native_ui_context_.perturb      = &perturb_;
+	native_ui_context_.vis_options  = &vis_options_;
+	native_ui_context_.render_flags = render_flags_;
+	native_ui_context_.theme        = &ui_.theme;
+	native_ui_context_.font_scale   = &ui_.font_scale;
+	// Web contexts never show the SpecEditor.
 	spec_editor_.SetMutationGuard(may_mutate_);
 	Console::Init();
 	SwitchGraphicsMode(config.width, config.height, config.gfx_mode);
@@ -163,7 +172,7 @@ App::App(Config config)
 		ui_.theme = *config.initial_theme;
 	}
 
-	ImPlot::CreateContext();
+	implot_context_ = ImPlot::CreateContext();
 	mj_defaultVFS(&vfs_);
 	mjv_defaultPerturb(&perturb_);
 	mjv_defaultCamera(&camera_);
@@ -197,10 +206,8 @@ App::~App()
 	// ImGui's autosave is on a timer and covers only state it tracks, so recent
 	// changes and plugin visibility would be lost. window_ owns the ImGui context
 	// and outlives this body.
-	SaveSettings();
-	if (ImPlot::GetCurrentContext() != nullptr) {
-		ImPlot::DestroyContext(nullptr);
-	}
+	SaveConfig(native_ui_context_);
+	ImPlot::DestroyContext(implot_context_);
 	mjv_freeScene(&plugin_scene_);
 	model_holder_.reset();
 	mj_deleteVFS(&vfs_);
@@ -263,22 +270,154 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 	}
 }
 
-void App::RequestModelLoad(std::string model_file)
+bool App::RequestModelLoad(ViewerUiContext &ctx, std::string model_file)
 {
-	if (!MutationAllowed(may_mutate_)) {
+	if (!MutationAllowed(ctx.may_mutate)) {
 		WarnMutationDenied("model load");
-		return;
+		return false;
 	}
 	pending_load_ = std::move(model_file);
+	return true;
 }
 
-void App::RequestModelReload()
+bool App::RequestModelReload(ViewerUiContext &ctx)
 {
-	if (!MutationAllowed(may_mutate_)) {
+	if (!MutationAllowed(ctx.may_mutate)) {
 		WarnMutationDenied("model reload");
-		return;
+		return false;
 	}
 	pending_reload_ = true;
+	return true;
+}
+
+bool App::RequestUnload(ViewerUiContext &ctx)
+{
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("model unload");
+		return false;
+	}
+	// An empty path loads the empty model.
+	pending_load_ = std::string();
+	return true;
+}
+
+bool App::RequestRecompile(ViewerUiContext &ctx)
+{
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("spec compile");
+		return false;
+	}
+	recompile_spec_ = true;
+	return true;
+}
+
+bool App::RequestSingleStep(ViewerUiContext &ctx)
+{
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("single step");
+		return false;
+	}
+	step_control_.RequestSingleStep();
+	return true;
+}
+
+bool App::RequestQuit(ViewerUiContext &ctx)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("quit");
+		return false;
+	}
+	tmp_.should_exit = true;
+	return true;
+}
+
+bool App::RequestWindowClose(ViewerUiContext &ctx)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("window close");
+		return false;
+	}
+	tmp_.should_exit = true;
+	return true;
+}
+
+bool App::SetThreadCount(ViewerUiContext &ctx, int nthread)
+{
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("thread count");
+		return false;
+	}
+	ui_.nthread            = nthread;
+	tmp_.update_threadpool = true;
+	return true;
+}
+
+bool App::SelectKeyframe(ViewerUiContext &ctx, int key)
+{
+	return RunIfAllowed(ctx.may_mutate, "keyframe selection", [&] {
+		tmp_.key_idx = key;
+		ResetPhysics();
+	});
+}
+
+bool App::OpenFileDialog(ViewerUiContext &ctx, FileDialog kind)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("file dialog");
+		return false;
+	}
+	tmp_.file_dialog = kind;
+	return true;
+}
+
+bool App::SaveConfig(ViewerUiContext &ctx)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("save config");
+		return false;
+	}
+	SaveSettings();
+	return true;
+}
+
+bool App::ResetConfig(ViewerUiContext &ctx)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("reset config");
+		return false;
+	}
+	::mujoco::studio::ResetConfig(ini_path_);
+	LoadSettings();
+	return true;
+}
+
+bool App::MaybeSaveSettings(ViewerUiContext &ctx)
+{
+	ImGuiIO &io = ImGui::GetIO();
+	if (!io.WantSaveIniSettings) {
+		return false;
+	}
+	io.WantSaveIniSettings = false;
+	// Not a viewer action, so a refusal is silent: Dear ImGui asks again after every layout change.
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		return false;
+	}
+	SaveSettings();
+	return true;
+}
+
+bool App::SaveModel(ViewerUiContext &ctx, const std::string &path, ModelFormat format)
+{
+	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("model save");
+		return false;
+	}
+	if (format == ModelFormat::kXml) {
+		mj_saveLastXML(path.c_str(), model(), nullptr, 0);
+	} else {
+		mj_saveModel(model(), path.c_str(), nullptr, 0);
+	}
+	return true;
 }
 
 void App::InitEmptyModel()
@@ -516,19 +655,14 @@ void App::PostStep(const mjModel *m, mjData *d)
 	RecordHistoryFrame(sim_history_, timeline_, m, d);
 }
 
-bool App::ViewerReset(int key)
+bool App::ViewerReset(ViewerUiContext &ctx)
 {
-	return RunIfAllowed(may_mutate_, "reset / keyframe load", [&] {
-		if (key >= -1) {
-			tmp_.key_idx = key;
-		}
-		ResetPhysics();
-	});
+	return RunIfAllowed(ctx.may_mutate, "reset / keyframe load", [&] { ResetPhysics(); });
 }
 
-void App::LoadHistory(int offset)
+void App::LoadHistory(ViewerUiContext &ctx, int offset)
 {
-	if (!MutationAllowed(may_mutate_)) {
+	if (!MutationAllowed(ctx.may_mutate)) {
 		WarnMutationDenied("history load");
 		// Drop the scrub so the denied request is not retried every frame.
 		timeline_.SetHistoryIndex(sim_history_.GetIndex());
@@ -539,14 +673,14 @@ void App::LoadHistory(int offset)
 	step_control_.SetPauseState(StepControl::PauseState::kNormalPaused);
 }
 
-void App::ApplyTimelineScrub()
+void App::ApplyTimelineScrub(ViewerUiContext &ctx)
 {
 	// The GUI only edits timeline_.history_index; compare it against the
 	// buffer's own cursor rather than a pre-GUI snapshot. A reset triggered from
 	// inside the GUI (Reset button, keyframe) re-initialises both to index 0, so
 	// this avoids a redundant LoadHistory(0), which would also force a pause.
 	if (timeline_.history_index != sim_history_.GetIndex()) {
-		LoadHistory(timeline_.history_index);
+		LoadHistory(ctx, timeline_.history_index);
 	}
 }
 
@@ -571,9 +705,12 @@ bool App::Update()
 		pending_op_ = nullptr;
 	}
 
+	if (window_->TakeCloseRequest()) {
+		RequestWindowClose(native_ui_context_);
+	}
 	HandleWindowEvents();
-	HandleMouseEvents();
-	HandleKeyboardEvents();
+	HandleMouseEvents(native_ui_context_);
+	HandleKeyboardEvents(native_ui_context_);
 
 	ProcessPendingLoads();
 
@@ -706,9 +843,9 @@ void App::BuildModel(const BuildModelInfo &info)
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
 		auto tmp_holder                   = spec_editor_.Compile(&vfs_);
 		if (tmp_holder->ok()) {
-			preserve_camera_on_load_ = true;
-			model_holder_            = std::move(tmp_holder);
-			tmp_.curr_element        = nullptr;
+			preserve_camera_on_load_        = true;
+			model_holder_                   = std::move(tmp_holder);
+			native_ui_context_.curr_element = nullptr;
 			RestoreKeyframeSelection(saved_key);
 			OnModelLoaded("", model_kind_);
 		} else {
@@ -716,7 +853,8 @@ void App::BuildModel(const BuildModelInfo &info)
 		}
 	} else if (std::holds_alternative<RecompileModel>(info)) {
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
-		tmp_.curr_element                 = nullptr;
+		++model_change_;
+		native_ui_context_.curr_element = nullptr;
 		model_holder_->Recompile();
 		if (!model_holder_->ok()) {
 			SetLoadError(std::string(model_holder_->error()));
@@ -733,7 +871,7 @@ void App::BuildModel(const BuildModelInfo &info)
 		profiler_.ResetTimers();
 	} else if (std::holds_alternative<EmptyModel>(info)) {
 		model_holder_.reset();
-		tmp_.curr_element = nullptr;
+		native_ui_context_.curr_element = nullptr;
 		mj_deleteVFS(&vfs_);
 		mj_defaultVFS(&vfs_);
 		model_holder_ = ModelHolder::FromSpec(mj_makeSpec(), &vfs_);
@@ -747,7 +885,7 @@ void App::BuildModel(const BuildModelInfo &info)
 		const std::string resolved_file   = ResolveFile(load.filepath, search_paths_);
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(preserve_camera_on_load_);
 		model_holder_.reset();
-		tmp_.curr_element = nullptr;
+		native_ui_context_.curr_element = nullptr;
 		mj_deleteVFS(&vfs_);
 		mj_defaultVFS(&vfs_);
 		model_holder_ = ModelHolder::FromFile(resolved_file, &vfs_);
@@ -780,7 +918,7 @@ void App::BuildModel(const BuildModelInfo &info)
 		auto &load                        = std::get<BufferModel>(info);
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(preserve_camera_on_load_);
 		model_holder_.reset();
-		tmp_.curr_element = nullptr;
+		native_ui_context_.curr_element = nullptr;
 		mj_deleteVFS(&vfs_);
 		mj_defaultVFS(&vfs_);
 		model_holder_ = ModelHolder::FromBuffer(load.buffer, load.content_type, load.name, &vfs_);
@@ -803,8 +941,9 @@ void App::BuildModel(const BuildModelInfo &info)
 
 void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)
 {
-	load_error_       = "";
-	tmp_.curr_element = nullptr;
+	load_error_                     = "";
+	native_ui_context_.curr_element = nullptr;
+	++model_change_;
 
 	// Picked ids refer to the previous model and may exceed the new model's sizes.
 	ResetPerturbForModelChange(&perturb_);
@@ -831,9 +970,10 @@ void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)
 	ResetPhysics(/*notify_plugins=*/false);
 
 	if (!preserve_camera_on_load_) {
+		++camera_reset_;
 		const int model_cam = model->vis.global.cameraid;
 		if (model_cam >= 0 && model_cam < model->ncam) {
-			tmp_.camera_idx = SetCamera(model, &camera_, model_cam);
+			native_ui_context_.camera_idx = SetCamera(model, &camera_, model_cam);
 		} else {
 			mjv_defaultFreeCamera(model, &camera_);
 		}
@@ -932,11 +1072,11 @@ void App::HandleWindowEvents()
 {
 	const std::string drop_file = window_->GetDropFile();
 	if (!drop_file.empty()) {
-		RequestModelLoad(drop_file);
+		RequestModelLoad(native_ui_context_, drop_file);
 	}
 }
 
-void App::HandleMouseEvents()
+void App::HandleMouseEvents(ViewerUiContext &ctx)
 {
 	auto &io = ImGui::GetIO();
 	if (io.WantCaptureMouse) {
@@ -960,12 +1100,12 @@ void App::HandleMouseEvents()
 
 	// If no mouse buttons are down, end any active perturbations.
 	if (!is_any_mouse_down) {
-		perturb_.active = 0;
+		ctx.perturb->active = 0;
 	}
 
 	// Handle perturbation mouse actions.
 	if (is_mouse_dragging && io.KeyCtrl) {
-		if (perturb_.select > 0 && IsPerturbSelectionValid(model(), perturb_)) {
+		if (ctx.perturb->select > 0 && IsPerturbSelectionValid(model(), *ctx.perturb)) {
 			mjtMouse action = mjMOUSE_NONE;
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				if (io.KeyAlt) {
@@ -980,31 +1120,31 @@ void App::HandleMouseEvents()
 			}
 			const mjtPertBit active =
 			    (action == mjMOUSE_MOVE_V || action == mjMOUSE_MOVE_H) ? mjPERT_TRANSLATE : mjPERT_ROTATE;
-			if (active != perturb_.active) {
-				InitPerturb(model(), data(), &camera_, &perturb_, active);
+			if (active != ctx.perturb->active) {
+				InitPerturb(model(), data(), ctx.camera, ctx.perturb, active);
 			}
-			MovePerturb(model(), data(), &camera_, &perturb_, action, mouse_dx, mouse_dy);
+			MovePerturb(model(), data(), ctx.camera, ctx.perturb, action, mouse_dx, mouse_dy);
 		}
 	}
 
 	// Camera drags and wheel (Ctrl drags are left to the perturbation above).
-	MoveCameraWithMouse(model(), &camera_, tmp_.camera_idx == kFreeCameraIdx, ReadImGuiCameraInput());
+	MoveCameraWithMouse(model(), ctx.camera, ctx.camera_idx == kFreeCameraIdx, ReadImGuiCameraInput());
 
 	// Left double click.
 	if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-		PickResult picked = Pick(model(), data(), &camera_, mouse_x, mouse_y, window_->GetAspectRatio(), &vis_options_);
+		PickResult picked = Pick(model(), data(), ctx.camera, mouse_x, mouse_y, AspectRatio(ctx), ctx.vis_options);
 		if (picked.body >= 0) {
-			perturb_.select     = picked.body;
-			perturb_.flexselect = picked.flex;
-			perturb_.skinselect = picked.skin;
+			ctx.perturb->select     = picked.body;
+			ctx.perturb->flexselect = picked.flex;
+			ctx.perturb->skinselect = picked.skin;
 
 			// Select the corresponding element in the spec.
-			tmp_.curr_element = nullptr;
+			ctx.curr_element = nullptr;
 			if (has_spec()) {
 				mjsElement *element = mjs_firstElement(spec(), mjOBJ_BODY);
 				while (element) {
 					if (mjs_getId(element) == picked.body) {
-						tmp_.curr_element = element;
+						ctx.curr_element = element;
 						break;
 					}
 					element = mjs_nextElement(spec(), element);
@@ -1014,27 +1154,27 @@ void App::HandleMouseEvents()
 			// Compute the local position of the selected object in the world.
 			mjtNum tmp[3];
 			mju_sub3(tmp, picked.point, data()->xpos + 3 * picked.body);
-			mju_mulMatTVec(perturb_.localpos, data()->xmat + 9 * picked.body, tmp, 3, 3);
+			mju_mulMatTVec(ctx.perturb->localpos, data()->xmat + 9 * picked.body, tmp, 3, 3);
 		} else {
-			mjv_defaultPerturb(&perturb_);
+			mjv_defaultPerturb(ctx.perturb);
 		}
 	}
 
 	// Right double click.
 	if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Right)) {
-		PickResult picked = Pick(model(), data(), &camera_, mouse_x, mouse_y, window_->GetAspectRatio(), &vis_options_);
-		mju_copy3(camera_.lookat, picked.point);
+		PickResult picked = Pick(model(), data(), ctx.camera, mouse_x, mouse_y, AspectRatio(ctx), ctx.vis_options);
+		mju_copy3(ctx.camera->lookat, picked.point);
 		if (picked.body > 0 && io.KeyCtrl) {
 			// Switch camera to tracking mode and track the selected body.
-			camera_.type        = mjCAMERA_TRACKING;
-			camera_.trackbodyid = picked.body;
-			camera_.fixedcamid  = -1;
-			tmp_.camera_idx     = kTrackingCameraIdx;
+			ctx.camera->type        = mjCAMERA_TRACKING;
+			ctx.camera->trackbodyid = picked.body;
+			ctx.camera->fixedcamid  = -1;
+			ctx.camera_idx          = kTrackingCameraIdx;
 		}
 	}
 }
 
-void App::HandleKeyboardEvents()
+void App::HandleKeyboardEvents(ViewerUiContext &ctx)
 {
 	if (ImGui::GetIO().WantCaptureKeyboard) {
 		return;
@@ -1042,61 +1182,61 @@ void App::HandleKeyboardEvents()
 
 	constexpr auto ImGuiMod_CtrlShift = ImGuiMod_Ctrl | ImGuiMod_Shift;
 
-	bool is_freecam_wasd = tmp_.camera_idx == kFreeCameraIdx;
+	bool is_freecam_wasd = ctx.camera_idx == kFreeCameraIdx;
 
 	// Menu shortcuts.
 	if (ImGui_IsChordJustPressed(ImGuiKey_O | ImGuiMod_Ctrl)) {
-		tmp_.file_dialog = UiTempState::FileDialog_Load;
+		OpenFileDialog(ctx, FileDialog_Load);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_S | ImGuiMod_CtrlShift)) {
-		tmp_.file_dialog = UiTempState::FileDialog_SaveMjb;
+		OpenFileDialog(ctx, FileDialog_SaveMjb);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_S | ImGuiMod_Ctrl)) {
-		tmp_.file_dialog = UiTempState::FileDialog_SaveXml;
+		OpenFileDialog(ctx, FileDialog_SaveXml);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_M | ImGuiMod_Ctrl)) {
-		tmp_.file_dialog = UiTempState::FileDialog_PrintModel;
+		OpenFileDialog(ctx, FileDialog_PrintModel);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_D | ImGuiMod_Ctrl)) {
-		tmp_.file_dialog = UiTempState::FileDialog_PrintData;
+		OpenFileDialog(ctx, FileDialog_PrintData);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_P | ImGuiMod_Ctrl)) {
-		tmp_.file_dialog = UiTempState::FileDialog_SaveScreenshot;
+		OpenFileDialog(ctx, FileDialog_SaveScreenshot);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_C | ImGuiMod_Ctrl)) {
 		std::string keyframe = KeyframeToString(model(), data(), false);
 		MaybeSaveToClipboard(keyframe);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_L | ImGuiMod_Ctrl)) {
-		RequestModelReload();
+		RequestModelReload(ctx);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Q | ImGuiMod_Ctrl)) {
-		tmp_.should_exit = true;
+		RequestQuit(ctx);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_A | ImGuiMod_Ctrl)) {
 		const int cam_id = model()->vis.global.cameraid;
 		if (cam_id >= 0 && cam_id < model()->ncam) {
-			tmp_.camera_idx = SetCamera(model(), &camera_, cam_id);
+			ctx.camera_idx = SetCamera(model(), ctx.camera, cam_id);
 		} else {
-			mjv_defaultFreeCamera(model(), &camera_);
+			mjv_defaultFreeCamera(model(), ctx.camera);
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Tab | ImGuiMod_Shift)) {
-		tmp_.inspector_panel = !tmp_.inspector_panel;
+		ctx.inspector_panel = !ctx.inspector_panel;
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Tab)) {
-		tmp_.options_panel = !tmp_.options_panel;
+		ctx.options_panel = !ctx.options_panel;
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Minus | ImGuiMod_Ctrl)) {
-		float old_scale = ui_.font_scale;
-		ui_.font_scale  = std::clamp(ui_.font_scale - 0.1f, 0.5f, 3.0f);
-		RescaleDock(ui_.font_scale / old_scale);
+		float old_scale = *ctx.font_scale;
+		*ctx.font_scale = std::clamp(*ctx.font_scale - 0.1f, 0.5f, 3.0f);
+		RescaleDock(*ctx.font_scale / old_scale);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Equal | ImGuiMod_Ctrl)) {
-		float old_scale = ui_.font_scale;
-		ui_.font_scale  = std::clamp(ui_.font_scale + 0.1f, 0.5f, 3.0f);
-		RescaleDock(ui_.font_scale / old_scale);
+		float old_scale = *ctx.font_scale;
+		*ctx.font_scale = std::clamp(*ctx.font_scale + 0.1f, 0.5f, 3.0f);
+		RescaleDock(*ctx.font_scale / old_scale);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Minus)) {
 		SetSpeedIndex(tmp_.speed_index + 1);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Equal)) {
 		SetSpeedIndex(tmp_.speed_index - 1);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_LeftArrow)) {
 		if (step_control_.GetPauseState() == PauseState::kNormalPaused) {
-			LoadHistory(sim_history_.GetIndex() - 1);
+			LoadHistory(ctx, sim_history_.GetIndex() - 1);
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_RightArrow)) {
 		if (step_control_.GetPauseState() == PauseState::kNormalPaused) {
 			if (sim_history_.GetIndex() == 0) {
-				step_control_.RequestSingleStep();
+				RequestSingleStep(ctx);
 			} else {
-				LoadHistory(sim_history_.GetIndex() + 1);
+				LoadHistory(ctx, sim_history_.GetIndex() + 1);
 			}
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Space)) {
@@ -1106,115 +1246,117 @@ void App::HandleKeyboardEvents()
 			step_control_.SetPauseState(PauseState::kUnpaused);
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Backspace)) {
-		ViewerReset();
+		ViewerReset(ctx);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Delete)) {
-		// TODO: SpecDeleteElement(tmp_.curr_element);
+		// TODO: SpecDeleteElement(ctx.curr_element);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_PageUp)) {
-		SelectParentPerturb(model(), perturb_);
+		SelectParentPerturb(model(), *ctx.perturb);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F1)) {
-		ToggleWindow(tmp_.help);
+		ToggleWindow(ctx.help);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F2)) {
-		ToggleWindow(tmp_.info);
+		ToggleWindow(ctx.info);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F3)) {
 		// Cycle through profiler views.
-		if (!tmp_.profiler) {
-			tmp_.profiler           = true;
-			tmp_.profiler_show_iter = false;
-		} else if (!tmp_.profiler_show_iter) {
-			tmp_.profiler_show_iter = true;
+		if (!ctx.profiler) {
+			ctx.profiler           = true;
+			ctx.profiler_show_iter = false;
+		} else if (!ctx.profiler_show_iter) {
+			ctx.profiler_show_iter = true;
 		} else {
-			tmp_.profiler = false;
+			ctx.profiler = false;
 		}
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F6)) {
-		vis_options_.frame = (vis_options_.frame + 1) % mjNFRAME;
+		ctx.vis_options->frame = (ctx.vis_options->frame + 1) % mjNFRAME;
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F7)) {
-		vis_options_.label = (vis_options_.label + 1) % mjNLABEL;
+		ctx.vis_options->label = (ctx.vis_options->label + 1) % mjNLABEL;
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F11)) {
-		tmp_.full_screen = !tmp_.full_screen;
+		ctx.full_screen = !ctx.full_screen;
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_H)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CONVEXHULL]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CONVEXHULL]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_X)) {
-		ToggleFlag(vis_options_.flags[mjVIS_TEXTURE]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_TEXTURE]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_J)) {
-		ToggleFlag(vis_options_.flags[mjVIS_JOINT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_JOINT]);
 	} else if (!is_freecam_wasd && ImGui_IsChordJustPressed(ImGuiKey_Q)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CAMERA]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CAMERA]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_U)) {
-		ToggleFlag(vis_options_.flags[mjVIS_ACTUATOR]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_ACTUATOR]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Comma)) {
-		ToggleFlag(vis_options_.flags[mjVIS_ACTIVATION]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_ACTIVATION]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Z)) {
-		ToggleFlag(vis_options_.flags[mjVIS_LIGHT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_LIGHT]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_V)) {
-		ToggleFlag(vis_options_.flags[mjVIS_TENDON]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_TENDON]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Y)) {
-		ToggleFlag(vis_options_.flags[mjVIS_RANGEFINDER]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_RANGEFINDER]);
 	} else if (!is_freecam_wasd && ImGui_IsChordJustPressed(ImGuiKey_E)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CONSTRAINT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CONSTRAINT]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_I)) {
-		ToggleFlag(vis_options_.flags[mjVIS_INERTIA]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_INERTIA]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Apostrophe)) {
-		ToggleFlag(vis_options_.flags[mjVIS_SCLINERTIA]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_SCLINERTIA]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_B)) {
-		ToggleFlag(vis_options_.flags[mjVIS_PERTFORCE]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_PERTFORCE]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_O)) {
-		ToggleFlag(vis_options_.flags[mjVIS_PERTOBJ]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_PERTOBJ]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_C)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CONTACTPOINT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CONTACTPOINT]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_N)) {
-		ToggleFlag(vis_options_.flags[mjVIS_ISLAND]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_ISLAND]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_F)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CONTACTFORCE]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CONTACTFORCE]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_P)) {
-		ToggleFlag(vis_options_.flags[mjVIS_CONTACTSPLIT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_CONTACTSPLIT]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_T)) {
-		ToggleFlag(vis_options_.flags[mjVIS_TRANSPARENT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_TRANSPARENT]);
 	} else if (!is_freecam_wasd && ImGui_IsChordJustPressed(ImGuiKey_A)) {
-		ToggleFlag(vis_options_.flags[mjVIS_AUTOCONNECT]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_AUTOCONNECT]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_M)) {
-		ToggleFlag(vis_options_.flags[mjVIS_COM]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_COM]);
 	} else if (!is_freecam_wasd && ImGui_IsChordJustPressed(ImGuiKey_D)) {
-		ToggleFlag(vis_options_.flags[mjVIS_STATIC]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_STATIC]);
 	} else if (!is_freecam_wasd && ImGui_IsChordJustPressed(ImGuiKey_W)) {
-		ToggleFlag(render_flags_[mjRND_WIREFRAME]);
+		ToggleFlag(ctx.render_flags[mjRND_WIREFRAME]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Semicolon)) {
-		ToggleFlag(vis_options_.flags[mjVIS_SKIN]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_SKIN]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_GraveAccent)) {
-		ToggleFlag(vis_options_.flags[mjVIS_BODYBVH]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_BODYBVH]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_Backslash)) {
-		ToggleFlag(vis_options_.flags[mjVIS_MESHBVH]);
+		ToggleFlag(ctx.vis_options->flags[mjVIS_MESHBVH]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_0 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[0]);
+		ToggleFlag(ctx.vis_options->sitegroup[0]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_1 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[1]);
+		ToggleFlag(ctx.vis_options->sitegroup[1]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_2 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[2]);
+		ToggleFlag(ctx.vis_options->sitegroup[2]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_3 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[3]);
+		ToggleFlag(ctx.vis_options->sitegroup[3]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_4 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[4]);
+		ToggleFlag(ctx.vis_options->sitegroup[4]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_5 | ImGuiMod_Shift)) {
-		ToggleFlag(vis_options_.sitegroup[5]);
+		ToggleFlag(ctx.vis_options->sitegroup[5]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_0)) {
-		ToggleFlag(vis_options_.geomgroup[0]);
+		ToggleFlag(ctx.vis_options->geomgroup[0]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_1)) {
-		ToggleFlag(vis_options_.geomgroup[1]);
+		ToggleFlag(ctx.vis_options->geomgroup[1]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_2)) {
-		ToggleFlag(vis_options_.geomgroup[2]);
+		ToggleFlag(ctx.vis_options->geomgroup[2]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_3)) {
-		ToggleFlag(vis_options_.geomgroup[3]);
+		ToggleFlag(ctx.vis_options->geomgroup[3]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_4)) {
-		ToggleFlag(vis_options_.geomgroup[4]);
+		ToggleFlag(ctx.vis_options->geomgroup[4]);
 	} else if (ImGui_IsChordJustPressed(ImGuiKey_5)) {
-		ToggleFlag(vis_options_.geomgroup[5]);
+		ToggleFlag(ctx.vis_options->geomgroup[5]);
 	} else if (has_model() && ImGui_IsChordJustPressed(ImGuiKey_Escape)) {
-		tmp_.camera_idx = SetCamera(model(), &camera_, kTumbleCameraIdx);
+		ctx.camera_idx = SetCamera(model(), ctx.camera, kTumbleCameraIdx);
 	} else if (has_model() && ImGui_IsChordJustPressed(ImGuiKey_LeftBracket)) {
-		tmp_.camera_idx = SetCamera(model(), &camera_, tmp_.camera_idx - 1);
+		ctx.camera_idx = SetCamera(model(), ctx.camera, ctx.camera_idx - 1);
 	} else if (has_model() && ImGui_IsChordJustPressed(ImGuiKey_RightBracket)) {
-		tmp_.camera_idx = SetCamera(model(), &camera_, tmp_.camera_idx + 1);
-	} else if (!is_freecam_wasd || !MoveCameraWithKeys(model(), &camera_, ReadImGuiCameraInput(), &tmp_.cam_speed)) {
-		// Unless WASD/QE flew the fly camera, offer the keys to plugins.
+		ctx.camera_idx = SetCamera(model(), ctx.camera, ctx.camera_idx + 1);
+	} else if ((!is_freecam_wasd || !MoveCameraWithKeys(model(), ctx.camera, ReadImGuiCameraInput(), &ctx.cam_speed)) &&
+	           IsNative(ctx)) {
+		// Unless WASD/QE flew the fly camera, offer the keys to plugins. Key
+		// handlers act on the host, so only the native viewer reaches them.
 		ForEachPlugin<KeyHandlerPlugin>([&](auto *plugin) {
 			if (plugin->key_chord && plugin->on_key_pressed) {
 				if (ImGui_IsChordJustPressed(plugin->key_chord)) {
@@ -1320,90 +1462,155 @@ void App::SetSpeedIndex(int idx)
 	::mujoco::studio::SetSpeedIndex(&step_control_, tmp_.speed_index, idx);
 }
 
+bool App::NativeUiContextsCurrent() const
+{
+	return window_ != nullptr && ImGui::GetCurrentContext() == window_->GetImGuiContext() &&
+	       implot_context_ != nullptr && ImPlot::GetCurrentContext() == implot_context_;
+}
+
+float App::AspectRatio(const ViewerUiContext &ctx) const
+{
+	if (IsNative(ctx)) {
+		return window_->GetAspectRatio();
+	}
+	const ImVec2 size = ImGui::GetIO().DisplaySize;
+	return size.y > 0.0f ? size.x / size.y : 1.0f;
+}
+
+void App::ResetForModelChange(ViewerUiContext &ctx)
+{
+	if (IsNative(ctx) || ctx.model_change == model_change_) {
+		return;
+	}
+	ctx.model_change = model_change_;
+	ctx.curr_element = nullptr;
+	ResetPerturbForModelChange(ctx.perturb);
+	if (!has_model()) {
+		return;
+	}
+	const mjModel *m        = model();
+	const mjvCamera &cam    = *ctx.camera;
+	const bool camera_stale = (cam.type == mjCAMERA_FIXED && (cam.fixedcamid < 0 || cam.fixedcamid >= m->ncam)) ||
+	                          (cam.type == mjCAMERA_TRACKING && (cam.trackbodyid < 0 || cam.trackbodyid >= m->nbody));
+	if (ctx.camera_reset == camera_reset_ && !camera_stale) {
+		return;
+	}
+	ctx.camera_reset    = camera_reset_;
+	ctx.camera_idx      = kTumbleCameraIdx;
+	const int model_cam = m->vis.global.cameraid;
+	if (model_cam >= 0 && model_cam < m->ncam) {
+		ctx.camera_idx = SetCamera(m, ctx.camera, model_cam);
+	} else {
+		mjv_defaultFreeCamera(m, ctx.camera);
+	}
+}
+
 void App::BuildGui()
 {
 	std::unique_lock<std::mutex> lock(physics_mutex_);
-	if (tmp_.full_screen) {
+	BuildUi(native_ui_context_);
+}
+
+void App::BuildWebFrame(ViewerUiContext &ctx)
+{
+	if (IsNative(ctx)) {
+		throw std::logic_error("BuildWebFrame needs a Web viewer context");
+	}
+	if (NativeUiContextsCurrent()) {
+		throw std::logic_error("BuildWebFrame needs the Web viewer's Dear ImGui context current");
+	}
+	std::unique_lock<std::mutex> lock(physics_mutex_);
+	ResetForModelChange(ctx);
+	HandleMouseEvents(ctx);
+	HandleKeyboardEvents(ctx);
+	BuildUi(ctx);
+}
+
+void App::BuildUi(ViewerUiContext &ctx)
+{
+	const bool native = IsNative(ctx);
+	if (ctx.full_screen) {
 		return;
 	}
 
-	if (!tmp_.style_editor) {
-		SetupTheme(ui_.theme);
+	if (!ctx.style_editor) {
+		SetupTheme(*ctx.theme);
 	}
 
-	ImGui::GetIO().FontGlobalScale = ui_.font_scale;
+	ImGui::GetIO().FontGlobalScale = *ctx.font_scale;
 
-	const ImVec4 workspace_rect = ConfigureDockingLayout(tmp_.toolbar, tmp_.status_bar);
+	const ImVec4 workspace_rect = ConfigureDockingLayout(ctx.toolbar, ctx.status_bar);
 
 	// Place charts in bottom right corner of the workspace.
 	const ImVec2 chart_size(250, 500);
 	const ImVec2 chart_pos(workspace_rect.x + workspace_rect.z - chart_size.x,
 	                       workspace_rect.y + workspace_rect.w - chart_size.y);
 
-	MainMenuGui();
+	MainMenuGui(ctx);
 
-	if (tmp_.toolbar) {
+	if (ctx.toolbar) {
 		if (ImGui::Begin("ToolBar")) {
-			ToolBarGui();
+			ToolBarGui(ctx);
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.status_bar) {
+	if (ctx.status_bar) {
 		ScopedStyle style;
 		style.Var(ImGuiStyleVar_CellPadding, ImVec2(0, 0));
 		style.Var(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
 		style.Var(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 		if (ImGui::Begin("StatusBar")) {
-			StatusBarGui();
+			StatusBarGui(ctx);
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.options_panel) {
-		if (ImGui::Begin("Options", &tmp_.options_panel)) {
-			ModelOptionsGui();
+	if (ctx.options_panel) {
+		if (ImGui::Begin("Options", &ctx.options_panel)) {
+			ModelOptionsGui(ctx);
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.inspector_panel) {
-		if (ImGui::Begin("Explorer", &tmp_.inspector_panel)) {
-			SpecExplorerGui();
+	if (ctx.inspector_panel) {
+		if (ImGui::Begin("Explorer", &ctx.inspector_panel)) {
+			SpecExplorerGui(ctx);
 		}
 		ImGui::End();
 
-		if (ImGui::Begin("Inspector", &tmp_.inspector_panel)) {
-			DataInspectorGui();
-		}
-		ImGui::End();
-	}
-
-	if (tmp_.editor_panel) {
-		if (ImGui::Begin("Editor (\xEF\x83\x83)", &tmp_.editor_panel)) {
-			SpecEditorGui();
+		if (ImGui::Begin("Inspector", &ctx.inspector_panel)) {
+			DataInspectorGui(ctx);
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.profiler) {
-		if (ImGui::Begin("Profiler", &tmp_.profiler, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-			ProfilerGui(model(), data(), &profiler_, tmp_.profiler_show_iter);
+	// The SpecEditor's guard is the native viewer's.
+	if (native && ctx.editor_panel) {
+		if (ImGui::Begin("Editor (\xEF\x83\x83)", &ctx.editor_panel)) {
+			SpecEditorGui(ctx);
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.console) {
-		if (ImGui::Begin("Console", &tmp_.console)) {
-			Console::Get().WindowGui();
+	if (ctx.profiler) {
+		if (ImGui::Begin("Profiler", &ctx.profiler, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+			ProfilerGui(model(), data(), &profiler_, ctx.profiler_show_iter);
+		}
+		ImGui::End();
+	}
+
+	if (ctx.console) {
+		if (ImGui::Begin("Console", &ctx.console)) {
+			Console::Get().WindowGui(/*host_controls=*/native);
 		} else if (ImGui::IsWindowCollapsed()) {
 			ImGui::SetWindowCollapsed(false);
-			tmp_.console = false;
+			ctx.console = false;
 		}
 		ImGui::End();
 	}
 
-	if (tmp_.picture_in_picture) {
+	if (native && tmp_.picture_in_picture) {
 		if (ImGui::Begin("Picture-in-Picture", &tmp_.picture_in_picture)) {
 			auto render_cb = [this](const PipState &pip, int width, int height) {
 				mjtByte *flags         = render_flags_;
@@ -1430,12 +1637,12 @@ void App::BuildGui()
 		ImGui::End();
 	}
 
-	if (tmp_.help) {
+	if (ctx.help) {
 		ScopedStyle style;
 		style.Var(ImGuiStyleVar_Alpha, 0.8f);
 		ImGui::SetNextWindowPos(ImVec2(workspace_rect.x, workspace_rect.y), ImGuiCond_Appearing);
 		ImGui::SetNextWindowSize(ImVec2(0, 0), ImGuiCond_Appearing);
-		if (ImGui::Begin("Help", &tmp_.help, ImGuiWindowFlags_AlwaysAutoResize)) {
+		if (ImGui::Begin("Help", &ctx.help, ImGuiWindowFlags_AlwaysAutoResize)) {
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 5.0f));
 			HelpGui();
 			ImGui::PopStyleVar();
@@ -1472,7 +1679,7 @@ void App::BuildGui()
 		EndOverlay();
 	}
 
-	if (tmp_.info) {
+	if (ctx.info) {
 		const float scale = ImGui::GetWindowDpiScale();
 		if (BeginOverlay("Info", OverlayPos::kBottomLeft, workspace_rect, 180.0f * scale)) {
 			InfoGui(model(), data(), step_control_.GetPauseState() == PauseState::kNormalPaused, fps_,
@@ -1480,12 +1687,13 @@ void App::BuildGui()
 		}
 		EndOverlay();
 	}
-	if (has_data()) {
+	// The native Info overlay's timers.
+	if (native && has_data()) {
 		std::copy_n(data()->timer, mjNTIMER, timer_prev_.begin());
 	}
 
 	// pause overlay
-	if (tmp_.info && has_model() && step_control_.GetPauseState() == PauseState::kNormalPaused) {
+	if (ctx.info && has_model() && step_control_.GetPauseState() == PauseState::kNormalPaused) {
 		TextOverlay("Pause", OverlayPos::kTop, workspace_rect, "PAUSE", ImVec4(0, 0, 0, 0), 3.0f);
 	}
 
@@ -1506,8 +1714,8 @@ void App::BuildGui()
 	}
 
 	// XYZ view gizmo.
-	if (tmp_.view_gizmo && has_model() && has_data()) {
-		ViewGizmoGui(model(), data(), camera_, tmp_.camera_idx, tmp_.view_gizmo_animation, workspace_rect);
+	if (ctx.view_gizmo && has_model() && has_data()) {
+		ViewGizmoGui(model(), data(), *ctx.camera, ctx.camera_idx, ctx.view_gizmo_animation, workspace_rect);
 	}
 
 	// Display a drag-and-drop message if no model is loaded.
@@ -1515,8 +1723,8 @@ void App::BuildGui()
 #ifndef __EMSCRIPTEN__
 		const char *text = "Load model file or drag-and-drop model file here.";
 
-		const float width      = window_->GetWidth() * ImGui::GetWindowDpiScale();
-		const float height     = window_->GetHeight() * ImGui::GetWindowDpiScale();
+		const float width  = native ? window_->GetWidth() * ImGui::GetWindowDpiScale() : ImGui::GetIO().DisplaySize.x;
+		const float height = native ? window_->GetHeight() * ImGui::GetWindowDpiScale() : ImGui::GetIO().DisplaySize.y;
 		const ImVec2 text_size = ImGui::CalcTextSize(text);
 
 		ImGui::SetNextWindowPos(ImVec2((width - text_size.x) / 2, height / 2), ImGuiCond_Always);
@@ -1532,21 +1740,33 @@ void App::BuildGui()
 #endif // !__EMSCRIPTEN__
 	}
 
-	FileDialogGui();
+	if (native) {
+		FileDialogGui(ctx);
+	}
 
-	if (tmp_.imgui_demo) {
+	if (ctx.imgui_demo) {
 		ImGui::ShowDemoWindow();
 	}
-	if (tmp_.implot_demo) {
+	if (ctx.implot_demo) {
 		ImPlot::ShowDemoWindow();
 	}
-	if (tmp_.style_editor) {
-		if (ImGui::Begin("Style Editor", &tmp_.style_editor)) {
+	if (ctx.style_editor) {
+		if (ImGui::Begin("Style Editor", &ctx.style_editor)) {
 			ImGui::ShowStyleEditor();
 		}
 		ImGui::End();
 	}
 
+	// The Filament scene editor and GuiPlugins act on the host process, so Web viewers never see them.
+	if (native) {
+		HostOnlyGui();
+	}
+
+	MaybeSaveSettings(ctx);
+}
+
+void App::HostOnlyGui()
+{
 	mjrfScene *scene = renderer_->GetScene("studio");
 	if (scene) {
 		if (ImGui::BeginMainMenuBar()) {
@@ -1587,52 +1807,48 @@ void App::BuildGui()
 	});
 
 	// This frame's windows are submitted, so pending state storage can be
-	// restored. Must precede the save below, which would otherwise write the
-	// defaults.
+	// restored. Must precede the settings save that follows this call, which
+	// would otherwise write the defaults.
 	ApplyWindowStateStorage();
-
-	ImGuiIO &io = ImGui::GetIO();
-	if (io.WantSaveIniSettings) {
-		SaveSettings();
-		io.WantSaveIniSettings = false;
-	}
 }
 
-void App::ModelOptionsGui()
+void App::ModelOptionsGui(ViewerUiContext &ctx)
 {
 	const float min_width               = GetExpectedLabelWidth();
 	const ImGuiChildFlags child_flags   = ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize;
 	const ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_Framed;
 
 	const SimulationGuiContext sim_ctx = {
-		.model             = model(),
-		.data              = data(),
-		.step_control      = &step_control_,
-		.timeline          = &timeline_,
-		.speed_index       = &tmp_.speed_index,
-		.key_idx           = &tmp_.key_idx,
-		.nthread           = &ui_.nthread,
-		.update_threadpool = &tmp_.update_threadpool,
-		.reset             = [this] { ViewerReset(); },
-		.reload                         = [this] { RequestModelReload(); },
+		.model        = model(),
+		.data         = data(),
+		.step_control = &step_control_,
+		.timeline     = &timeline_,
+		.speed_index  = &tmp_.speed_index,
+		.key_idx      = tmp_.key_idx,
+		.nthread      = ui_.nthread,
+		.reset        = [this, &ctx] { ViewerReset(ctx); },
+		.reload                         = [this, &ctx] { RequestModelReload(ctx); },
 		.align =
-		    [this] {
+		    [this, &ctx] {
 		       const int cam_id         = model()->vis.global.cameraid;
 		       if (cam_id >= 0 && cam_id < model()->ncam) {
-			       tmp_.camera_idx = SetCamera(model(), &camera_, cam_id);
+			       ctx.camera_idx = SetCamera(model(), ctx.camera, cam_id);
 		       } else {
-			       mjv_defaultFreeCamera(model(), &camera_);
+			       mjv_defaultFreeCamera(model(), ctx.camera);
 		       }
 		    },
-		.save_keyframe                  = [this] { SaveKeyframeIfAllowed(may_mutate_, model(), data(), tmp_.key_idx); },
+		.save_keyframe                  = [this, &ctx] { SaveKeyframeIfAllowed(ctx.may_mutate, model(), data(), tmp_.key_idx); },
+		.select_keyframe                = [this, &ctx](int key) { SelectKeyframe(ctx, key); },
+		.set_thread_count               = [this, &ctx](int nthread) { SetThreadCount(ctx, nthread); },
+		.single_step                    = [this, &ctx] { RequestSingleStep(ctx); },
 	};
 	SimulationGui(sim_ctx);
-	ApplyTimelineScrub();
+	ApplyTimelineScrub(ctx);
 
 	ImGui::BeginChild("PhysicsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Physics", node_flags, 0.65f)) {
-		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-		GuardSharedModelWrites(may_mutate_, model(), spec(), [&] { PhysicsGui(model(), spec(), min_width); });
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+		GuardSharedModelWrites(ctx.may_mutate, model(), spec(), [&] { PhysicsGui(model(), spec(), min_width); });
 		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
@@ -1649,7 +1865,7 @@ void App::ModelOptionsGui()
 
 		// Camera selector.
 		{
-			std::string cam_name = GetCameraName(model(), camera_, tmp_.camera_idx);
+			std::string cam_name = GetCameraName(model(), *ctx.camera, ctx.camera_idx);
 
 			char camera_text[32];
 			std::snprintf(camera_text, sizeof(camera_text), "%s  Camera", ICON_FA_CAMERA);
@@ -1657,9 +1873,9 @@ void App::ModelOptionsGui()
 			ImGui::SetNextItemWidth(combo_w);
 			if (ImGui::BeginCombo(camera_text, cam_name.c_str())) {
 				auto select = [&](int idx) {
-					std::string name = GetCameraName(model(), camera_, idx);
-					if (ImGui::Selectable(name.c_str(), (tmp_.camera_idx == idx))) {
-						tmp_.camera_idx = SetCamera(model(), &camera_, idx);
+					std::string name = GetCameraName(model(), *ctx.camera, idx);
+					if (ImGui::Selectable(name.c_str(), (ctx.camera_idx == idx))) {
+						ctx.camera_idx = SetCamera(model(), ctx.camera, idx);
 					}
 				};
 				select(kTumbleCameraIdx);
@@ -1677,10 +1893,10 @@ void App::ModelOptionsGui()
 			char label_text[32];
 			std::snprintf(label_text, sizeof(label_text), "%s  Label", ICON_FA_COMMENT);
 			ImGui::SetNextItemWidth(combo_w);
-			if (ImGui::BeginCombo(label_text, mjLABELSTRING[vis_options_.label])) {
+			if (ImGui::BeginCombo(label_text, mjLABELSTRING[ctx.vis_options->label])) {
 				for (int n = 0; n < mjNLABEL; n++) {
-					if (ImGui::Selectable(mjLABELSTRING[n], (vis_options_.label == n))) {
-						vis_options_.label = n;
+					if (ImGui::Selectable(mjLABELSTRING[n], (ctx.vis_options->label == n))) {
+						ctx.vis_options->label = n;
 					}
 				}
 				ImGui::EndCombo();
@@ -1692,10 +1908,10 @@ void App::ModelOptionsGui()
 			char frame_text[32];
 			std::snprintf(frame_text, sizeof(frame_text), "%s  Frame", ICON_FA_ARROWS);
 			ImGui::SetNextItemWidth(combo_w);
-			if (ImGui::BeginCombo(frame_text, mjFRAMESTRING[vis_options_.frame])) {
+			if (ImGui::BeginCombo(frame_text, mjFRAMESTRING[ctx.vis_options->frame])) {
 				for (int n = 0; n < mjNFRAME; n++) {
-					if (ImGui::Selectable(mjFRAMESTRING[n], (vis_options_.frame == n))) {
-						vis_options_.frame = n;
+					if (ImGui::Selectable(mjFRAMESTRING[n], (ctx.vis_options->frame == n))) {
+						ctx.vis_options->frame = n;
 					}
 				}
 				ImGui::EndCombo();
@@ -1707,7 +1923,7 @@ void App::ModelOptionsGui()
 			char copy_cam_label[48];
 			std::snprintf(copy_cam_label, sizeof(copy_cam_label), "%s  Copy Camera", ICON_FA_COPY);
 			if (ImGui::Button(copy_cam_label)) {
-				std::string camera_string = CameraToString(data(), &camera_);
+				std::string camera_string = CameraToString(data(), ctx.camera);
 				MaybeSaveToClipboard(camera_string);
 			}
 			ImGui::SetItemTooltip("%s", "Copy the current camera pose as an MJCF XML string");
@@ -1719,30 +1935,30 @@ void App::ModelOptionsGui()
 
 		ImGui::PopID();
 
-		RenderingGui(model(), &vis_options_, render_flags_, min_width);
+		RenderingGui(model(), ctx.vis_options, ctx.render_flags, min_width);
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 
 	ImGui::BeginChild("GroupsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Visibility Groups", node_flags, 0.65f)) {
-		GroupsGui(model(), &vis_options_, min_width);
+		GroupsGui(model(), ctx.vis_options, min_width);
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 
 	ImGui::BeginChild("VisualizationGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Visualization", node_flags, 0.65f)) {
-		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-		GuardSharedModelWrites(may_mutate_, model(), nullptr,
-		                       [&] { VisualizationGui(model(), &vis_options_, &camera_, min_width); });
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+		GuardSharedModelWrites(ctx.may_mutate, model(), nullptr,
+		                       [&] { VisualizationGui(model(), ctx.vis_options, ctx.camera, min_width); });
 		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 }
 
-void App::DataInspectorGui()
+void App::DataInspectorGui(ViewerUiContext &ctx)
 {
 	if (!has_data()) {
 		ImGui::Text("No mjData loaded.");
@@ -1755,8 +1971,8 @@ void App::DataInspectorGui()
 
 	ImGui::BeginChild("JointsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Joints", node_flags, 0.65f)) {
-		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-		GuardSharedDataWrites(may_mutate_, model(), data(), [&] { JointsGui(model(), data(), &vis_options_); });
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+		GuardSharedDataWrites(ctx.may_mutate, model(), data(), [&] { JointsGui(model(), data(), ctx.vis_options); });
 		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
@@ -1764,17 +1980,17 @@ void App::DataInspectorGui()
 
 	ImGui::BeginChild("ControlsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Controls", node_flags, 0.65f)) {
-		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-		GuardSharedDataWrites(may_mutate_, model(), data(), [&] {
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+		GuardSharedDataWrites(ctx.may_mutate, model(), data(), [&] {
 			float scale, rate;
 			step_control_.GetNoiseParameters(scale, rate);
 			NoiseGui(&step_control_);
-			if (!MutationAllowed(may_mutate_)) {
+			if (!MutationAllowed(ctx.may_mutate)) {
 				step_control_.SetNoiseParameters(scale, rate);
 			}
 			ImGui::Separator();
 
-			ControlsGui(model(), data(), &vis_options_);
+			ControlsGui(model(), data(), ctx.vis_options);
 		});
 		ImGui::EndDisabled();
 		ImGui::TreePop();
@@ -1790,23 +2006,23 @@ void App::DataInspectorGui()
 
 	ImGui::BeginChild("WatchGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Watch", node_flags, 0.65f)) {
-		WatchGui(model(), data(), tmp_.watch_field, sizeof(tmp_.watch_field), tmp_.watch_index);
+		WatchGui(model(), data(), ctx.watch_field, sizeof(ctx.watch_field), ctx.watch_index);
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 
 	ImGui::BeginChild("StateGui", { 0, 0 }, child_flags);
 	if (SectionHeader("State", node_flags, 0.65f)) {
-		ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-		GuardSharedDataWrites(may_mutate_, model(), data(),
-		                      [&] { StateGui(model(), data(), tmp_.state, tmp_.state_sig, min_width); });
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+		GuardSharedDataWrites(ctx.may_mutate, model(), data(),
+		                      [&] { StateGui(model(), data(), ctx.state, ctx.state_sig, min_width); });
 		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 }
 
-void App::SpecExplorerGui()
+void App::SpecExplorerGui(ViewerUiContext &ctx)
 {
 	if (!has_spec()) {
 		ImGui::Text("No mjSpec loaded.");
@@ -1816,46 +2032,46 @@ void App::SpecExplorerGui()
 	// Initialize the split height.
 	const ImVec2 region = ImGui::GetContentRegionAvail();
 	if (region.y > 60.0f) {
-		if (tmp_.explorer_split < 0) {
-			tmp_.explorer_split = region.y * 0.7f;
+		if (ctx.explorer_split < 0) {
+			ctx.explorer_split = region.y * 0.7f;
 		}
-		tmp_.explorer_split = std::clamp(tmp_.explorer_split, 20.0f, region.y - 40.0f);
+		ctx.explorer_split = std::clamp(ctx.explorer_split, 20.0f, region.y - 40.0f);
 	}
 
-	mjsElement *element = tmp_.curr_element;
+	mjsElement *element = ctx.curr_element;
 	bool open           = element != nullptr;
-	if (ImGui_BeginHSplit("SpecExplorerTree", &tmp_.explorer_split, &open)) {
+	if (ImGui_BeginHSplit("SpecExplorerTree", &ctx.explorer_split, &open)) {
 		SpecTreeGui(&element, spec());
 
-		if (element != tmp_.curr_element) {
-			tmp_.curr_element = element;
+		if (element != ctx.curr_element) {
+			ctx.curr_element = element;
 
 			// A different element was selected, so select it for perturb.
 			if (element) {
 				open                 = true;
 				const int element_id = mjs_getId(element);
 				if (element->elemtype == mjOBJ_BODY && IsElementInModel(model(), element) &&
-				    perturb_.select != element_id) {
-					mjv_defaultPerturb(&perturb_);
-					perturb_.select = element_id;
+				    ctx.perturb->select != element_id) {
+					mjv_defaultPerturb(ctx.perturb);
+					ctx.perturb->select = element_id;
 				}
 			}
 		}
 
-		if (ImGui_HSplit("SpecExplorerProperties", &tmp_.explorer_split, &open)) {
-			ImGui::Text("%s", mju_type2Str(tmp_.curr_element->elemtype));
+		if (ImGui_HSplit("SpecExplorerProperties", &ctx.explorer_split, &open)) {
+			ImGui::Text("%s", mju_type2Str(ctx.curr_element->elemtype));
 			ImGui::SameLine();
-			ImGui::Text("(%d)", mjs_getId(tmp_.curr_element));
+			ImGui::Text("(%d)", mjs_getId(ctx.curr_element));
 			ImGui::SameLine(ImGui::GetContentRegionAvail().x - 100.0f);
 
 			auto mode_button = [&](const char *label, const char *tooltip, SpecPropertiesMode mode) {
 				ScopedStyle style;
 				style.Var(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-				if (tmp_.spec_prop_mode == mode) {
+				if (ctx.spec_prop_mode == mode) {
 					style.Color(ImGuiCol_Button, ImGuiCol_ButtonActive);
 				}
 				if (ImGui::Button(label, ImVec2(24.0f, 20.0f))) {
-					tmp_.spec_prop_mode = mode;
+					ctx.spec_prop_mode = mode;
 				}
 				ImGui::SetItemTooltip("%s", tooltip);
 			};
@@ -1868,22 +2084,22 @@ void App::SpecExplorerGui()
 
 			ImGui::Separator();
 
-			if (tmp_.spec_prop_mode == SpecPropertiesMode::kSpec) {
+			if (ctx.spec_prop_mode == SpecPropertiesMode::kSpec) {
 				ElementSpecGui(element);
-			} else if (tmp_.spec_prop_mode == SpecPropertiesMode::kModel) {
-				ElementModelGui(model(), tmp_.curr_element);
+			} else if (ctx.spec_prop_mode == SpecPropertiesMode::kModel) {
+				ElementModelGui(model(), ctx.curr_element);
 			} else {
-				ElementDataGui(model(), data(), tmp_.curr_element);
+				ElementDataGui(model(), data(), ctx.curr_element);
 			}
 		}
 		if (!open) {
-			tmp_.curr_element = nullptr;
+			ctx.curr_element = nullptr;
 		}
 	}
 	ImGui_EndHSplit(open);
 }
 
-void App::SpecEditorGui()
+void App::SpecEditorGui(ViewerUiContext &ctx)
 {
 	if (ImGui::BeginChild("SpecEditor", ImVec2(-1, 36))) {
 		if (ImGui::BeginTable("##SpecEditorHeader", 3)) {
@@ -1908,11 +2124,11 @@ void App::SpecEditorGui()
 			bool is_dark          = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x < 0.5f;
 			ImColor compile_green = is_dark ? ImColor(40, 125, 60, 255) : ImColor(40, 180, 40, 255);
 			ImGui::PushStyleColor(ImGuiCol_Button, compile_green.Value);
-			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
+			ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 			if (ImGui::Button("Compile and Reload", ImVec2(-1, 0))) {
 				// Local spec staging is allowed for anyone; only the compile into the shared sim needs the lease,
 				// asked again when the request is applied.
-				recompile_spec_ = MutationAllowed(may_mutate_);
+				RequestRecompile(ctx);
 			}
 			ImGui::EndDisabled();
 			ImGui::PopStyleColor();
@@ -1956,21 +2172,21 @@ void App::SpecEditorGui()
 	// Initialize the split height.
 	const ImVec2 region = ImGui::GetContentRegionAvail();
 	if (region.y > 60.0f) {
-		if (tmp_.editor_split < 0) {
-			tmp_.editor_split = region.y * 0.7f;
+		if (ctx.editor_split < 0) {
+			ctx.editor_split = region.y * 0.7f;
 		}
-		tmp_.editor_split = std::clamp(tmp_.editor_split, 20.0f, region.y - 40.0f);
+		ctx.editor_split = std::clamp(ctx.editor_split, 20.0f, region.y - 40.0f);
 	}
 
 	mjsElement *element = spec_editor_.GetActiveElement();
 
 	bool open = element != nullptr;
-	if (ImGui_BeginHSplit("SpecEditorTree", &tmp_.editor_split, &open)) {
+	if (ImGui_BeginHSplit("SpecEditorTree", &ctx.editor_split, &open)) {
 		SpecTreeGui(&element, spec_editor_.GetActiveSpec(), &spec_editor_);
 		open = element != nullptr;
 		spec_editor_.SetActiveElement(element);
 
-		if (ImGui_HSplit("SpecEditorProperties", &tmp_.editor_split, &open)) {
+		if (ImGui_HSplit("SpecEditorProperties", &ctx.editor_split, &open)) {
 			ImGui::Text("%s", mju_type2Str(element->elemtype));
 			ImGui::SameLine();
 			ImGui::Text("(%d)", mjs_getId(element));
@@ -2145,7 +2361,7 @@ void App::HelpGui()
 	ImGui::Columns();
 }
 
-void App::ToolBarGui()
+void App::ToolBarGui(ViewerUiContext &ctx)
 {
 	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(0, 0));
 	if (ImGui::BeginTable("##ToolBarTable", 2)) {
@@ -2173,7 +2389,7 @@ void App::ToolBarGui()
 		{
 			style.Var(ImGuiStyleVar_FrameRounding, 2.0f);
 			if (ImGui::Button(ICON_RELOAD_MODEL, square_size)) {
-				RequestModelReload();
+				RequestModelReload(ctx);
 			}
 			ImGui::SetItemTooltip("%s", "Reload");
 		}
@@ -2181,7 +2397,7 @@ void App::ToolBarGui()
 		// Reset button.
 		ImGui::SameLine(0, 0.5 * separator_width);
 		if (ImGui::Button(ICON_RESET_MODEL, square_size)) {
-			ViewerReset();
+			ViewerReset(ctx);
 		}
 		ImGui::SetItemTooltip("%s", "Reset");
 
@@ -2191,24 +2407,24 @@ void App::ToolBarGui()
 
 		ImGui::SameLine(0, separator_width);
 		TimelineScrubberGui(model(), data(), step_control_, timeline_);
-		ApplyTimelineScrub();
+		ApplyTimelineScrub(ctx);
 
 		ImGui::TableNextColumn();
 
-		CameraSelectionGui(model(), data(), camera_, tmp_.camera_idx);
+		CameraSelectionGui(model(), data(), *ctx.camera, ctx.camera_idx);
 
 		ImGui::SameLine();
-		LabelSelectionGui(&vis_options_);
+		LabelSelectionGui(ctx.vis_options);
 
 		ImGui::SameLine();
-		FrameSelectionGui(&vis_options_);
+		FrameSelectionGui(ctx.vis_options);
 
 		ImGui::EndTable();
 	}
 	ImGui::PopStyleVar();
 }
 
-void App::StatusBarGui()
+void App::StatusBarGui(ViewerUiContext &ctx)
 {
 	if (ImGui::BeginTable("##StatusBarTable", 2)) {
 		ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
@@ -2224,53 +2440,64 @@ void App::StatusBarGui()
 		}
 
 		ImGui::TableNextColumn();
-		Console::Get().StatusGui(&tmp_.console);
+		Console::Get().StatusGui(&ctx.console);
 
 		ImGui::EndTable();
 	}
 }
 
-void App::MainMenuGui()
+void App::MainMenuGui(ViewerUiContext &ctx)
 {
+	const bool native = IsNative(ctx);
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
 	                    ImVec2(12.0f * ImGui::GetStyle().FontScaleDpi, ImGui::GetStyle().ItemSpacing.y));
 	if (ImGui::BeginMainMenuBar()) {
 		if (ImGui::BeginMenu("File")) {
 #ifndef __EMSCRIPTEN__
-			// Cue only: RequestModelLoad and the save paths ask the guard themselves.
-			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-			if (ImGui::MenuItem("Open Model File", "Ctrl+O")) {
-				tmp_.file_dialog = UiTempState::FileDialog_Load;
+			// File dialogs, saves and screenshots run on the host, so Web viewers never see them.
+			if (native) {
+				// Cue only: the action methods ask the guard themselves.
+				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+				if (ImGui::MenuItem("Open Model File", "Ctrl+O")) {
+					OpenFileDialog(ctx, FileDialog_Load);
+				}
+				ImGui::EndDisabled();
+				ImGui::Separator();
+				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+				if (ImGui::MenuItem("Save XML", "Ctrl+S")) {
+					OpenFileDialog(ctx, FileDialog_SaveXml);
+				}
+				if (ImGui::MenuItem("Save MJB", "Ctrl+Shift+S")) {
+					OpenFileDialog(ctx, FileDialog_SaveMjb);
+				}
+				if (ImGui::MenuItem("Save Screenshot", "Ctrl+P")) {
+					OpenFileDialog(ctx, FileDialog_SaveScreenshot);
+				}
+				ImGui::Separator();
+				if (ImGui::MenuItem("Print Model", "Ctrl+M")) {
+					OpenFileDialog(ctx, FileDialog_PrintModel);
+				}
+				if (ImGui::MenuItem("Print Data", "Ctrl+D")) {
+					OpenFileDialog(ctx, FileDialog_PrintData);
+				}
+				ImGui::EndDisabled();
+				ImGui::Separator();
 			}
-			ImGui::EndDisabled();
-			ImGui::Separator();
-			ImGui::BeginDisabled(!MutationAllowed(may_mutate_));
-			if (ImGui::MenuItem("Save XML", "Ctrl+S")) {
-				tmp_.file_dialog = UiTempState::FileDialog_SaveXml;
-			}
-			if (ImGui::MenuItem("Save MJB", "Ctrl+Shift+S")) {
-				tmp_.file_dialog = UiTempState::FileDialog_SaveMjb;
-			}
-			ImGui::EndDisabled();
-			if (ImGui::MenuItem("Save Screenshot", "Ctrl+P")) {
-				tmp_.file_dialog = UiTempState::FileDialog_SaveScreenshot;
-			}
-			ImGui::Separator();
-			if (ImGui::MenuItem("Print Model", "Ctrl+M")) {
-				tmp_.file_dialog = UiTempState::FileDialog_PrintModel;
-			}
-			if (ImGui::MenuItem("Print Data", "Ctrl+D")) {
-				tmp_.file_dialog = UiTempState::FileDialog_PrintData;
-			}
-			ImGui::Separator();
 #endif // !__EMSCRIPTEN__
+			ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 			if (ImGui::MenuItem("Unload", "Ctrl+U")) {
-				BuildModel(EmptyModel{});
+				RequestUnload(ctx);
 			}
+			ImGui::EndDisabled();
 #ifndef __EMSCRIPTEN__
-			ImGui::Separator();
-			if (ImGui::MenuItem("Quit", "Ctrl+Q")) {
-				tmp_.should_exit = true;
+			// Quit ends the host process, so Web viewers never see it.
+			if (native) {
+				ImGui::Separator();
+				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+				if (ImGui::MenuItem("Quit", "Ctrl+Q")) {
+					RequestQuit(ctx);
+				}
+				ImGui::EndDisabled();
 			}
 #endif // !__EMSCRIPTEN__
 			ImGui::EndMenu();
@@ -2285,36 +2512,35 @@ void App::MainMenuGui()
 				}
 			}
 			if (ImGui::MenuItem("Reset", "Backspace")) {
-				ViewerReset();
+				ViewerReset(ctx);
 			}
 			if (ImGui::MenuItem("Reload", "Ctrl+L")) {
-				RequestModelReload();
+				RequestModelReload(ctx);
 			}
 			if (model()->nkey > 0) {
 				ImGui::Separator();
 				if (ImGui::BeginMenu("Keyframes")) {
-					if (tmp_.key_idx >= model()->nkey || tmp_.key_idx < -1) {
-						tmp_.key_idx = -1;
-					}
-					std::string key_name = GetKeyframeName(model(), tmp_.key_idx);
+					// Shown clamped; the shared index is only written through SelectKeyframe.
+					const int key_idx    = (tmp_.key_idx >= -1 && tmp_.key_idx < model()->nkey) ? tmp_.key_idx : -1;
+					std::string key_name = GetKeyframeName(model(), key_idx);
 					ImGui::SetNextItemWidth(200);
 					if (ImGui::BeginCombo("##Key", key_name.c_str())) {
-						if (ImGui::Selectable("\xE2\x80\x94", (tmp_.key_idx == -1))) {
-							ViewerReset(-1);
+						if (ImGui::Selectable("\xE2\x80\x94", (key_idx == -1))) {
+							SelectKeyframe(ctx, -1);
 						}
 						for (int k = 0; k < model()->nkey; k++) {
 							std::string item_name = GetKeyframeName(model(), k);
 							ImGui::PushID(k);
-							if (ImGui::Selectable(item_name.c_str(), (tmp_.key_idx == k))) {
-								ViewerReset(k);
+							if (ImGui::Selectable(item_name.c_str(), (key_idx == k))) {
+								SelectKeyframe(ctx, k);
 							}
 							ImGui::PopID();
 						}
 						ImGui::EndCombo();
 					}
-					ImGui::BeginDisabled(tmp_.key_idx < 0 || tmp_.key_idx >= model()->nkey);
+					ImGui::BeginDisabled(key_idx < 0);
 					if (ImGui::MenuItem("Save")) {
-						SaveKeyframeIfAllowed(may_mutate_, model(), data(), tmp_.key_idx);
+						SaveKeyframeIfAllowed(ctx.may_mutate, model(), data(), key_idx);
 					}
 					ImGui::EndDisabled();
 					if (ImGui::MenuItem("Copy")) {
@@ -2328,68 +2554,74 @@ void App::MainMenuGui()
 		}
 
 		if (ImGui::BeginMenu("View")) {
-			if (ImGui::MenuItem("Save Config")) {
-				SaveSettings();
+			// The settings file is the host's, so Web viewers never see these.
+			if (native) {
+				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+				if (ImGui::MenuItem("Save Config")) {
+					SaveConfig(ctx);
+				}
+				if (ImGui::MenuItem("Reset Config")) {
+					ResetConfig(ctx);
+				}
+				ImGui::EndDisabled();
+				ImGui::Separator();
 			}
-			if (ImGui::MenuItem("Reset Config")) {
-				ResetConfig(ini_path_);
-				LoadSettings();
-			}
-			ImGui::Separator();
 
-			if (ImGui::MenuItem("Options", "Tab", tmp_.options_panel)) {
-				tmp_.options_panel = !tmp_.options_panel;
+			if (ImGui::MenuItem("Options", "Tab", ctx.options_panel)) {
+				ctx.options_panel = !ctx.options_panel;
 			}
-			if (ImGui::MenuItem("Inspector", "Shift+Tab", tmp_.inspector_panel)) {
-				tmp_.inspector_panel = !tmp_.inspector_panel;
+			if (ImGui::MenuItem("Inspector", "Shift+Tab", ctx.inspector_panel)) {
+				ctx.inspector_panel = !ctx.inspector_panel;
 			}
-			if (ImGui::MenuItem("Editor (\xEF\x83\x83)", nullptr, tmp_.editor_panel)) {
-				tmp_.editor_panel = !tmp_.editor_panel;
-				if (tmp_.editor_panel) {
-					tmp_.inspector_panel = true;
+			if (native && ImGui::MenuItem("Editor (\xEF\x83\x83)", nullptr, ctx.editor_panel)) {
+				ctx.editor_panel = !ctx.editor_panel;
+				if (ctx.editor_panel) {
+					ctx.inspector_panel = true;
 				}
 			}
-			if (ImGui::MenuItem("Toolbar", nullptr, tmp_.toolbar)) {
-				tmp_.toolbar = !tmp_.toolbar;
+			if (ImGui::MenuItem("Toolbar", nullptr, ctx.toolbar)) {
+				ctx.toolbar = !ctx.toolbar;
 			}
-			if (ImGui::MenuItem("View Gizmo", nullptr, tmp_.view_gizmo)) {
-				tmp_.view_gizmo = !tmp_.view_gizmo;
+			if (ImGui::MenuItem("View Gizmo", nullptr, ctx.view_gizmo)) {
+				ctx.view_gizmo = !ctx.view_gizmo;
 			}
-			if (ImGui::MenuItem("Status Bar", nullptr, tmp_.status_bar)) {
-				tmp_.status_bar = !tmp_.status_bar;
+			if (ImGui::MenuItem("Status Bar", nullptr, ctx.status_bar)) {
+				ctx.status_bar = !ctx.status_bar;
 			}
-			if (ImGui::MenuItem("Full Screen", "F11", tmp_.full_screen)) {
-				tmp_.full_screen = !tmp_.full_screen;
+			if (ImGui::MenuItem("Full Screen", "F11", ctx.full_screen)) {
+				ctx.full_screen = !ctx.full_screen;
 			}
 			ImGui::Separator();
 
-			if (ImGui::MenuItem("Info", "F2", tmp_.info)) {
-				ToggleWindow(tmp_.info);
+			if (ImGui::MenuItem("Info", "F2", ctx.info)) {
+				ToggleWindow(ctx.info);
 			}
-			if (ImGui::MenuItem("Profiler", "F3", tmp_.profiler)) {
-				if (!tmp_.profiler) {
-					tmp_.profiler           = true;
-					tmp_.profiler_show_iter = false;
-				} else if (!tmp_.profiler_show_iter) {
-					tmp_.profiler_show_iter = true;
+			if (ImGui::MenuItem("Profiler", "F3", ctx.profiler)) {
+				if (!ctx.profiler) {
+					ctx.profiler           = true;
+					ctx.profiler_show_iter = false;
+				} else if (!ctx.profiler_show_iter) {
+					ctx.profiler_show_iter = true;
 				} else {
-					tmp_.profiler = false;
+					ctx.profiler = false;
 				}
 			}
-			if (ImGui::MenuItem("Console", nullptr, tmp_.console)) {
-				ToggleWindow(tmp_.console);
+			if (ImGui::MenuItem("Console", nullptr, ctx.console)) {
+				ToggleWindow(ctx.console);
 			}
 			ImGui::Separator();
 
-			if (ImGui::MenuItem("Picture-in-Picture", nullptr, tmp_.picture_in_picture)) {
-				tmp_.picture_in_picture = !tmp_.picture_in_picture;
+			if (native) {
+				if (ImGui::MenuItem("Picture-in-Picture", nullptr, tmp_.picture_in_picture)) {
+					tmp_.picture_in_picture = !tmp_.picture_in_picture;
+				}
+				ImGui::Separator();
 			}
-			ImGui::Separator();
 
-			ThemeMenuGui(&ui_.theme);
+			ThemeMenuGui(ctx.theme);
 
 #ifdef __linux__
-			if (ImGui::BeginMenu("Graphics Mode (Experimental)")) {
+			if (native && ImGui::BeginMenu("Graphics Mode (Experimental)")) {
 				std::optional<GraphicsMode> mode;
 				if (ImGui::MenuItem("Filament OpenGL", nullptr,
 				                    window_->GetGraphicsMode() == GraphicsMode::FilamentOpenGl)) {
@@ -2426,45 +2658,45 @@ void App::MainMenuGui()
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Plugins")) {
+		if (native && ImGui::BeginMenu("Plugins")) {
 			// Placeholder menu item that will be populated by plugins later on. We
 			// do this now in so that the menu is present at the right place.
 			ImGui::EndMenu();
 		}
 		if (ImGui::BeginMenu("Help")) {
-			if (ImGui::MenuItem("Help", "F1", tmp_.help)) {
-				ToggleWindow(tmp_.help);
+			if (ImGui::MenuItem("Help", "F1", ctx.help)) {
+				ToggleWindow(ctx.help);
 			}
 			ImGui::Separator();
-			if (ImGui::MenuItem("Style Editor", "", tmp_.style_editor)) {
-				tmp_.style_editor = !tmp_.style_editor;
+			if (ImGui::MenuItem("Style Editor", "", ctx.style_editor)) {
+				ctx.style_editor = !ctx.style_editor;
 			}
 			ImGui::Separator();
 			if (ImGui::MenuItem("ImGui Demo")) {
-				tmp_.imgui_demo = !tmp_.imgui_demo;
+				ctx.imgui_demo = !ctx.imgui_demo;
 			}
 			if (ImGui::MenuItem("ImPlot Demo")) {
-				tmp_.implot_demo = !tmp_.implot_demo;
+				ctx.implot_demo = !ctx.implot_demo;
 			}
 			ImGui::Separator();
 			std::string version = "Version " + std::string(mj_versionString());
 			ImGui::MenuItem(version.c_str());
 			ImGui::EndMenu();
 		}
-		ViewerRoleGui();
+		ViewerRoleGui(ctx);
 		ImGui::EndMainMenuBar();
 	}
 	ImGui::PopStyleVar();
 }
 
-void App::ViewerRoleGui()
+void App::ViewerRoleGui(ViewerUiContext &ctx)
 {
-	if (!viewer_role_) {
+	if (!ctx.role) {
 		return;
 	}
-	const ViewerRoleStatus status = viewer_role_();
+	const ViewerRoleStatus status = ctx.role();
 	if (status.active) {
-		take_control_notice_.message.clear();
+		ctx.take_control_notice.message.clear();
 	}
 
 	ImGui::Separator();
@@ -2473,10 +2705,10 @@ void App::ViewerRoleGui()
 	ImGui::Text("Role: %s", RoleLabel(status));
 	ImGui::PopStyleColor();
 
-	ImGui::BeginDisabled(!take_control_ || !CanTakeControl(status));
+	ImGui::BeginDisabled(!ctx.take_control || !CanTakeControl(status));
 	if (ImGui::SmallButton("Take control")) {
-		if (!AttemptTakeControl(viewer_role_, take_control_, take_control_notice_)) {
-			Console::Get().Log(mjLOG_WARNING, take_control_notice_.message);
+		if (!AttemptTakeControl(ctx.role, ctx.take_control, ctx.take_control_notice)) {
+			Console::Get().Log(mjLOG_WARNING, ctx.take_control_notice.message);
 		}
 	}
 	ImGui::EndDisabled();
@@ -2484,53 +2716,61 @@ void App::ViewerRoleGui()
 		ImGui::SetTooltip("%s", TakeControlHint(status));
 	}
 
-	if (!take_control_notice_.message.empty()) {
+	if (!ctx.take_control_notice.message.empty()) {
 		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.25f, 0.25f, 1.0f));
-		ImGui::Text("%s", take_control_notice_.message.c_str());
+		ImGui::Text("%s", ctx.take_control_notice.message.c_str());
 		ImGui::PopStyleColor();
 	}
 }
 
-void App::FileDialogGui()
+void App::FileDialogGui(ViewerUiContext &ctx)
 {
-	if (tmp_.file_dialog == UiTempState::FileDialog_None) {
+	if (tmp_.file_dialog == FileDialog_None) {
 		return;
 	}
 
 	ImVec2 center = ImGui::GetMainViewport()->GetCenter();
 	ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 	if (ImGui::BeginPopupModal("FileDialog", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
-		const DialogResult res = tmp_.file_dialog == UiTempState::FileDialog_Load ? OpenFileDialog(tmp_.filename) :
-		                                                                            SaveFileDialog(tmp_.filename);
+		const DialogResult res = tmp_.file_dialog == FileDialog_Load ? ::mujoco::studio::OpenFileDialog(tmp_.filename) :
+		                                                               SaveFileDialog(tmp_.filename);
 
 		if (res.status == DialogResult::kAccepted) {
 			tmp_.last_path[tmp_.file_dialog] = res.path;
 			switch (tmp_.file_dialog) {
-				case UiTempState::FileDialog_Load:
-					RequestModelLoad(res.path);
+				case FileDialog_Load:
+					RequestModelLoad(ctx, res.path);
 					break;
-				case UiTempState::FileDialog_SaveXml:
-					if (MutationAllowed(may_mutate_)) {
-						mj_saveLastXML(res.path.c_str(), model(), nullptr, 0);
+				case FileDialog_SaveXml:
+					SaveModel(ctx, res.path, ModelFormat::kXml);
+					break;
+				case FileDialog_SaveMjb:
+					SaveModel(ctx, res.path, ModelFormat::kMjb);
+					break;
+				case FileDialog_SaveScreenshot: {
+					if (!MutationAllowed(ctx.may_mutate)) {
+						WarnMutationDenied("screenshot");
+						break;
 					}
-					break;
-				case UiTempState::FileDialog_SaveMjb:
-					if (MutationAllowed(may_mutate_)) {
-						mj_saveModel(model(), res.path.c_str(), nullptr, 0);
-					}
-					break;
-				case UiTempState::FileDialog_SaveScreenshot: {
 					const int width  = window_->GetWidth();
 					const int height = window_->GetHeight();
-					auto buffer      = RenderToTexture(&camera_, width, height);
+					auto buffer      = RenderToTexture(ctx.camera, width, height);
 					SaveToWebp(width, height, buffer.data(), res.path);
 					break;
 				}
-				case UiTempState::FileDialog_PrintModel:
-					mj_printModel(model(), res.path.c_str());
+				case FileDialog_PrintModel:
+					if (MutationAllowed(ctx.may_mutate)) {
+						mj_printModel(model(), res.path.c_str());
+					} else {
+						WarnMutationDenied("print model");
+					}
 					break;
-				case UiTempState::FileDialog_PrintData:
-					mj_printData(model(), data(), res.path.c_str());
+				case FileDialog_PrintData:
+					if (MutationAllowed(ctx.may_mutate)) {
+						mj_printData(model(), data(), res.path.c_str());
+					} else {
+						WarnMutationDenied("print data");
+					}
 					break;
 				default:
 					break;
@@ -2542,14 +2782,14 @@ void App::FileDialogGui()
 			tmp_.filename[res.path.size()] = 0;
 		}
 		if (res.status != DialogResult::kPending) {
-			tmp_.file_dialog = UiTempState::FileDialog_None;
+			tmp_.file_dialog = FileDialog_None;
 			ImGui::CloseCurrentPopup();
 			window_->EnableWindowResizing();
 		}
 		ImGui::EndPopup();
 	}
 
-	if (!ImGui::IsPopupOpen("FileDialog") && tmp_.file_dialog != UiTempState::FileDialog_None) {
+	if (!ImGui::IsPopupOpen("FileDialog") && tmp_.file_dialog != FileDialog_None) {
 		const std::string &src = tmp_.last_path[tmp_.file_dialog];
 		strncpy(tmp_.filename, src.c_str(), src.size());
 		tmp_.filename[src.size()] = 0;

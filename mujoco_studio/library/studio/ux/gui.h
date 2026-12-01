@@ -11,6 +11,10 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): the Simulation panel sets the keyframe index and thread count and single-steps
+// through callbacks;
+// ViewGizmoAnimation moved to camera_control.h.
 
 #ifndef MUJOCO_STUDIO_UX_GUI_H_
 #define MUJOCO_STUDIO_UX_GUI_H_
@@ -33,6 +37,7 @@
 #include "studio/sim/sim_history.h"
 #include "studio/sim/sim_profiler.h"
 #include "studio/sim/step_control.h"
+#include "studio/ux/camera_control.h"
 #include "studio/ux/theme.h"
 
 namespace mujoco::studio {
@@ -139,7 +144,8 @@ void TimelineScrubberGui(const mjModel *model, mjData *data, StepControl &step_c
 
 // Everything the Simulation panel reads or drives. All pointers are owned by
 // the caller and edited in place; the callbacks perform application actions the
-// panel cannot do on its own.
+// panel cannot do on its own. Every callback is required: the panel calls them
+// without a null check.
 struct SimulationGuiContext
 {
 	const mjModel *model              = nullptr;
@@ -147,13 +153,15 @@ struct SimulationGuiContext
 	StepControl *step_control         = nullptr;
 	SimulationTimelineState *timeline = nullptr;
 	int *speed_index                  = nullptr;
-	int *key_idx                      = nullptr;
-	int *nthread                      = nullptr;
-	bool *update_threadpool           = nullptr;
+	int key_idx                       = -1;
+	int nthread                       = 0;
 	std::function<void()> reset; // reset the physics state
 	std::function<void()> reload; // reload the model
 	std::function<void()> align; // recenter the camera on the model
 	std::function<void()> save_keyframe; // save active state to key_idx
+	std::function<void(int)> select_keyframe; // select a keyframe and reset to it
+	std::function<void(int)> set_thread_count; // resize the physics thread pool
+	std::function<void()> single_step; // advance one physics step while paused
 };
 
 // The Simulation panel: reset / reload / align, a pause-run toggle, the speed
@@ -182,16 +190,6 @@ std::string GetCameraName(const mjModel *model, const mjvCamera &camera, int ind
 
 // UX for selecting the camera.
 bool CameraSelectionGui(const mjModel *model, mjData *data, mjvCamera &camera, int &index);
-
-// Transient camera animation state of ViewGizmoGui, owned by the caller.
-struct ViewGizmoAnimation
-{
-	double start_time       = -1.0; // negative when idle
-	double start_azimuth    = 0;
-	double start_elevation  = 0;
-	double target_azimuth   = 0;
-	double target_elevation = 0;
-};
 
 // XYZ axes in the top-right corner of the 3D view (`workspace_rect`, from
 // ConfigureDockingLayout) that turn with the camera. Clicking an axis animates

@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): GuiTheme moved to gui_theme.h.
 
 #ifndef MUJOCO_STUDIO_UX_THEME_H_
 #define MUJOCO_STUDIO_UX_THEME_H_
@@ -20,16 +22,9 @@
 // this without pulling in the full GUI library.
 
 #include <imgui.h>
+#include "studio/ux/gui_theme.h"
 
 namespace mujoco::studio {
-
-// Standard default UX themes for MuJoCo applications.
-enum class GuiTheme
-{
-	kLight,
-	kDark,
-	kClassic,
-};
 
 // Updates the ImGui internal style state to match the requested theme. Sizes
 // are derived from the current style's FontScaleDpi, so set that first.

@@ -108,8 +108,8 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.handle_signals = options.handle_signals;
 	config.quit_requested = options.quit_requested;
 	config.log_debug      = options.log_debug;
-	config.may_mutate     = adapter.ViewerMutationGuard();
-	config.viewer_role    = [&adapter] { return adapter.NativeViewerRoleStatus(); };
+	config.may_mutate     = adapter.ViewerMutationGuard(adapter.NativeViewerId());
+	config.viewer_role    = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
 	config.take_control   = [&adapter] { return adapter.NativeViewerTakeControl(); };
 	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
 	config.on_app_ready   = [&](mujoco::studio::SimControl &) {

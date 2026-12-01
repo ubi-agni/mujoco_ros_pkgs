@@ -63,12 +63,13 @@ public:
 	/// The one registry for this host. The in-process Studio window registers as the native viewer at construction.
 	ViewerRegistry &Viewers() { return viewers_; }
 	ViewerConnectionId NativeViewerId() const { return native_viewer_; }
-	/// For LauncherConfig::may_mutate. Every call takes a fresh lease for the native viewer, so it denies as soon as
-	/// that viewer is not Active. Does not cover plugin, ROS, Python or Control API edits, which are not viewer actions.
-	std::function<bool()> ViewerMutationGuard();
-	/// For LauncherConfig::viewer_role. Reflects the registry for the native viewer on every call; a viewer the
-	/// registry no longer knows reads as Passive.
-	mujoco::studio::ViewerRoleStatus NativeViewerRoleStatus() const;
+	/// The host guard for viewer `id`'s UI context; with NativeViewerId() it is LauncherConfig::may_mutate. Every call
+	/// takes a fresh lease for `id`, so it denies as soon as that viewer is not Active, and always for an id the
+	/// registry does not know. Does not cover plugin, ROS, Python or Control API edits, which are not viewer actions.
+	std::function<bool()> ViewerMutationGuard(ViewerConnectionId id);
+	/// The role shown in viewer `id`'s UI; with NativeViewerId() it backs LauncherConfig::viewer_role. Reflects the
+	/// registry on every call; a viewer the registry does not know reads as Passive.
+	mujoco::studio::ViewerRoleStatus ViewerRoleStatus(ViewerConnectionId id) const;
 	/// For LauncherConfig::take_control. The registry decides: vacant-only, never a steal.
 	bool NativeViewerTakeControl();
 	/// Any thread: Studio recompiles its model in place on its next update.

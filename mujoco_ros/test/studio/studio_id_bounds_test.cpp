@@ -225,7 +225,8 @@ TEST(StudioIdBounds, AppResetsPerturbOnLoadAndRecompile)
       return n;
 	};
 	EXPECT_EQ(count("ResetPerturbForModelChange(&perturb_)"), 2) << "OnModelLoaded and RecompileModel";
-	EXPECT_EQ(count("SelectParentPerturb(model(), perturb_)"), 1);
+	EXPECT_EQ(count("ResetPerturbForModelChange(ctx.perturb)"), 1) << "a Web viewer's own perturb";
+	EXPECT_EQ(count("SelectParentPerturb(model(), *ctx.perturb)"), 1);
 }
 
 } // namespace

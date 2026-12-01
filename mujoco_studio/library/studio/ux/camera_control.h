@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): ViewGizmoAnimation moved here from gui.h, so per-viewer UI state needs no ImGui.
 
 #ifndef MUJOCO_STUDIO_UX_CAMERA_CONTROL_H_
 #define MUJOCO_STUDIO_UX_CAMERA_CONTROL_H_
@@ -81,6 +83,16 @@ bool MoveCameraWithMouse(const mjModel *m, mjvCamera *cam, bool fly_camera, cons
 // and returns whether it moved. `speed` accelerates while a direction is held,
 // up to a cap that Shift raises, and drops back to kMinFlySpeed when none is.
 bool MoveCameraWithKeys(const mjModel *m, mjvCamera *cam, const CameraInput &input, float *speed);
+
+// Transient camera animation state of ViewGizmoGui, owned by the caller.
+struct ViewGizmoAnimation
+{
+	double start_time       = -1.0; // negative when idle
+	double start_azimuth    = 0;
+	double start_elevation  = 0;
+	double target_azimuth   = 0;
+	double target_elevation = 0;
+};
 
 } // namespace mujoco::studio
 

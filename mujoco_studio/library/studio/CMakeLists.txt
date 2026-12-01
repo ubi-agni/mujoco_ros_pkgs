@@ -66,12 +66,14 @@ target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
         ux/gui_helpers.h
         ux/gui_spec.cc
         ux/gui_spec.h
+        ux/gui_theme.h
         ux/imgui_widgets.cc
         ux/imgui_widgets.h
         ux/interaction.cc
         ux/interaction.h
         ux/mutation_guard.h
         ux/viewer_role.h
+        ux/viewer_ui_context.h
         ux/object_launcher_plugin.cc
         ux/picture_gui.h
         ux/picture_gui.cc

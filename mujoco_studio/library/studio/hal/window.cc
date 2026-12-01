@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): explicit control of SDL window visibility.
+// Changed by us (David P. Leins): explicit control of SDL window visibility; the close button reports a request to
+// the App instead of quitting.
 
 #include "studio/hal/window.h"
 
@@ -21,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <SDL.h>
 #include <SDL_error.h>
@@ -68,9 +70,9 @@ EM_JS(bool, PlatformIsApple, (), {
 
 namespace mujoco::studio {
 
-static void InitImGui(SDL_Window *window, float content_scale, bool load_fonts)
+static ImGuiContext *InitImGui(SDL_Window *window, float content_scale, bool load_fonts)
 {
-	ImGui::CreateContext();
+	ImGuiContext *context = ImGui::CreateContext();
 
 	ImGuiIO &io = ImGui::GetIO();
 	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -98,6 +100,7 @@ static void InitImGui(SDL_Window *window, float content_scale, bool load_fonts)
 	if (load_fonts) {
 		AddStudioFonts(LoadFontResource);
 	}
+	return context;
 }
 
 Window::Window(std::string_view title, int width, int height, Config config)
@@ -113,6 +116,9 @@ Window::Window(std::string_view title, int width, int height, Config config)
 		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 16);
 	}
 
+	// Closing the last window must not synthesize SDL_QUIT: the App decides whether the close button quits. Set before
+	// every SDL_Init, because SDL_Quit clears all hints (graphics mode switches re-create the window).
+	SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
 		mju_error("Error initializing SDL: %s", SDL_GetError());
 	}
@@ -149,7 +155,7 @@ Window::Window(std::string_view title, int width, int height, Config config)
 		mju_error("Error creating window: %s", SDL_GetError());
 	}
 
-	InitImGui(sdl_window_, content_scale, config.load_fonts);
+	imgui_context_ = InitImGui(sdl_window_, content_scale, config.load_fonts);
 
 	// Filament (except WebGL) manages its own swap chain including when to swap.
 	// In all other cases, we'll use SDL to manage the swap chain.
@@ -222,6 +228,11 @@ void Window::EnableWindowResizing()
 	SDL_SetWindowResizable(sdl_window_, SDL_TRUE);
 }
 
+bool Window::TakeCloseRequest()
+{
+	return std::exchange(close_requested_, false);
+}
+
 std::string Window::GetDropFile()
 {
 	std::string tmp;
@@ -244,7 +255,7 @@ Window::Status Window::NewFrame()
 				SDL_GetWindowSize(sdl_window_, &width_, &height_);
 				UpdateDrawableSize();
 			} else if (event.window.event == SDL_WINDOWEVENT_CLOSE) {
-				should_exit_ = true;
+				close_requested_ = true;
 			}
 		} else if (event.type == SDL_DROPFILE) {
 			drop_file_ = event.drop.file;

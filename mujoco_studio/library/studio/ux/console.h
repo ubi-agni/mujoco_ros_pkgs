@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): the Console window can leave out the controls that act on the host process.
 
 #ifndef MUJOCO_STUDIO_UX_CONSOLE_H_
 #define MUJOCO_STUDIO_UX_CONSOLE_H_
@@ -99,8 +101,10 @@ public:
 	std::vector<std::string> GetLines() const;
 
 	// UX for the Console window: a scrollable table of log lines with
-	// alternating row backgrounds, drawn in the current ImGui window.
-	void WindowGui();
+	// alternating row backgrounds, drawn in the current ImGui window. Without
+	// `host_controls`, the context menu leaves out Clear and Logging, which
+	// act on the whole process.
+	void WindowGui(bool host_controls = true);
 
 	// UX for the console summary in the status bar. Displays the number of
 	// messages, warnings, and errors; clicking toggles `*show_console`.

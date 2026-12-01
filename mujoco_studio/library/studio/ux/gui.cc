@@ -11,6 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): the keyframe combo, the Threads slider and Step Fwd's single step write shared
+// state only through the caller's callbacks.
 
 #include "studio/ux/gui.h"
 
@@ -854,7 +857,7 @@ void SimulationGui(const SimulationGuiContext &ctx)
 			ImGui::SameLine();
 			if (ImGui::Button(next_label, ImVec2(btn_w, 0))) {
 				if (ctx.timeline->history_index == 0) {
-					ctx.step_control->RequestSingleStep();
+					ctx.single_step();
 				} else {
 					ctx.timeline->SetHistoryIndex(ctx.timeline->history_index + 1);
 					ctx.step_control->SetPauseState(StepControl::PauseState::kNormalPaused);
@@ -868,26 +871,23 @@ void SimulationGui(const SimulationGuiContext &ctx)
 
 		// Keyframe controls.
 		if (ctx.model->nkey > 0) {
+			// Shown clamped; the shared index is only written through select_keyframe.
+			const int key_idx = (ctx.key_idx >= -1 && ctx.key_idx < ctx.model->nkey) ? ctx.key_idx : -1;
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();
 			{
-				if (*ctx.key_idx >= ctx.model->nkey || *ctx.key_idx < -1) {
-					*ctx.key_idx = -1;
-				}
-				std::string key_name = GetKeyframeName(ctx.model, *ctx.key_idx);
+				std::string key_name = GetKeyframeName(ctx.model, key_idx);
 				ImGui::SetNextItemWidth(slider_w);
 				if (ImGui::BeginCombo("Keyframe", key_name.c_str())) {
-					if (ImGui::Selectable("\xE2\x80\x94", (*ctx.key_idx == -1))) {
-						*ctx.key_idx = -1;
-						ctx.reset();
+					if (ImGui::Selectable("\xE2\x80\x94", (key_idx == -1))) {
+						ctx.select_keyframe(-1);
 					}
 					for (int k = 0; k < ctx.model->nkey; k++) {
 						std::string item_name = GetKeyframeName(ctx.model, k);
 						ImGui::PushID(k);
-						if (ImGui::Selectable(item_name.c_str(), (*ctx.key_idx == k))) {
-							*ctx.key_idx = k;
-							ctx.reset();
+						if (ImGui::Selectable(item_name.c_str(), (key_idx == k))) {
+							ctx.select_keyframe(k);
 						}
 						ImGui::PopID();
 					}
@@ -906,7 +906,7 @@ void SimulationGui(const SimulationGuiContext &ctx)
 				const float spacing = ImGui::GetStyle().ItemSpacing.x;
 				const float btn_w   = (avail - spacing) / 2.0f;
 
-				ImGui::BeginDisabled(*ctx.key_idx < 0 || *ctx.key_idx >= ctx.model->nkey);
+				ImGui::BeginDisabled(key_idx < 0);
 				if (ImGui::Button(save_label, ImVec2(btn_w, 0))) {
 					ctx.save_keyframe();
 				}
@@ -928,8 +928,9 @@ void SimulationGui(const SimulationGuiContext &ctx)
 		// Thread control.
 		ImGui::SetNextItemWidth(slider_w);
 		ImGui::BeginDisabled(std::thread::hardware_concurrency() <= 1);
-		if (ImGui::SliderInt("Threads", &(*ctx.nthread), 0, 8, "%d worker threads")) {
-			(*ctx.update_threadpool) = true;
+		int nthread = ctx.nthread;
+		if (ImGui::SliderInt("Threads", &nthread, 0, 8, "%d worker threads")) {
+			ctx.set_thread_count(nthread);
 		}
 		ImGui::EndDisabled();
 		ImGui::SetItemTooltip("%s", "Number of worker threads in threadpool");

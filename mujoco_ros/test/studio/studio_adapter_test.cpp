@@ -996,7 +996,7 @@ TEST(ViewerMutationGate, HostGuardDeniesAsSoonAsNativeViewerIsNotActive)
 	core.AttachPluginFactory(factory);
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
 	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
-	auto guard = adapter.ViewerMutationGuard();
+	auto guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 
 	EXPECT_TRUE(guard()) << "the in-process viewer starts Active";
 
@@ -1106,14 +1106,14 @@ TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
 	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 	auto &viewers = adapter.Viewers();
 
-	auto status = adapter.NativeViewerRoleStatus();
+	auto status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
 	EXPECT_TRUE(status.active);
 	EXPECT_FALSE(status.slot_vacant);
 	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "Active holder cannot re-take";
 
 	// Active leaves; the slot is vacant but nobody is promoted.
 	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
-	status = adapter.NativeViewerRoleStatus();
+	status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
 	EXPECT_FALSE(status.active);
 	EXPECT_TRUE(status.slot_vacant);
 
@@ -1122,19 +1122,113 @@ TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
 	ASSERT_EQ(viewers.Register(kOther, mujoco_ros::studio::ViewerKind::Native), mujoco_ros::studio::ViewerRole::Active);
 	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
 	          mujoco_ros::studio::ViewerRole::Passive);
-	status = adapter.NativeViewerRoleStatus();
+	status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
 	EXPECT_FALSE(status.active);
 	EXPECT_FALSE(status.slot_vacant);
 	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "occupied slot: denied, no steal";
-	EXPECT_FALSE(adapter.ViewerMutationGuard()());
+	EXPECT_FALSE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
 
 	// The holder leaves: the vacant slot can now be taken, and the mutation guard follows.
 	ASSERT_TRUE(viewers.Unregister(kOther));
-	EXPECT_TRUE(mujoco::studio::CanTakeControl(adapter.NativeViewerRoleStatus()));
+	EXPECT_TRUE(mujoco::studio::CanTakeControl(adapter.ViewerRoleStatus(adapter.NativeViewerId())));
 	EXPECT_TRUE(adapter.NativeViewerTakeControl());
-	status = adapter.NativeViewerRoleStatus();
+	status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
 	EXPECT_TRUE(status.active);
-	EXPECT_TRUE(adapter.ViewerMutationGuard()());
+	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
+}
+
+struct WebViewerAdapterFixture
+{
+	static constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
+
+	mujoco_ros::studio::StudioControlBackend backend{ /*eval_mode=*/false };
+	mujoco_ros::middleware::MiddlewareCore core{ backend };
+	NoConfig no_config;
+	CountingFactory factory;
+	mujoco_ros::rendering::OffscreenHost offscreen{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
+	std::optional<mujoco_ros::studio::StudioAdapter> adapter;
+
+	WebViewerAdapterFixture()
+	{
+		core.AttachPorts(no_config, sim_clock);
+		core.AttachPluginFactory(factory);
+		adapter.emplace(core, backend, offscreen, /*sim_time_rewind=*/false);
+	}
+};
+
+TEST(ViewerMutationGate, WebGuardDeniesWhileNativeActive)
+{
+	WebViewerAdapterFixture f;
+	auto &adapter = *f.adapter;
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	auto web_guard = adapter.ViewerMutationGuard(f.kWeb);
+	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())()) << "the native viewer holds Active";
+	EXPECT_FALSE(web_guard()) << "the Web viewer's own lease decides, not the native one";
+	EXPECT_FALSE(adapter.ViewerMutationGuard(99)()) << "an unregistered id fails closed";
+}
+
+TEST(ViewerMutationGate, WebGuardDeniesWhileSlotVacant)
+{
+	WebViewerAdapterFixture f;
+	auto &adapter = *f.adapter;
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
+	auto web_guard = adapter.ViewerMutationGuard(f.kWeb);
+	EXPECT_FALSE(web_guard());
+	EXPECT_FALSE(adapter.Viewers().TryTakeControl(f.kWeb)) << "Web viewers stay Passive";
+	EXPECT_FALSE(web_guard());
+}
+
+TEST(ViewerRoleUi, WebRoleIsPassive)
+{
+	WebViewerAdapterFixture f;
+	auto &adapter = *f.adapter;
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
+	          mujoco_ros::studio::ViewerRole::Passive);
+	auto status = adapter.ViewerRoleStatus(f.kWeb);
+	EXPECT_FALSE(status.active);
+	EXPECT_FALSE(status.slot_vacant);
+	EXPECT_TRUE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).active);
+
+	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
+	status = adapter.ViewerRoleStatus(f.kWeb);
+	EXPECT_FALSE(status.active);
+	EXPECT_TRUE(status.slot_vacant);
+	EXPECT_FALSE(adapter.ViewerRoleStatus(99).active) << "an unknown id reads as Passive";
+}
+
+TEST(ViewerMutationGate, NativeGuardUnchanged)
+{
+	std::vector<std::string> logs;
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false,
+	                                                 [&](const std::string &msg) { logs.push_back(msg); });
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
+	CountingFactory factory;
+	core.AttachPluginFactory(factory);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
+	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_ros::studio::ViewerKind::Web),
+	          mujoco_ros::studio::ViewerRole::Passive);
+
+	auto native_guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
+	auto web_guard    = adapter.ViewerMutationGuard(kWeb);
+	EXPECT_TRUE(native_guard());
+	EXPECT_FALSE(web_guard());
+	EXPECT_FALSE(web_guard());
+	EXPECT_TRUE(logs.empty()) << "Web denials do not touch the native breadcrumb";
+
+	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
+	EXPECT_FALSE(native_guard());
+	EXPECT_FALSE(native_guard());
+	EXPECT_EQ(std::count(logs.begin(), logs.end(), "Active lease denied for native viewer"), 1);
+	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
+	          mujoco_ros::studio::ViewerRole::Active);
+	EXPECT_TRUE(native_guard());
 }
 
 TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
@@ -1151,10 +1245,10 @@ TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
       }
       return n;
 	};
-	EXPECT_EQ(count("ViewerRoleGui();"), 1);
-	EXPECT_EQ(count("AttemptTakeControl(viewer_role_, take_control_"), 1);
+	EXPECT_EQ(count("ViewerRoleGui(ctx);"), 1);
+	EXPECT_EQ(count("AttemptTakeControl(ctx.role, ctx.take_control"), 1);
 	// Gated GUI sections that call MutationAllowed (same sites as AppRoutesSharedWritesThroughGateHelpers).
-	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(may_mutate_))"), 8);
+	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 11);
 }
 
 // App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
@@ -1179,12 +1273,35 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, recompile_spec_)"), 1);
 	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 1);
 	EXPECT_EQ(count("mjv_applyPerturb"), 0) << "perturb must go through ApplyViewerPerturb";
-	EXPECT_EQ(count("GuardSharedModelWrites(may_mutate_"), 2);
-	EXPECT_EQ(count("GuardSharedDataWrites(may_mutate_"), 3) << "Joints/Controls/State must be host-guarded";
-	EXPECT_EQ(count("RunIfAllowed(may_mutate_"), 1) << "viewer reset must be gated";
-	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(may_mutate_))"), 8) << "gated GUI sections";
-	EXPECT_EQ(count("ResetPhysics();"), 4) << "only LoadKeyframe API, autoreset and ViewerReset may call it raw";
+	EXPECT_EQ(count("GuardSharedModelWrites(ctx.may_mutate"), 2);
+	EXPECT_EQ(count("GuardSharedDataWrites(ctx.may_mutate"), 3) << "Joints/Controls/State must be host-guarded";
+	EXPECT_EQ(count("RunIfAllowed(ctx.may_mutate"), 2) << "viewer reset and keyframe selection must be gated";
+	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 11) << "gated GUI sections";
+	EXPECT_EQ(count("MutationAllowed(may_mutate_)"), 0) << "UI sites read the guard of the viewer being drawn";
+	EXPECT_EQ(count("ResetPhysics();"), 5)
+	    << "only LoadKeyframe API, autoreset, ViewerReset and SelectKeyframe may call it raw";
 	EXPECT_EQ(count("LoadHistoryFrame(sim_history_"), 1);
+}
+
+// Dear ImGui is private to libmujoco_studio, so whether the SpecEditor window or the Console's host controls were
+// drawn in a Web frame is not observable from here: pin that both are drawn for the native viewer only.
+TEST(ViewerMutationGate, AppDrawsHostWindowsForTheNativeViewerOnly)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	auto count            = [&](const std::string &needle) {
+      int n = 0;
+      for (auto pos = src.find(needle); pos != std::string::npos; pos = src.find(needle, pos + 1)) {
+         ++n;
+      }
+      return n;
+	};
+	EXPECT_EQ(count("SpecEditorGui(ctx);"), 1) << "one site draws the SpecEditor window";
+	EXPECT_EQ(count("if (native && ctx.editor_panel) {"), 1) << "the SpecEditor's guard is the native viewer's";
+	EXPECT_EQ(count("Console::Get().WindowGui(/*host_controls=*/native);"), 1);
 }
 
 TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)
@@ -1255,7 +1372,7 @@ TEST(StudioBreadcrumbs, ActiveLeaseAndLoadRebindAreEdgeTriggered)
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
 	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 
-	auto guard = adapter.ViewerMutationGuard();
+	auto guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 	EXPECT_TRUE(guard());
 	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
 	EXPECT_FALSE(guard());
