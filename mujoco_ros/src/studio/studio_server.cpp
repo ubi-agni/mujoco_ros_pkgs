@@ -7,14 +7,20 @@
 #include <mujoco_ros/studio/initial_load.hpp>
 #include <mujoco_ros/studio/studio_adapter.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_ros/studio/web/web_frame.hpp>
+#include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
 
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace mujoco_ros::studio {
@@ -37,6 +43,20 @@ struct TempFile
 		}
 	}
 };
+
+// The listener closes a browser whose unsent messages exceed its per-socket limit; a message that cannot fit would
+// never arrive, so it is an error here rather than a disconnect there. A `/state` socket queues at most one payload.
+// A `/ui` socket can hold two batches: an ack timeout reopens the window while the previous batch is still unsent.
+constexpr std::size_t kMaxStatePayloadBytes = web::WebViewerListener::kMaxQueuedBytesPerSocket;
+constexpr std::size_t kMaxUiBatchBytes      = web::WebViewerListener::kMaxQueuedBytesPerSocket / 2;
+
+void CheckSendable(std::size_t bytes, std::size_t limit, const char *what)
+{
+	if (bytes > limit) {
+		throw std::runtime_error(std::string("web viewer: a ") + what + " of " + std::to_string(bytes) +
+		                         " bytes exceeds its per-browser limit of " + std::to_string(limit) + " bytes");
+	}
+}
 
 } // namespace
 
@@ -100,7 +120,29 @@ int RunStudioServer(const StudioServerOptions &options)
 		core.SetPaused(*options.start_paused, false);
 	}
 
-	StudioServerHandle handle(core, backend);
+	// Declared after the adapter, whose registry the listener uses; the publisher, which feeds the listener, after it.
+	std::unique_ptr<web::WebViewerListener> listener;
+	std::unique_ptr<web::WebStatePublisher> publisher;
+	if (options.web_viewer && options.web_viewer->enable) {
+		listener = std::make_unique<web::WebViewerListener>(*options.web_viewer, adapter.Viewers());
+		try {
+			listener->Start();
+		} catch (const std::exception &e) {
+			std::fprintf(stderr, "%s web viewer failed to start: %s\n", prefix, e.what());
+			return 1;
+		}
+		publisher = std::make_unique<web::WebStatePublisher>(web::WebStatePublisher::Sink{
+		    .set_model = [&listener](std::vector<std::byte> bundle) { return listener->SetModel(std::move(bundle)); },
+		    .publish_state =
+		        [&listener](std::vector<std::byte> payload) {
+			        CheckSendable(payload.size(), kMaxStatePayloadBytes, "state payload");
+			        listener->PublishState(std::move(payload));
+		        },
+		    .client_count = [&listener] { return listener->ClientCount(); } });
+		adapter.AttachWebPublisher(*publisher);
+	}
+
+	StudioServerHandle handle(core, backend, listener.get());
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
 	config.gfx_mode       = options.gfx_mode;
@@ -124,7 +166,38 @@ int RunStudioServer(const StudioServerOptions &options)
          options.on_ready(handle);
       }
 	};
+	if (listener) {
+		using UiHolder                = web::WebViewerListener;
+		config.web_ui.enable          = true;
+		config.web_ui.may_mutate      = adapter.ViewerMutationGuard(UiHolder::kUiHolderId);
+		config.web_ui.viewer_role     = [&adapter] { return adapter.ViewerRoleStatus(UiHolder::kUiHolderId); };
+		config.web_ui.on_port_ready   = [&listener](mujoco::studio::WebUiPort *port) { listener->AttachUiPort(port); };
+		config.web_ui.on_port_closing = [&listener] { listener->DetachUiPort(); };
+		config.web_ui.window_open     = [&] {
+         // Asked every frame, so a failed state worker ends the server as soon as a failed listener would.
+         publisher->ThrowIfFailed();
+         return listener->UiWindowOpen();
+		};
+		config.web_ui.publish_frame = [&listener](std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
+		                                          std::uint64_t session_generation) {
+			std::size_t bytes = 0;
+			for (const auto &message : messages) {
+				bytes += message.size();
+			}
+			CheckSendable(bytes, kMaxUiBatchBytes, "UI frame batch");
+			listener->PublishUiFrame(std::move(messages), frame_index, session_generation);
+		};
+	}
+	std::exception_ptr web_error;
 	config.on_app_quitting = [&] {
+		if (listener) {
+			publisher->Stop();
+			try {
+				listener->Stop();
+			} catch (...) {
+				web_error = std::current_exception();
+			}
+		}
 		// Studio joins its physics thread after this; a physics step blocked on a render turn must wake first.
 		offscreen.Shutdown();
 		if (ready && options.on_quitting) {
@@ -143,6 +216,12 @@ int RunStudioServer(const StudioServerOptions &options)
 	char *args[] = { arg0, nullptr };
 	const int rc = mujoco::studio::LaunchStudio(1, args, config);
 	adapter.Shutdown();
+	if (web_error) {
+		std::rethrow_exception(web_error);
+	}
+	if (publisher) {
+		publisher->ThrowIfFailed();
+	}
 	return rc;
 }
 

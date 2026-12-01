@@ -28,18 +28,13 @@
 #include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 #include <studio/web/web_ui_port.h>
 
+#include "web_test_client.hpp"
+
 namespace {
 
-namespace fs        = std::filesystem;
-namespace net       = boost::asio;
-namespace beast     = boost::beast;
-namespace http      = beast::http;
-namespace websocket = beast::websocket;
-using tcp           = net::ip::tcp;
-using error_code    = boost::system::error_code;
+using namespace mujoco_ros::test::web;
 using namespace std::chrono_literals;
 
-using mujoco::studio::Bytes;
 using mujoco::studio::UiFrameBatch;
 using mujoco::studio::WebUiPort;
 using mujoco_ros::studio::ActiveSlotState;
@@ -51,118 +46,6 @@ using mujoco_ros::studio::web::SessionTable;
 using mujoco_ros::studio::web::UiFrameWindow;
 using mujoco_ros::studio::web::WebViewerListener;
 using mujoco_ros::studio::web::WebViewerOptions;
-
-constexpr auto kTimeout = 5s;
-
-// ---- Studio UI wire fixtures (mujoco-studio 4.0.1 ui_codec.h layout; see studio_web_ui_port_test.cpp) ----
-
-constexpr std::uint8_t kCodecVersion = 1;
-constexpr std::uint8_t kKindHello    = 1;
-constexpr std::uint8_t kKindInput    = 2;
-constexpr std::uint8_t kKindTexture  = 3;
-
-Bytes Header(std::size_t size, std::uint8_t kind, std::uint16_t flags = 0)
-{
-	Bytes bytes(size);
-	const auto size32 = static_cast<std::uint32_t>(size);
-	std::memcpy(bytes.data(), &size32, 4);
-	std::memcpy(bytes.data() + 4, &flags, 2);
-	bytes[6] = std::byte{ kind };
-	bytes[7] = std::byte{ kCodecVersion };
-	return bytes;
-}
-
-Bytes Hello()
-{
-	return Header(8, kKindHello);
-}
-
-Bytes Input()
-{
-	Bytes bytes       = Header(328, kKindInput, 1);
-	const float scale = 1.0f, mouse = -FLT_MAX;
-	const std::uint16_t screen[2] = { 1280, 720 };
-	std::memcpy(bytes.data() + 296, &scale, 4);
-	std::memcpy(bytes.data() + 300, &mouse, 4);
-	std::memcpy(bytes.data() + 304, &mouse, 4);
-	std::memcpy(bytes.data() + 324, screen, 4);
-	return bytes;
-}
-
-std::string AsString(const Bytes &bytes)
-{
-	return { reinterpret_cast<const char *>(bytes.data()), bytes.size() };
-}
-
-Bytes AsBytes(const std::string &text)
-{
-	Bytes bytes(text.size());
-	std::memcpy(bytes.data(), text.data(), text.size());
-	return bytes;
-}
-
-template <typename Pred>
-bool WaitFor(Pred pred, std::chrono::milliseconds limit = kTimeout)
-{
-	const auto deadline = std::chrono::steady_clock::now() + limit;
-	while (!pred()) {
-		if (std::chrono::steady_clock::now() > deadline) {
-			return false;
-		}
-		std::this_thread::sleep_for(1ms);
-	}
-	return true;
-}
-
-// ---- Clients ----
-
-// Every operation below carries a timeout, so this always returns.
-template <typename Start>
-error_code Await(net::io_context &ioc, Start start)
-{
-	bool done = false;
-	error_code result;
-	start([&](error_code ec, auto &&...) {
-		result = ec;
-		done   = true;
-	});
-	ioc.restart();
-	while (!done && ioc.run_one() > 0) {
-	}
-	return done ? result : error_code(net::error::timed_out);
-}
-
-tcp::endpoint Loopback(int port)
-{
-	return { net::ip::make_address("127.0.0.1"), static_cast<unsigned short>(port) };
-}
-
-using Headers = std::vector<std::pair<std::string, std::string>>;
-
-http::response<http::string_body> Get(int port, const std::string &target, const Headers &headers = {})
-{
-	net::io_context ioc;
-	beast::tcp_stream stream(ioc);
-	stream.expires_after(kTimeout);
-	if (const auto ec = Await(ioc, [&](auto h) { stream.async_connect(Loopback(port), h); })) {
-		throw std::runtime_error("connect: " + ec.message());
-	}
-	http::request<http::empty_body> req{ http::verb::get, target, 11 };
-	req.set(http::field::host, "127.0.0.1");
-	for (const auto &[name, value] : headers) {
-		req.set(name, value);
-	}
-	if (const auto ec = Await(ioc, [&](auto h) { http::async_write(stream, req, h); })) {
-		throw std::runtime_error("write: " + ec.message());
-	}
-	beast::flat_buffer buffer;
-	http::response_parser<http::string_body> parser;
-	parser.body_limit(64u << 20);
-	if (const auto ec = Await(ioc, [&](auto h) { http::async_read(stream, buffer, parser, h); })) {
-		throw std::runtime_error("read " + target + ": " + ec.message());
-	}
-	return parser.release();
-}
 
 /// A WebSocket upgrade request as a browser sends it; returns the listener's answer (101 or a refusal).
 http::response<http::string_body> Upgrade(int port, const std::string &target, const std::string &host,
@@ -195,97 +78,6 @@ std::string RawExchange(int port, const std::string &bytes)
 	return received;
 }
 
-struct WsMessage
-{
-	bool text;
-	std::string data;
-};
-
-class WsClient
-{
-public:
-	WsClient(int port, const std::string &target) : ws_(ioc_)
-	{
-		auto &tcp_layer = beast::get_lowest_layer(ws_);
-		tcp_layer.expires_after(kTimeout);
-		if (const auto ec = Await(ioc_, [&](auto h) { tcp_layer.async_connect(Loopback(port), h); })) {
-			throw std::runtime_error("connect: " + ec.message());
-		}
-		if (const auto ec = Await(ioc_, [&](auto h) { ws_.async_handshake(upgrade, "127.0.0.1", target, h); })) {
-			throw std::runtime_error("handshake " + target + ": " + ec.message());
-		}
-		tcp_layer.expires_never();
-		ws_.set_option(websocket::stream_base::timeout{ kTimeout, kTimeout, false });
-		ws_.read_message_max(64u << 20);
-	}
-
-	/// The next message, or nullopt once the connection ended (CloseCode() then tells the server's close code).
-	std::optional<WsMessage> Read()
-	{
-		beast::flat_buffer buffer;
-		if (Await(ioc_, [&](auto h) { ws_.async_read(buffer, h); })) {
-			return std::nullopt;
-		}
-		return WsMessage{ ws_.got_text(), beast::buffers_to_string(buffer.data()) };
-	}
-
-	std::optional<std::string> ReadText()
-	{
-		while (auto m = Read()) {
-			if (m->text) {
-				return m->data;
-			}
-		}
-		return std::nullopt;
-	}
-
-	std::optional<std::string> ReadBinary()
-	{
-		while (auto m = Read()) {
-			if (!m->text) {
-				return m->data;
-			}
-		}
-		return std::nullopt;
-	}
-
-	std::vector<WsMessage> ReadUntilClose()
-	{
-		std::vector<WsMessage> messages;
-		while (auto m = Read()) {
-			messages.push_back(*m);
-		}
-		return messages;
-	}
-
-	bool SendText(const std::string &text)
-	{
-		ws_.text(true);
-		return !Await(ioc_, [&](auto h) { ws_.async_write(net::buffer(text), h); });
-	}
-
-	bool SendBinary(const Bytes &bytes)
-	{
-		ws_.binary(true);
-		return !Await(ioc_, [&](auto h) { ws_.async_write(net::buffer(bytes.data(), bytes.size()), h); });
-	}
-
-	/// For waits longer than kTimeout on the listener's own timers.
-	void SetReadTimeout(std::chrono::seconds timeout)
-	{
-		ws_.set_option(websocket::stream_base::timeout{ timeout, timeout, false });
-	}
-
-	int CloseCode() const { return ws_.reason().code; }
-	std::string CloseReason() const { return std::string(ws_.reason().reason.c_str()); }
-
-	websocket::response_type upgrade;
-
-private:
-	net::io_context ioc_;
-	websocket::stream<beast::tcp_stream> ws_;
-};
-
 // A text frame over the size limit makes the listener close the socket after everything queued before it, so the
 // messages this returns are all the listener sent in answer to earlier messages on the same socket.
 std::vector<WsMessage> Barrier(WsClient &client)
@@ -311,12 +103,6 @@ void ExpectBatch(WsClient &holder, const UiFrameBatch &batch)
 		EXPECT_FALSE(m->text);
 		EXPECT_EQ(m->data, AsString(batch.messages[i])) << "message " << i;
 	}
-}
-
-void WriteFile(const fs::path &path, const std::string &content)
-{
-	fs::create_directories(path.parent_path());
-	std::ofstream(path, std::ios::binary) << content;
 }
 
 constexpr char kIndexHtml[] = R"(const assetsToPrefetch = [ "Font[wght].ttf", "pbr.filamat" ];)";
@@ -616,6 +402,29 @@ TEST_F(WebViewerListenerTest, StateStreamsLatestPayload)
 		previous = index;
 		client.SendText("state_ack");
 	}
+}
+
+TEST_F(WebViewerListenerTest, ModelChangeDropsTheOldModelsState)
+{
+	WebViewerListener &listener = Start();
+	listener.SetModel(AsBytes("old model"));
+	{
+		WsClient first(P(), "/state?sid=a");
+		ASSERT_TRUE(WaitFor([&] { return listener.ClientCount() == 1; }));
+		listener.PublishState(AsBytes("old state"));
+		ASSERT_EQ(first.ReadBinary(), "old state");
+		first.Close();
+	}
+	ASSERT_TRUE(WaitFor([&] { return listener.ClientCount() == 0; }));
+
+	// A reload while no browser is connected: the next browser must not start from the previous model's state.
+	listener.SetModel(AsBytes("new model"));
+	WsClient next(P(), "/state?sid=b");
+	// Admission queues the roster and then the latest state, so once the roster arrived any kept state is queued.
+	const auto roster = next.Read();
+	ASSERT_TRUE(roster && roster->text && roster->data.rfind("viewers=", 0) == 0) << "no roster first on admission";
+	listener.PublishState(AsBytes("new state"));
+	EXPECT_EQ(next.ReadBinary(), "new state") << "a browser joining after a reload got the previous model's state";
 }
 
 TEST_F(WebViewerListenerTest, StateAckFlowControl)

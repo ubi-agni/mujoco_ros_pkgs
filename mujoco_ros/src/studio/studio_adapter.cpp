@@ -1,5 +1,6 @@
 #include <mujoco_ros/studio/studio_adapter.hpp>
 
+#include <mujoco_ros/studio/web/web_frame.hpp>
 #include <studio/ux/plugin.h>
 
 #include <atomic>
@@ -145,6 +146,9 @@ void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model
 	adapter.rebind_pending_   = true;
 	adapter.backend_.ControlLogDebug("Model loaded: generation=" + std::to_string(adapter.model_generation_.value()) +
 	                                 (model ? "" : " (empty)"));
+	if (adapter.web_publisher_ != nullptr) {
+		adapter.web_publisher_->OnModelLoaded(model);
+	}
 	// The host renders from its own model and data copies, so the freed model is never read.
 	if (model == nullptr) {
 		adapter.offscreen_.Quiesce();
@@ -190,6 +194,8 @@ bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *dat
 	adapter.time_policy_.OnUpdate(*model, *data);
 	adapter.backend_.Drain();
 	adapter.ApplyModelEdits(*model, *data);
+	// Every update, paused or not, so a paused, reset or scrubbed state reaches the browsers too.
+	adapter.PublishWebState(*model, *data);
 	return false;
 }
 
@@ -240,6 +246,9 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 	// A pending DoUpdate rebind would bind the same generation a second time.
 	adapter.rebind_pending_ = false;
 	adapter.BindOffscreen(*model);
+	if (adapter.web_publisher_ != nullptr) {
+		adapter.web_publisher_->OnModelLoaded(model);
+	}
 	// Studio hands the live, mutable model out as const here.
 	const auto result = adapter.core_.AfterRecompile(const_cast<mjModel *>(model), data, adapter.model_generation_);
 	adapter.backend_.ControlLogDebug(
@@ -285,14 +294,23 @@ void StudioAdapter::PostStep(ModelPlugin * /*self*/, const mjModel *model, mjDat
 	}
 	adapter.last_offscreen_error_ = offscreen.code;
 	adapter.backend_.OnStepCompleted();
+	adapter.PublishWebState(*model, *data);
 }
 
-void StudioAdapter::PostReset(ModelPlugin * /*self*/, const mjModel * /*model*/, mjData *data)
+void StudioAdapter::PostReset(ModelPlugin * /*self*/, const mjModel *model, mjData *data)
 {
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self();
 	adapter.time_policy_.OnReset(*data);
 	adapter.core_.ResetPlugins(adapter.model_generation_);
+	adapter.PublishWebState(*model, *data);
+}
+
+void StudioAdapter::PublishWebState(const mjModel &model, const mjData &data)
+{
+	if (web_publisher_ != nullptr) {
+		web_publisher_->Capture(model, data, web::Clock::now());
+	}
 }
 
 void StudioAdapter::ResetIfResetInStep(mjData &data)

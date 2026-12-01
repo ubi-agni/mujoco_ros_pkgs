@@ -34,7 +34,7 @@ struct UiFrameBatch
 // session of the one browser that receives this UI. Dear ImGui stays private to libmujoco_studio; only bytes cross
 // this interface.
 //
-// Threading: StartSession(), EndSession(), IsActive() and PushInput() may be called from any thread. DriveFrame()
+// Threading: StartSession(), EndSession() and PushInput() may be called from any thread. DriveFrame()
 // and TakeMessages() run on the LaunchStudio thread only.
 //
 // Lifetime: create after the native window and the App exist and destroy before the App, on the LaunchStudio
@@ -58,8 +58,9 @@ public:
 	// Ends the active session. A frame being drawn meanwhile is discarded.
 	void EndSession();
 
-	// True between a successful StartSession() and EndSession().
-	bool IsActive() const;
+	// Generation of the most recently started session; 0 before the first. A frame during which a session starts is
+	// discarded, so read inside DriveFrame()'s `build_ui` it names the session any captured frame belongs to.
+	std::uint64_t SessionGeneration() const;
 
 	// Queues one browser Input message for the next frame. Returns false, applying nothing, when the message is
 	// malformed or no session is active.

@@ -48,7 +48,7 @@ int RunServer(int argc, char **argv)
 	try {
 		rc = mujoco_ros::studio::RunRosStudioServer(nh, AdminHashArg(argc, argv));
 	} catch (const std::exception &e) {
-		MJR_ERROR("MuJoCo ROS server failed to start: %s", e.what());
+		MJR_ERROR("MuJoCo ROS server failed: %s", e.what());
 	}
 
 	spinner.stop();
@@ -73,7 +73,7 @@ int RunServer(int argc, char **argv)
 	try {
 		rc = mujoco_ros::studio::RunRosStudioServer(node, executor, AdminHashArg(argc, argv));
 	} catch (const std::exception &e) {
-		MJR_ERROR("MuJoCo ROS server failed to start: %s", e.what());
+		MJR_ERROR("MuJoCo ROS server failed: %s", e.what());
 	}
 
 	// Unlike executor.cancel(), a context shutdown also stops a spin() that has not started yet.

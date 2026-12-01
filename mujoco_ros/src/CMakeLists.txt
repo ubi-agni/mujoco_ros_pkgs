@@ -165,8 +165,7 @@ add_library(mujoco_ros_studio_adapter OBJECT
   studio/studio_server.cpp
   studio/viewer_registry.cpp
   studio/web/asset_probe.cpp
-  studio/web/model_store.cpp
-  studio/web/session_table.cpp
+  studio/web/web_frame.cpp
   studio/web/web_viewer_listener.cpp
 )
 set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -180,6 +179,9 @@ target_link_libraries(mujoco_ros_studio_adapter
     ZLIB::ZLIB
     Threads::Threads
   PRIVATE
+    mujoco_ros_web_payload
+    mujoco_ros_web_model_store
+    mujoco_ros_web_session
     Boost::headers
     project_option
     project_warning
@@ -187,10 +189,20 @@ target_link_libraries(mujoco_ros_studio_adapter
 # studio/web/web_ui_port.h uses C++20 std::span.
 target_compile_features(mujoco_ros_studio_adapter PRIVATE cxx_std_20)
 
+# Objects of one object library never reach the targets that fold in another, so every consumer of the adapter takes
+# this list.
+set(MJR_STUDIO_ADAPTER_OBJECTS
+  $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+  $<TARGET_OBJECTS:mujoco_ros_web_payload>
+  $<TARGET_OBJECTS:mujoco_ros_web_model_store>
+  $<TARGET_OBJECTS:mujoco_ros_web_session>
+)
+set(MJR_STUDIO_ADAPTER_OBJECTS "${MJR_STUDIO_ADAPTER_OBJECTS}" PARENT_SCOPE)
+
 # Installed so middleware-free and flavor executables compose the Core with Studio without recompiling the adapter.
 # Studio stays a private link: only the executable that calls LaunchStudio needs it.
 add_library(mujoco_ros_studio SHARED
-  $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+  ${MJR_STUDIO_ADAPTER_OBJECTS}
   studio/ros_studio_server.cpp
 )
 target_link_libraries(mujoco_ros_studio

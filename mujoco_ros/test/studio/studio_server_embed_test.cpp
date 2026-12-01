@@ -1,21 +1,32 @@
 // Runs the Studio Simulation Server the way an embedding process (the Python bindings) does: on a worker thread,
-// driven through the lent Core, stopped through quit_requested instead of a signal, twice in one process.
+// driven through the lent Core, stopped through quit_requested instead of a signal, twice in one process. Then with
+// the web viewer enabled, against fixture client files and loopback browsers.
 
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/studio/studio_server.hpp>
 
 #include "middleware_fakes.hpp"
+#include "web_test_client.hpp"
 
 #include <gtest/gtest.h>
+#include <imgui.h>
+#include <mujoco/mujoco.h>
+#include <state_payload.h>
+#include <zlib.h>
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -124,6 +135,278 @@ TEST(StudioServerEmbedding, RunsOnWorkerThreadsSequentiallyAndKeepsProcessSignal
 	struct sigaction after = {};
 	ASSERT_EQ(sigaction(SIGTERM, nullptr, &after), 0);
 	EXPECT_EQ(after.sa_handler, &IgnoreSignal) << "the embedded server replaced the process SIGTERM handler";
+}
+
+// ---- Web viewer: the real listener inside the server, over loopback ----
+
+namespace web_client = mujoco_ros::test::web;
+using web_client::WsClient;
+
+constexpr char kIndexHtml[] = R"(const assetsToPrefetch = [ "pbr.filamat" ];)";
+
+/// Reads one `/ui` batch: messages up to and including its DrawFrame.
+std::vector<std::string> ReadUiBatch(WsClient &ui)
+{
+	std::vector<std::string> batch;
+	while (auto m = ui.Read()) {
+		if (m->text) {
+			continue;
+		}
+		batch.push_back(m->data);
+		if (web_client::UiKind(m->data) == web_client::kKindDraw) {
+			return batch;
+		}
+	}
+	return {};
+}
+
+/// Value `index` of a state payload's mjSTATE_INTEGRATION block (time, then qpos, qvel, ...).
+double StateValue(const std::string &payload, std::size_t index)
+{
+	mujoco::studio::StatePayloadView view;
+	if (!mujoco::studio::ParseStatePayload(payload.data(), payload.size(), &view) ||
+	    view.physics_bytes < (index + 1) * sizeof(mjtNum)) {
+		throw std::runtime_error("malformed state payload");
+	}
+	mjtNum value = 0;
+	std::memcpy(&value, view.physics + index * sizeof(mjtNum), sizeof(value));
+	return value;
+}
+
+class StudioServerWebViewer : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		char pattern[] = "/tmp/mjr_web_embed_XXXXXX";
+		ASSERT_NE(mkdtemp(pattern), nullptr);
+		root_ = pattern;
+		web_client::WriteFile(root_ / "dist" / "index.html", kIndexHtml);
+		web_client::WriteFile(root_ / "dist" / "web_client.wasm", "wasm");
+		web_client::WriteFile(root_ / "assets" / "pbr.filamat", "pbr");
+
+		web_.enable     = true;
+		web_.port       = 0;
+		web_.dist_dir   = (root_ / "dist").string();
+		web_.assets_dir = (root_ / "assets").string();
+
+		options_.gfx_mode       = "opengl_headless";
+		options_.modelfile      = TEST_MODEL_FILE;
+		options_.start_paused   = false;
+		options_.config_source  = &config_;
+		options_.time_publisher = &clock_;
+		options_.handle_signals = false;
+		options_.quit_requested = [this] { return quit_.load(); };
+		options_.on_ready       = [this](StudioServerHandle &h) {
+         web_port_.store(h.WebViewerPort());
+         ready_.store(true);
+		};
+	}
+
+	void TearDown() override
+	{
+		if (worker_.joinable()) {
+			quit_.store(true);
+			worker_.join();
+		}
+		std::filesystem::remove_all(root_);
+	}
+
+	void Launch()
+	{
+		options_.web_viewer = web_;
+		std::packaged_task<int()> task([this] { return mujoco_ros::studio::RunStudioServer(options_); });
+		exited_ = task.get_future();
+		worker_ = std::thread(std::move(task));
+	}
+
+	/// Launches and waits for "ready"; returns the web viewer's port.
+	int LaunchReady()
+	{
+		Launch();
+		EXPECT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
+		EXPECT_TRUE(ready_.load()) << "the server never reported ready";
+		return web_port_.load();
+	}
+
+	/// Quits and returns the exit code; an exception the server ended with propagates.
+	int Quit()
+	{
+		quit_.store(true);
+		if (exited_.wait_for(30s) != std::future_status::ready) {
+			worker_.detach();
+			throw std::runtime_error("the server did not quit");
+		}
+		worker_.join();
+		return exited_.get();
+	}
+
+	std::unique_ptr<WsClient> ClaimUi(int port, const std::string &sid)
+	{
+		auto ui = std::make_unique<WsClient>(port, "/ui?sid=" + sid);
+		if (!ui->SendBinary(web_client::Hello())) {
+			return nullptr;
+		}
+		const auto reply = ui->Read();
+		if (!reply || reply->text || reply->data != web_client::AsString(web_client::Hello())) {
+			return nullptr;
+		}
+		return ui;
+	}
+
+	std::filesystem::path root_;
+	mujoco_ros::studio::web::WebViewerOptions web_;
+	mujoco_ros::middleware::test_support::FakeConfigSource config_;
+	AtomicTimePublisher clock_;
+	StudioServerOptions options_;
+	std::atomic<bool> quit_{ false };
+	std::atomic<bool> ready_{ false };
+	std::atomic<int> web_port_{ -1 };
+	std::future<int> exited_;
+	std::thread worker_;
+};
+
+TEST_F(StudioServerWebViewer, StateStampedWithServedModelCrc)
+{
+	const int port = LaunchReady();
+	ASSERT_GT(port, 0);
+	WsClient state(port, "/state");
+	const auto payload = state.ReadBinary();
+	ASSERT_TRUE(payload) << "no state payload";
+	ASSERT_GE(payload->size(), sizeof(mujoco::studio::StatePayloadHeader));
+	mujoco::studio::StatePayloadHeader header;
+	std::memcpy(&header, payload->data(), sizeof(header));
+	EXPECT_EQ(header.magic, mujoco::studio::kStatePayloadMagic);
+
+	const auto model = web_client::Get(port, "/model");
+	ASSERT_EQ(model.result_int(), 200);
+	const auto crc = static_cast<std::uint32_t>(
+	    ::crc32_z(0L, reinterpret_cast<const Bytef *>(model.body().data()), model.body().size()));
+	EXPECT_EQ(header.model_crc32, crc) << "the state is not stamped with the served model";
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(StudioServerWebViewer, UiHolderLeavesEndsSession)
+{
+	const int port = LaunchReady();
+	auto first     = ClaimUi(port, "first");
+	ASSERT_TRUE(first) << "the first holder got no UI session";
+	ASSERT_TRUE(first->SendBinary(web_client::Input()));
+	ASSERT_FALSE(ReadUiBatch(*first).empty()) << "the holder got no UI frame";
+	first->Close();
+	first.reset();
+
+	// The slot frees once the listener processed the close; until then a claim gets 4001.
+	std::unique_ptr<WsClient> next;
+	ASSERT_TRUE(WaitUntil([&] { return (next = ClaimUi(port, "next")) != nullptr; }, 10s))
+	    << "the slot stayed taken after the holder left";
+	ASSERT_TRUE(next->SendBinary(web_client::Input()));
+	const auto batch = ReadUiBatch(*next);
+	ASSERT_FALSE(batch.empty()) << "the next holder got no UI frame";
+	EXPECT_EQ(web_client::UiKind(batch.front()), web_client::kKindTexture)
+	    << "the next holder's first batch must start a new session with the font atlas";
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(StudioServerWebViewer, UiHolderCannotReset)
+{
+	// A falling body only goes down; a reset would put it back at its start. Sim time cannot show a reset: without
+	// rewind it stays monotonic across one.
+	web_client::WriteFile(root_ / "fall.xml", R"(<mujoco>
+  <worldbody><body pos="0 0 0"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>)");
+	options_.modelfile       = (root_ / "fall.xml").string();
+	constexpr std::size_t kZ = 3; // time, then the free joint's x, y, z
+	const int port           = LaunchReady();
+	WsClient state(port, "/state");
+	auto read_height = [&state] {
+		const auto payload = state.ReadBinary();
+		if (!payload) {
+			throw std::runtime_error("no state payload");
+		}
+		state.SendText("state_ack");
+		return StateValue(*payload, kZ);
+	};
+	double last = read_height();
+	while (last > -0.05) {
+		last = read_height();
+	}
+
+	// The native viewer is Active, so only the Web holder's own guard can refuse the reset.
+	auto ui = ClaimUi(port, "holder");
+	ASSERT_TRUE(ui);
+	auto frame = [&ui](const web_client::Bytes &input) {
+		ASSERT_TRUE(ui->SendBinary(input));
+		const auto batch = ReadUiBatch(*ui);
+		ASSERT_FALSE(batch.empty()) << "the holder got no UI frame";
+		ASSERT_TRUE(ui->SendText("ui_ack=" + std::to_string(web_client::DrawFrameIndex(batch.back()))));
+	};
+	const int backspace = ImGuiKey_Backspace - ImGuiKey_NamedKey_BEGIN;
+	frame(web_client::Input());
+	for (int i = 0; i < 5; ++i) {
+		frame(web_client::Input(backspace));
+	}
+	for (int i = 0; i < 3; ++i) {
+		frame(web_client::Input());
+	}
+
+	for (int i = 0; i < 30; ++i) {
+		const double height = read_height();
+		ASSERT_LE(height, last) << "the falling body went back up: the Web holder reset the simulation";
+		last = height;
+	}
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(StudioServerWebViewer, NoTakeWhileUiWindowClosed)
+{
+	const int port = LaunchReady();
+	auto ui        = ClaimUi(port, "holder");
+	ASSERT_TRUE(ui);
+	ASSERT_TRUE(ui->SendBinary(web_client::Input()));
+	const auto first = ReadUiBatch(*ui);
+	ASSERT_FALSE(first.empty());
+	const std::uint64_t first_index = web_client::DrawFrameIndex(first.back());
+
+	// No ack: the batch stays in flight while the holder's input keeps frames coming.
+	for (int i = 0; i < 20; ++i) {
+		ASSERT_TRUE(ui->SendBinary(web_client::Input()));
+		std::this_thread::sleep_for(20ms);
+	}
+	ASSERT_TRUE(ui->SendText("ui_ack=" + std::to_string(first_index)));
+	const auto next = ReadUiBatch(*ui);
+	ASSERT_FALSE(next.empty()) << "the server stopped sending UI frames";
+	EXPECT_GT(web_client::DrawFrameIndex(next.back()), first_index);
+	EXPECT_EQ(Quit(), 0) << "the server ended with an error";
+}
+
+TEST_F(StudioServerWebViewer, OversizedStatePayloadEndsServer)
+{
+	// mjSTATE_INTEGRATION carries userdata: 2.2 M mjtNum is about 17.6 MB, beyond the 16 MiB per-browser limit.
+	web_client::WriteFile(root_ / "big.xml", R"(<mujoco><size nuserdata="2200000"/>
+  <worldbody><body><freejoint/><geom size="0.1"/></body></worldbody></mujoco>)");
+	options_.modelfile = (root_ / "big.xml").string();
+	const int port     = LaunchReady();
+	WsClient state(port, "/state");
+	ASSERT_EQ(exited_.wait_for(30s), std::future_status::ready)
+	    << "the server kept running with a state payload no browser can receive";
+	worker_.join();
+	try {
+		exited_.get();
+		FAIL() << "the server ended without an error";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("per-browser limit"), std::string::npos) << e.what();
+	}
+}
+
+TEST_F(StudioServerWebViewer, ListenerFailureAbortsStartupWhenEnabled)
+{
+	web_.dist_dir = (root_ / "missing").string();
+	Launch();
+	ASSERT_EQ(exited_.wait_for(30s), std::future_status::ready) << "the server started without its web viewer";
+	worker_.join();
+	EXPECT_NE(exited_.get(), 0);
+	EXPECT_FALSE(ready_.load());
 }
 
 } // namespace

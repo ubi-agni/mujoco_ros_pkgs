@@ -109,7 +109,8 @@ public:
 	/// The bound port; 0 while not listening.
 	int Port() const;
 
-	/// Makes `bundle` the model served at `/model` and returns its zlib crc32, which stamps state payloads.
+	/// Makes `bundle` the model served at `/model` and returns its zlib crc32, which stamps state payloads. Drops the
+	/// latest state, which belongs to the previous model: browsers get nothing until the next PublishState.
 	std::uint32_t SetModel(std::vector<std::byte> bundle);
 	/// Latest-wins: each browser gets the newest payload its flow control allows. Never blocks; a no-op while no
 	/// browser is connected.

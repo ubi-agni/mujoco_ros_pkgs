@@ -12,19 +12,50 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): embedder callbacks, quit request and signal handling.
+// Changed by us (David P. Leins): embedder callbacks, quit request and signal handling; the Web viewer's headless
+// UI frame.
 
 #ifndef MUJOCO_STUDIO_LAUNCHER_H_
 #define MUJOCO_STUDIO_LAUNCHER_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "studio/sim/sim_control.h"
 #include "studio/ux/mutation_guard.h"
 #include "studio/ux/viewer_role.h"
 
 namespace mujoco::studio {
+
+class WebUiPort;
+
+// The Studio UI of one Web viewer, drawn headless in the LaunchStudio loop right after each native frame, on the
+// LaunchStudio thread. The callbacks run on that thread; exceptions from them, and from drawing the frame, end
+// LaunchStudio with that exception.
+struct WebUiConfig
+{
+	// Off: no WebUiPort is created and no callback is called. On: every callback must be set.
+	bool enable = false;
+
+	// The Web viewer's guard and role, like LauncherConfig::may_mutate and viewer_role. It has no Take control.
+	MutationGuard may_mutate;
+	ViewerRoleProvider viewer_role;
+
+	// The port is valid from on_port_ready until on_port_closing returns. Both run while the App exists, after the
+	// initial model loaded; on_port_closing also runs when the main loop ends with an exception.
+	std::function<void(WebUiPort *)> on_port_ready;
+	std::function<void()> on_port_closing;
+
+	// Asked once per loop iteration after the Web frame. Only while it returns true are the port's messages taken;
+	// non-empty batches go whole to publish_frame. A batch is a delta against the previous one, so none may be lost.
+	std::function<bool()> window_open;
+	std::function<void(std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
+	                   std::uint64_t session_generation)>
+	    publish_frame;
+};
 
 struct LauncherConfig
 {
@@ -58,10 +89,10 @@ struct LauncherConfig
 	// reference here and use it from ModelPlugin callbacks.
 	std::function<void(SimControl &)> on_app_ready;
 
-	// Called once on the main thread after the main loop exits, before the App
-	// is destroyed and the physics thread is joined. The physics thread may
-	// still be running or blocked inside a ModelPlugin callback: wake anything
-	// that can block it here.
+	// Called once on the main thread after the main loop exits, also when it
+	// ends with an exception, before the App is destroyed and the physics
+	// thread is joined. The physics thread may still be running or blocked
+	// inside a ModelPlugin callback: wake anything that can block it here.
 	std::function<void()> on_app_quitting;
 
 	// Polled once per main loop iteration on the thread running LaunchStudio.
@@ -78,6 +109,8 @@ struct LauncherConfig
 	// reflects the host; may_mutate still decides.
 	ViewerRoleProvider viewer_role;
 	TakeControlRequest take_control;
+
+	WebUiConfig web_ui;
 
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding
 	// process keeps its own signal handling and quits through quit_requested.

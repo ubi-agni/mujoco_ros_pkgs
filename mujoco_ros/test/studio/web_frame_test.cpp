@@ -1,0 +1,631 @@
+// The web viewer's publish path (state capture, payload, 60 Hz gate, model bundles on a worker) and the Web viewer's
+// headless UI frame in the LaunchStudio loop, driven through the LauncherConfig web_ui callbacks.
+
+#include <gtest/gtest.h>
+
+#include <imgui.h>
+#include <mujoco/mujoco.h>
+#include <mujoco_ros/studio/web/model_store.hpp>
+#include <mujoco_ros/studio/web/web_frame.hpp>
+#include <state_payload.h>
+#include <studio/launcher.h>
+#include <studio/ux/viewer_role.h>
+#include <studio/web/web_ui_port.h>
+
+#include <atomic>
+#include <cfloat>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+// Counts operator new calls on this thread while enabled.
+thread_local bool count_allocations = false;
+thread_local int allocations        = 0;
+
+} // namespace
+
+void *operator new(std::size_t size)
+{
+	if (count_allocations) {
+		++allocations;
+	}
+	if (void *p = std::malloc(size == 0 ? 1 : size)) {
+		return p;
+	}
+	throw std::bad_alloc();
+}
+
+// Replaced too, so every allocation that reaches the replaced delete comes from malloc; sanitizers otherwise supply
+// their own nothrow new.
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept
+{
+	if (count_allocations) {
+		++allocations;
+	}
+	return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void *p) noexcept
+{
+	std::free(p);
+}
+
+void operator delete(void *p, std::size_t) noexcept
+{
+	std::free(p);
+}
+
+namespace {
+
+using mujoco::studio::Bytes;
+using mujoco::studio::WebUiPort;
+using mujoco_ros::studio::web::BuildStatePayload;
+using mujoco_ros::studio::web::CaptureState;
+using mujoco_ros::studio::web::Clock;
+using mujoco_ros::studio::web::ModelStore;
+using mujoco_ros::studio::web::PublishGate;
+using mujoco_ros::studio::web::WebStatePublisher;
+using mujoco_ros::studio::web::WebStateSlot;
+using namespace std::chrono_literals;
+
+constexpr char kOneBody[] = R"(
+<mujoco>
+  <option timestep="0.002"/>
+  <worldbody>
+    <body pos="3 0 1">
+      <freejoint/>
+      <geom type="box" size="0.1 0.2 0.3"/>
+    </body>
+  </worldbody>
+</mujoco>)";
+
+constexpr char kTwoBodies[] = R"(
+<mujoco>
+  <worldbody>
+    <body pos="0 0 1">
+      <freejoint/>
+      <geom type="sphere" size="0.1"/>
+    </body>
+    <body pos="1 0 1">
+      <joint type="hinge"/>
+      <geom type="capsule" size="0.05 0.2"/>
+    </body>
+  </worldbody>
+</mujoco>)";
+
+struct ModelDeleter
+{
+	void operator()(mjModel *m) const { mj_deleteModel(m); }
+};
+struct DataDeleter
+{
+	void operator()(mjData *d) const { mj_deleteData(d); }
+};
+using ModelPtr = std::unique_ptr<mjModel, ModelDeleter>;
+using DataPtr  = std::unique_ptr<mjData, DataDeleter>;
+
+ModelPtr Compile(const char *xml)
+{
+	char error[1000] = "";
+	mjSpec *spec     = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	if (spec == nullptr) {
+		throw std::runtime_error(error);
+	}
+	mjModel *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	if (model == nullptr) {
+		throw std::runtime_error("compile failed");
+	}
+	return ModelPtr(model);
+}
+
+struct Sim
+{
+	explicit Sim(const char *xml) : model(Compile(xml)), data(mj_makeData(model.get()))
+	{
+		for (int i = 0; i < model->nq; ++i) {
+			data->qpos[i] += 0.01 * (i + 1);
+		}
+		mj_forward(model.get(), data.get());
+	}
+	ModelPtr model;
+	DataPtr data;
+};
+
+std::vector<mjtNum> IntegrationState(const mjModel &m, const mjData &d)
+{
+	std::vector<mjtNum> state(mj_stateSize(&m, mjSTATE_INTEGRATION));
+	mj_getState(&m, &d, state.data(), mjSTATE_INTEGRATION);
+	return state;
+}
+
+struct Parsed
+{
+	mujoco::studio::StatePayloadView view;
+	mujoco::studio::RenderStateView render;
+	std::vector<mjtNum> state;
+};
+
+Parsed Parse(const std::vector<std::byte> &payload)
+{
+	Parsed parsed;
+	if (!mujoco::studio::ParseStatePayload(payload.data(), payload.size(), &parsed.view) ||
+	    parsed.view.render_state == nullptr) {
+		throw std::runtime_error("malformed state payload");
+	}
+	mujoco::studio::ParseRenderState(parsed.view.render_state, &parsed.render);
+	parsed.state.resize(parsed.view.physics_bytes / sizeof(mjtNum));
+	std::memcpy(parsed.state.data(), parsed.view.physics, parsed.view.physics_bytes);
+	return parsed;
+}
+
+template <typename Pred>
+bool WaitFor(Pred pred, std::chrono::milliseconds limit = 5s)
+{
+	const auto deadline = std::chrono::steady_clock::now() + limit;
+	while (!pred()) {
+		if (std::chrono::steady_clock::now() > deadline) {
+			return false;
+		}
+		std::this_thread::sleep_for(1ms);
+	}
+	return true;
+}
+
+// ---- Payload ----
+
+TEST(WebFrame, PayloadRenderBlockUsesLiveModel)
+{
+	Sim sim(kOneBody);
+	// The browser renders the served bundle; the payload must carry what changed in the live model since.
+	const ModelPtr bundle(mj_copyModel(nullptr, sim.model.get()));
+	sim.model->opt.timestep    = 0.0123;
+	sim.model->vis.global.fovy = 33;
+	sim.model->stat.meansize   = 0.77;
+
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	const Parsed p = Parse(BuildStatePayload(*bundle, slot, 0xabcdef12u));
+
+	EXPECT_EQ(p.view.model_crc32, 0xabcdef12u);
+	EXPECT_EQ(p.view.physics_spec, mjSTATE_INTEGRATION);
+	EXPECT_EQ(p.state, IntegrationState(*sim.model, *sim.data));
+	EXPECT_DOUBLE_EQ(p.render.opt.timestep, 0.0123);
+	EXPECT_FLOAT_EQ(p.render.vis.global.fovy, 33);
+	EXPECT_DOUBLE_EQ(p.render.stat.meansize, 0.77);
+}
+
+TEST(WebFrame, PayloadCameraFramesScene)
+{
+	Sim sim(kOneBody);
+	ASSERT_GT(sim.model->stat.center[0], 1.0) << "the scene must sit away from the origin";
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	const Parsed p = Parse(BuildStatePayload(*sim.model, slot, 1));
+
+	EXPECT_EQ(p.render.camera.type, mjCAMERA_FREE);
+	for (int i = 0; i < 3; ++i) {
+		EXPECT_NEAR(p.render.camera.lookat[i], sim.model->stat.center[i], 1e-9) << i;
+	}
+	EXPECT_GE(p.render.camera.distance, sim.model->stat.extent) << "the camera must see the whole scene";
+
+	mjvOption default_options;
+	mjv_defaultOption(&default_options);
+	EXPECT_EQ(std::memcmp(&p.render.vis_options, &default_options, sizeof(mjvOption)), 0);
+	mjvPerturb default_perturb;
+	mjv_defaultPerturb(&default_perturb);
+	EXPECT_EQ(std::memcmp(&p.render.perturb, &default_perturb, sizeof(mjvPerturb)), 0);
+	EXPECT_EQ(p.view.viewer_input.mouse_focus, 0) << "a spectator never drives the viewer's input mapping";
+	EXPECT_EQ(p.view.viewer_input.keyboard_focus, 0);
+	EXPECT_EQ(p.view.extra_geom_count, 0u);
+}
+
+TEST(WebFrame, PayloadRejectsStateOfAnotherModel)
+{
+	Sim one(kOneBody);
+	Sim two(kTwoBodies);
+	WebStateSlot slot;
+	CaptureState(*one.model, *one.data, slot);
+	EXPECT_THROW(BuildStatePayload(*two.model, slot, 1), std::invalid_argument);
+}
+
+TEST(WebFrame, CaptureDoesNotAllocateAfterFirstCall)
+{
+	Sim sim(kOneBody);
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+
+	mj_step(sim.model.get(), sim.data.get());
+	allocations       = 0;
+	count_allocations = true;
+	CaptureState(*sim.model, *sim.data, slot);
+	count_allocations = false;
+	EXPECT_EQ(allocations, 0);
+	EXPECT_EQ(slot.state, IntegrationState(*sim.model, *sim.data)) << "the second capture holds the new state";
+}
+
+// ---- 60 Hz gate (clock as a parameter) ----
+
+const Clock::time_point kT0{ 1000s };
+
+TEST(WebFrame, PublishGateCapsAt60Hz)
+{
+	EXPECT_THROW(PublishGate(0us), std::invalid_argument);
+
+	PublishGate gate;
+	EXPECT_TRUE(gate.ShouldPublish(kT0)) << "the first state always goes out";
+	EXPECT_FALSE(gate.ShouldPublish(kT0 + 1ms));
+	EXPECT_FALSE(gate.ShouldPublish(kT0 + 16ms));
+	EXPECT_TRUE(gate.ShouldPublish(kT0 + 16666us));
+	EXPECT_FALSE(gate.ShouldPublish(kT0 + 16666us + 16665us));
+
+	// A 1 kHz physics loop for one second.
+	PublishGate fresh;
+	int passed = 0;
+	for (int i = 0; i < 1000; ++i) {
+		passed += fresh.ShouldPublish(kT0 + i * 1ms) ? 1 : 0;
+	}
+	EXPECT_LE(passed, 60);
+	EXPECT_GE(passed, 55);
+}
+
+// ---- Publisher: model bundles and state on the worker ----
+
+struct Recorder
+{
+	ModelStore store;
+	std::atomic<int> clients{ 1 };
+	std::mutex mutex;
+	std::vector<std::uint32_t> crcs;
+	std::vector<std::vector<std::byte>> payloads;
+
+	WebStatePublisher::Sink Sink()
+	{
+		return { .set_model =
+			          [this](std::vector<std::byte> bundle) {
+			             const std::uint32_t crc = store.SetCurrent(std::move(bundle));
+			             const std::lock_guard<std::mutex> lock(mutex);
+			             crcs.push_back(crc);
+			             return crc;
+			          },
+			      .publish_state =
+			          [this](std::vector<std::byte> payload) {
+			             const std::lock_guard<std::mutex> lock(mutex);
+			             payloads.push_back(std::move(payload));
+			          },
+			      .client_count = [this] { return clients.load(); } };
+	}
+
+	std::size_t PayloadCount()
+	{
+		const std::lock_guard<std::mutex> lock(mutex);
+		return payloads.size();
+	}
+};
+
+TEST(WebFrame, CaptureIsGatedAt60Hz)
+{
+	Sim sim(kOneBody);
+	Recorder recorder;
+	WebStatePublisher publisher(recorder.Sink());
+	publisher.OnModelLoaded(sim.model.get());
+
+	// The worker learns of the browser asynchronously; the first capture also opens the gate's window.
+	Clock::time_point now = kT0;
+	ASSERT_TRUE(WaitFor([&] { return publisher.Capture(*sim.model, *sim.data, now += 1ms); }));
+	int captured                  = 1;
+	const Clock::time_point start = now;
+	while (now - start < 999ms) {
+		captured += publisher.Capture(*sim.model, *sim.data, now += 1ms) ? 1 : 0;
+	}
+	EXPECT_LE(captured, 60) << "a 1 kHz physics loop captured more than 60 states in one second";
+	EXPECT_GE(captured, 55);
+	publisher.Stop();
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+}
+
+TEST(WebFrame, PublisherCaptureDoesNotAllocateOnceSlotsAreFilled)
+{
+	Sim sim(kOneBody);
+	Recorder recorder;
+	WebStatePublisher publisher(recorder.Sink());
+	publisher.OnModelLoaded(sim.model.get());
+
+	// Waiting for each payload makes the worker hand back a different slot, so three captures fill all three.
+	Clock::time_point now = kT0;
+	for (int i = 1; i <= 3; ++i) {
+		ASSERT_TRUE(WaitFor([&] { return publisher.Capture(*sim.model, *sim.data, now += 20ms); }));
+		ASSERT_TRUE(WaitFor([&] { return recorder.PayloadCount() >= static_cast<std::size_t>(i); }));
+	}
+
+	int captured = 0;
+	for (int i = 0; i < 20; ++i) {
+		mj_step(sim.model.get(), sim.data.get());
+		allocations       = 0;
+		count_allocations = true;
+		captured += publisher.Capture(*sim.model, *sim.data, now += 20ms) ? 1 : 0;
+		count_allocations = false;
+		EXPECT_EQ(allocations, 0) << "capture " << i;
+		ASSERT_TRUE(WaitFor([&] { return recorder.PayloadCount() >= static_cast<std::size_t>(3 + captured); }));
+	}
+	EXPECT_EQ(captured, 20);
+	publisher.Stop();
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+}
+
+TEST(WebFrame, ZeroClientsSkipsCapture)
+{
+	Sim sim(kOneBody);
+	Recorder recorder;
+	recorder.clients = 0;
+	WebStatePublisher publisher(recorder.Sink());
+	publisher.OnModelLoaded(sim.model.get());
+
+	Clock::time_point now = kT0;
+	auto capture          = [&] {
+      now += 20ms;
+      return publisher.Capture(*sim.model, *sim.data, now);
+	};
+	EXPECT_FALSE(WaitFor(capture, 300ms)) << "captured with no browser connected";
+
+	recorder.clients = 1;
+	ASSERT_TRUE(WaitFor(capture)) << "a connected browser never got a capture";
+	EXPECT_TRUE(WaitFor([&] { return recorder.PayloadCount() > 0; }));
+
+	recorder.clients = 0;
+	ASSERT_TRUE(WaitFor([&] { return !capture(); }));
+	EXPECT_FALSE(WaitFor(capture, 300ms)) << "kept capturing after the last browser left";
+	publisher.Stop();
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+}
+
+TEST(WebFrame, ReloadPublishesNewBundleAndCrc)
+{
+	Sim one(kOneBody);
+	Sim two(kTwoBodies);
+	Recorder recorder;
+	WebStatePublisher publisher(recorder.Sink());
+	Clock::time_point now = kT0;
+
+	publisher.OnModelLoaded(one.model.get());
+	ASSERT_TRUE(WaitFor([&] {
+		now += 20ms;
+		publisher.Capture(*one.model, *one.data, now);
+		return recorder.PayloadCount() > 0;
+	}));
+	std::uint32_t crc_one = 0;
+	{
+		const std::lock_guard<std::mutex> lock(recorder.mutex);
+		ASSERT_EQ(recorder.crcs.size(), 1u);
+		crc_one        = recorder.crcs[0];
+		const Parsed p = Parse(recorder.payloads.back());
+		EXPECT_EQ(p.view.model_crc32, crc_one) << "state not stamped with its model's bundle crc32";
+		EXPECT_EQ(p.state, IntegrationState(*one.model, *one.data));
+		const auto bundle = mujoco::studio::SerializeModelBundle(one.model.get());
+		EXPECT_EQ(recorder.store.CurrentCrc32(), crc_one);
+		EXPECT_EQ(recorder.crcs[0], ModelStore().SetCurrent(bundle)) << "the served bundle is not the model's";
+	}
+
+	publisher.OnModelLoaded(two.model.get());
+	const std::size_t before = recorder.PayloadCount();
+	ASSERT_TRUE(WaitFor([&] {
+		now += 20ms;
+		publisher.Capture(*two.model, *two.data, now);
+		const std::lock_guard<std::mutex> lock(recorder.mutex);
+		return recorder.payloads.size() > before && Parse(recorder.payloads.back()).view.model_crc32 != crc_one;
+	})) << "no state stamped with the reloaded model";
+	publisher.Stop();
+	publisher.ThrowIfFailed();
+
+	const std::lock_guard<std::mutex> lock(recorder.mutex);
+	ASSERT_EQ(recorder.crcs.size(), 2u);
+	EXPECT_NE(recorder.crcs[1], crc_one);
+	EXPECT_EQ(recorder.store.CurrentCrc32(), recorder.crcs[1]);
+	for (std::size_t i = before; i < recorder.payloads.size(); ++i) {
+		const Parsed p = Parse(recorder.payloads[i]);
+		if (p.view.model_crc32 == recorder.crcs[1]) {
+			EXPECT_EQ(p.state.size(), IntegrationState(*two.model, *two.data).size()) << "payload " << i;
+		} else {
+			EXPECT_EQ(p.view.model_crc32, crc_one) << "payload " << i;
+			EXPECT_EQ(p.state.size(), IntegrationState(*one.model, *one.data).size()) << "payload " << i;
+		}
+	}
+}
+
+// ---- The Web viewer's UI frame in the LaunchStudio loop ----
+
+// Input: header, u64 keys_down[4], ..., f32 framebuffer_scale @296, f32 mouse_pos[2] @300, u16 screen_size[2] @324.
+// A key's bit is its offset from ImGuiKey_NamedKey_BEGIN (mujoco-studio 4.0.1 ui_codec.h).
+Bytes Input(std::optional<ImGuiKey> key = std::nullopt)
+{
+	Bytes bytes(328);
+	const std::uint32_t size  = 328;
+	const std::uint16_t flags = 1;
+	const float scale = 1.0f, mouse = -FLT_MAX;
+	const std::uint16_t screen[] = { 1280, 720 };
+	std::memcpy(bytes.data(), &size, 4);
+	std::memcpy(bytes.data() + 4, &flags, 2);
+	bytes[6] = std::byte{ 2 };
+	bytes[7] = std::byte{ 1 };
+	if (key) {
+		const int bit      = static_cast<int>(*key) - ImGuiKey_NamedKey_BEGIN;
+		std::uint64_t word = std::uint64_t{ 1 } << (bit % 64);
+		std::memcpy(bytes.data() + 8 + 8 * (bit / 64), &word, 8);
+	}
+	std::memcpy(bytes.data() + 296, &scale, 4);
+	std::memcpy(bytes.data() + 300, &mouse, 4);
+	std::memcpy(bytes.data() + 304, &mouse, 4);
+	std::memcpy(bytes.data() + 324, screen, 4);
+	return bytes;
+}
+
+void StartSession(WebUiPort &port)
+{
+	const Bytes hello = { std::byte{ 8 }, std::byte{ 0 }, std::byte{ 0 }, std::byte{ 0 },
+		                   std::byte{ 0 }, std::byte{ 0 }, std::byte{ 1 }, std::byte{ 1 } };
+	Bytes reply;
+	std::uint64_t generation = 0;
+	std::string error;
+	if (!port.StartSession(hello, &reply, &generation, &error)) {
+		throw std::runtime_error("StartSession: " + error);
+	}
+}
+
+// LaunchStudio on its own thread with the web_ui callbacks recording what reaches them and from which thread.
+class WebUiLoop : public ::testing::Test
+{
+protected:
+	void SetUp() override { ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0); }
+
+	void TearDown() override
+	{
+		if (thread_.joinable()) {
+			quit_ = true;
+			thread_.join();
+		}
+	}
+
+	void Launch()
+	{
+		std::packaged_task<int()> task([this] {
+			launch_thread_ = std::this_thread::get_id();
+			mujoco::studio::LauncherConfig config;
+			config.window_width   = 320;
+			config.window_height  = 240;
+			config.model_file     = TEST_MODEL_FILE;
+			config.gfx_mode       = "opengl_headless";
+			config.handle_signals = false;
+			config.may_mutate     = [] { return true; };
+			config.quit_requested = [this] {
+				++iterations_;
+				return quit_.load();
+			};
+			config.web_ui.enable      = true;
+			config.web_ui.may_mutate  = [] { return false; };
+			config.web_ui.viewer_role = [this] {
+				++role_calls_;
+				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
+				return mujoco::studio::ViewerRoleStatus{ .active = false, .slot_vacant = false };
+			};
+			config.web_ui.on_port_ready   = [this](WebUiPort *port) { port_ = port; };
+			config.web_ui.on_port_closing = [this] {
+				port_ = nullptr;
+				++closings_;
+			};
+			config.web_ui.window_open   = [] { return true; };
+			config.web_ui.publish_frame = [this](std::vector<Bytes> messages, std::uint64_t, std::uint64_t) {
+				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
+				empty_publishes_ += messages.empty() ? 1 : 0;
+				++publishes_;
+			};
+			char arg0[]  = "web_frame_test";
+			char *argv[] = { arg0, nullptr };
+			return mujoco::studio::LaunchStudio(1, argv, config);
+		});
+		exited_ = task.get_future();
+		thread_ = std::thread(std::move(task));
+		ASSERT_TRUE(WaitFor([&] { return port_.load() != nullptr; }, 20s)) << "no WebUiPort";
+	}
+
+	WebUiPort &Port() { return *port_.load(); }
+
+	void WaitIterations(int n)
+	{
+		const int start = iterations_.load();
+		ASSERT_TRUE(WaitFor([&] { return iterations_.load() >= start + n; }, 20s));
+	}
+
+	int Quit()
+	{
+		quit_ = true;
+		thread_.join();
+		return exited_.get();
+	}
+
+	std::thread thread_;
+	std::future<int> exited_;
+	std::thread::id launch_thread_;
+	std::atomic<bool> quit_{ false };
+	std::atomic<WebUiPort *> port_{ nullptr };
+	std::atomic<int> iterations_{ 0 };
+	std::atomic<int> role_calls_{ 0 };
+	std::atomic<int> foreign_thread_calls_{ 0 };
+	std::atomic<int> publishes_{ 0 };
+	std::atomic<int> empty_publishes_{ 0 };
+	std::atomic<int> closings_{ 0 };
+};
+
+TEST_F(WebUiLoop, HeadlessFrameRunsOnLaunchStudioThread)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return publishes_.load() > 0; })) << "no Web UI frame was published";
+	EXPECT_GT(role_calls_.load(), 0) << "the Web frame did not build the UI with the Web viewer's role";
+	EXPECT_EQ(foreign_thread_calls_.load(), 0) << "the Web frame ran off the LaunchStudio thread";
+	EXPECT_EQ(empty_publishes_.load(), 0);
+	EXPECT_EQ(Quit(), 0);
+	EXPECT_EQ(closings_.load(), 1);
+	EXPECT_EQ(port_.load(), nullptr);
+}
+
+TEST_F(WebUiLoop, NoHeadlessFrameWithoutHolder)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	WaitIterations(30);
+	EXPECT_EQ(role_calls_.load(), 0) << "a Web frame was built with no holder";
+	EXPECT_EQ(publishes_.load(), 0);
+
+	// A holder that left is no holder either.
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return publishes_.load() > 0; }));
+	Port().EndSession();
+	WaitIterations(3);
+	const int roles = role_calls_.load(), publishes = publishes_.load();
+	WaitIterations(30);
+	EXPECT_EQ(role_calls_.load(), roles) << "a Web frame was built after the holder left";
+	EXPECT_EQ(publishes_.load(), publishes);
+	EXPECT_EQ(empty_publishes_.load(), 0);
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(WebUiLoop, HolderChangeResetsWebUiState)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return role_calls_.load() > 0; }));
+
+	// F11 turns the holder's view full screen: no UI, so its role is no longer read.
+	ASSERT_TRUE(Port().PushInput(Input(ImGuiKey_F11)));
+	WaitIterations(3);
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] {
+		const int before = role_calls_.load();
+		WaitIterations(10);
+		return role_calls_.load() == before;
+	})) << "F11 did not hide the Web UI";
+
+	const int hidden = role_calls_.load();
+	Port().EndSession();
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	EXPECT_TRUE(WaitFor([&] { return role_calls_.load() > hidden; }))
+	    << "the next holder inherited the previous holder's full-screen UI state";
+	EXPECT_EQ(Quit(), 0);
+}
+
+} // namespace

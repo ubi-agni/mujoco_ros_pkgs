@@ -19,6 +19,10 @@ struct SpecEditorPlugin;
 
 namespace mujoco_ros::studio {
 
+namespace web {
+class WebStatePublisher;
+} // namespace web
+
 /**
  * Attaches the Simulation Middleware Core to a Studio App that owns model, data and stepping.
  *
@@ -35,6 +39,8 @@ namespace mujoco_ros::studio {
  *                        offscreen host (which may block until the previous render turn ends), then records the step,
  *   - post_reset:        keeps the sim time across Studio's in-place reset and resets the plugins.
  * Sim time goes through middleware::SimTimePolicy, so /clock follows the configured rewind policy.
+ * With a web publisher attached, post_model_loaded and the recompile hand it the model, and do_update, post_step and
+ * post_reset hand it the live state (it copies and returns; it never waits on browsers).
  * The SpecEditorPlugin is the recompile hook, not a second editor: stock SpecEditor edits go through Studio's own
  * reload, which already ends in post_model_loaded. Only a recompile requested via RequestRecompile() runs
  * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
@@ -59,6 +65,8 @@ public:
 
 	/// For LauncherConfig::on_app_ready.
 	void AttachSimControl(mujoco::studio::SimControl &port);
+	/// Before LaunchStudio; the publisher must outlive LaunchStudio.
+	void AttachWebPublisher(web::WebStatePublisher &publisher) { web_publisher_ = &publisher; }
 	void Shutdown();
 	/// The one registry for this host. The in-process Studio window registers as the native viewer at construction.
 	ViewerRegistry &Viewers() { return viewers_; }
@@ -90,6 +98,8 @@ private:
 	/// Physics thread, from DoUpdate: applies queued plugin model edits and refreshes derived state.
 	void ApplyModelEdits(mjModel &model, mjData &data);
 	void ResetIfResetInStep(mjData &data);
+	/// Physics lock held.
+	void PublishWebState(const mjModel &model, const mjData &data);
 	static void PassiveInStep(const mjModel *model, mjData *data);
 	static void ControlInStep(const mjModel *model, mjData *data);
 
@@ -108,6 +118,7 @@ private:
 	/// Edge-trigger for Active-lease deny breadcrumbs (-1 unset, 0 denied, 1 allowed).
 	std::atomic<int> last_mutation_guard_state_{ -1 };
 	rendering::FrameStatusCode last_offscreen_error_ = rendering::FrameStatusCode::kOk;
+	web::WebStatePublisher *web_publisher_           = nullptr;
 };
 
 } // namespace mujoco_ros::studio

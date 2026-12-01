@@ -149,9 +149,10 @@ void WebUiPort::EndSession()
 	impl_->session.EndSession();
 }
 
-bool WebUiPort::IsActive() const
+std::uint64_t WebUiPort::SessionGeneration() const
 {
-	return impl_->session.IsActive();
+	const std::lock_guard<std::mutex> lock(impl_->mutex);
+	return impl_->generation;
 }
 
 bool WebUiPort::PushInput(BytesView message)

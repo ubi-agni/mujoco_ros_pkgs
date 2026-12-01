@@ -1395,8 +1395,12 @@ int WebViewerListener::Port() const
 
 std::uint32_t WebViewerListener::SetModel(std::vector<std::byte> bundle)
 {
-	impl_->ThrowIfFailed();
-	return impl_->models.SetCurrent(std::move(bundle));
+	Impl &core = *impl_;
+	core.ThrowIfFailed();
+	const std::uint32_t crc = core.models.SetCurrent(std::move(bundle));
+	const std::lock_guard<std::mutex> lock(core.state_mutex);
+	core.state.reset();
+	return crc;
 }
 
 void WebViewerListener::PublishState(std::vector<std::byte> payload)

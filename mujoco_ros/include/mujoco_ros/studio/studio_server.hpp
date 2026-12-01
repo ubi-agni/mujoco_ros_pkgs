@@ -5,6 +5,7 @@
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 
 #include <functional>
 #include <memory>
@@ -33,10 +34,15 @@ using PluginFactoryBuilder = std::function<std::unique_ptr<IPluginAdapterFactory
 class StudioServerHandle
 {
 public:
-	StudioServerHandle(middleware::MiddlewareCore &core, StudioControlBackend &backend) : core_(core), backend_(backend)
+	/// `web_viewer` is null when the web viewer is disabled.
+	StudioServerHandle(middleware::MiddlewareCore &core, StudioControlBackend &backend,
+	                   const web::WebViewerListener *web_viewer)
+	    : core_(core), backend_(backend), web_viewer_(web_viewer)
 	{
 	}
 	middleware::MiddlewareCore &core() const { return core_; }
+	/// The port the web viewer listens on; 0 when it is disabled.
+	int WebViewerPort() const { return web_viewer_ != nullptr ? web_viewer_->Port() : 0; }
 	/// Studio's own speed setting, which the Core does not cover. Studio snaps it to its GUI presets, so the
 	/// effective factor is in (0, 1]. Throws std::invalid_argument outside (0, 1], std::runtime_error when Studio's
 	/// physics thread does not apply it in time.
@@ -46,6 +52,7 @@ public:
 private:
 	middleware::MiddlewareCore &core_;
 	StudioControlBackend &backend_;
+	const web::WebViewerListener *web_viewer_;
 };
 
 struct StudioServerOptions
@@ -74,6 +81,9 @@ struct StudioServerOptions
 	std::function<void(const std::string &)> log_debug;
 	/// Startup Runtime Options patch, applied to the initial model before its first step.
 	std::optional<RuntimeOptionsPatch> runtime_options;
+	/// The browser viewer. Unset or not enabled: nothing is bound, probed or drawn for it. Enabled: a listener start
+	/// failure fails the server start, and once serving, a web viewer error ends the server with that exception.
+	std::optional<web::WebViewerOptions> web_viewer;
 
 	// Embedding: the server runs inside a larger process, e.g. on a worker thread of a Python interpreter. Studio's
 	// main thread is the thread that calls RunStudioServer; all three hooks run on it.

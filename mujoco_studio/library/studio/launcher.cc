@@ -12,21 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): embedder callbacks, quit request and signal handling.
+// Changed by us (David P. Leins): embedder callbacks, quit request and signal handling; the Web viewer's headless
+// UI frame.
 
 #include "studio/launcher.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <SDL_hints.h>
 #include <mujoco/mujoco.h>
 #include "studio/hal/graphics_mode.h"
 #include "studio/io/resources.h"
 #include "studio/ux/gui.h"
+#include "studio/ux/viewer_ui_context.h"
+#include "studio/web/web_ui_port.h"
 #include "studio/app.h"
 
 namespace mujoco::studio {
@@ -91,19 +99,82 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 		}
 	}
 
-	if (config.on_app_ready) {
-		config.on_app_ready(app.sim_control());
+	const WebUiConfig &web = config.web_ui;
+	if (web.enable && !(web.on_port_ready && web.on_port_closing && web.window_open && web.publish_frame)) {
+		throw std::invalid_argument("LaunchStudio: web_ui is enabled without all of its callbacks");
 	}
+	// Destroyed before the App, which owns the native Dear ImGui context the port restores.
+	std::unique_ptr<WebUiPort> web_port;
+	std::unique_ptr<ViewerUiContext> web_ctx;
+	std::uint64_t web_ctx_session = 0;
 
-	while (app.Update()) {
-		if (config.quit_requested && config.quit_requested()) {
-			break;
+	std::exception_ptr error;
+	try {
+		if (web.enable) {
+			web_port = std::make_unique<WebUiPort>();
+			web.on_port_ready(web_port.get());
 		}
-		app.BuildGui();
-		app.Render();
+		if (config.on_app_ready) {
+			config.on_app_ready(app.sim_control());
+		}
+
+		while (app.Update()) {
+			if (config.quit_requested && config.quit_requested()) {
+				break;
+			}
+			app.BuildGui();
+			app.Render();
+			if (!web_port) {
+				continue;
+			}
+			// Here, not in a plugin or UI hook: those run under the physics lock BuildWebFrame takes, and Dear
+			// ImGui's current context is a global only this thread may switch.
+			web_port->DriveFrame([&] {
+				const std::uint64_t session = web_port->SessionGeneration();
+				if (!web_ctx || session != web_ctx_session) {
+					// A new holder starts from a fresh UI state, never the previous holder's.
+					web_ctx = std::make_unique<ViewerUiContext>(ViewerUiContext::Host::kWeb, web.may_mutate, web.viewer_role,
+					                                            TakeControlRequest{});
+					web_ctx_session = session;
+				}
+				app.BuildWebFrame(*web_ctx);
+			});
+			if (!app.NativeUiContextsCurrent()) {
+				throw std::logic_error("LaunchStudio: the Web UI frame left another Dear ImGui context current");
+			}
+			if (web.window_open()) {
+				UiFrameBatch batch = web_port->TakeMessages();
+				if (!batch.messages.empty()) {
+					web.publish_frame(std::move(batch.messages), batch.frame_index, batch.session_generation);
+				}
+			}
+		}
+	} catch (...) {
+		error = std::current_exception();
+	}
+	// The first error wins; teardown still runs so the port is detached before it is destroyed and the physics
+	// thread is woken before the App joins it.
+	if (web_port) {
+		try {
+			web.on_port_closing();
+		} catch (...) {
+			if (!error) {
+				error = std::current_exception();
+			}
+		}
+		web_port.reset();
 	}
 	if (config.on_app_quitting) {
-		config.on_app_quitting();
+		try {
+			config.on_app_quitting();
+		} catch (...) {
+			if (!error) {
+				error = std::current_exception();
+			}
+		}
+	}
+	if (error) {
+		std::rethrow_exception(error);
 	}
 	return 0;
 }

@@ -117,10 +117,7 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       target_sources(${TEST_NAME} PRIVATE ../src/studio/viewer_registry.cpp)
     elseif(TEST_NAME STREQUAL "web_payload_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_web_payload>)
-      target_include_directories(${TEST_NAME} PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
-      )
+      target_link_libraries(${TEST_NAME} mujoco_ros_web_payload)
     elseif(TEST_NAME STREQUAL "web_model_store_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_web_model_store>)
@@ -533,7 +530,7 @@ endif()
 if(TARGET studio_adapter_test)
   target_sources(studio_adapter_test PRIVATE
     $<TARGET_OBJECTS:mujoco_ros_middleware>
-    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
     ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_adapter_test PRIVATE
@@ -555,7 +552,7 @@ endif()
 if(TARGET web_viewer_listener_test)
   target_sources(web_viewer_listener_test PRIVATE
     $<TARGET_OBJECTS:mujoco_ros_middleware>
-    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
     ../src/runtime_options.cpp
   )
   target_link_libraries(web_viewer_listener_test mujoco_ros_studio_adapter Boost::headers project_option)
@@ -572,7 +569,7 @@ endif()
 if(TARGET studio_offscreen_test)
   target_sources(studio_offscreen_test PRIVATE
     $<TARGET_OBJECTS:mujoco_ros_middleware>
-    $<TARGET_OBJECTS:mujoco_ros_studio_adapter>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
     ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_offscreen_test PRIVATE
@@ -583,20 +580,48 @@ if(TARGET studio_offscreen_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 90)
+  catkin_add_gtest(web_frame_test studio/web_frame_test.cpp TIMEOUT 120)
+  target_link_libraries(web_frame_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(web_frame_test studio/web_frame_test.cpp TIMEOUT 120)
+endif()
+if(TARGET web_frame_test)
+  target_sources(web_frame_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(web_frame_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  # imgui.h for ImGuiKey values only.
+  target_include_directories(web_frame_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
+    ${MUJOCO_DIR}/include
+  )
+  target_link_libraries(web_frame_test mujoco_ros_studio_adapter project_option)
+  # studio/web/web_ui_port.h uses C++20 std::span.
+  target_compile_features(web_frame_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 180)
   target_link_libraries(studio_server_embed_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 90)
+  ament_add_gtest(studio_server_embed_test studio/studio_server_embed_test.cpp TIMEOUT 180)
 endif()
 if(TARGET studio_server_embed_test)
   target_include_directories(studio_server_embed_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
+    ${MUJOCO_DIR}/include
   )
   target_compile_definitions(studio_server_embed_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
   )
-  target_link_libraries(studio_server_embed_test mujoco_ros_studio project_option)
+  target_link_libraries(studio_server_embed_test mujoco_ros_studio Boost::headers ZLIB::ZLIB project_option)
 endif()
 
 if(ROS_VERSION EQUAL 1)
