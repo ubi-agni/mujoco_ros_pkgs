@@ -13,7 +13,11 @@ target_include_directories(mujoco_ros_render_core
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(mujoco_ros_render_core PUBLIC mujoco::mujoco)
+# The mjrf offscreen backend renders through the Studio library's Filament scene builder, which
+# declares std::span in its headers. Consumers of the public headers stay on C++17.
+target_link_libraries(mujoco_ros_render_core PRIVATE mujoco::studio)
 target_compile_features(mujoco_ros_render_core PUBLIC cxx_std_17)
+target_compile_features(mujoco_ros_render_core PRIVATE cxx_std_20)
 get_target_property(_mjr_render_core_type mujoco_ros_render_core TYPE)
 if(NOT _mjr_render_core_type STREQUAL "SHARED_LIBRARY")
   message(FATAL_ERROR

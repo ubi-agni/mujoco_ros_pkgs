@@ -34,11 +34,15 @@ class ModelScene
 public:
 	using DrawTextAtFn = std::function<void(const char *, float, float, float)>;
 
-	ModelScene(mjrfContext *ctx, mjrfScene *scene, mjModel *model, DrawTextAtFn draw_text_at_fn = nullptr);
+	ModelScene(mjrfContext *ctx, mjrfScene *scene, const mjModel *model, DrawTextAtFn draw_text_at_fn = nullptr,
+	           int max_decor_geoms = 2000);
+	// Out of line so consumers outside the library need not see the private member types' destructors.
+	~ModelScene();
 
-	// Updates the mjrfScene with the current mjData state of the model.
-	void Sync(const mjModel *model, mjData *data, mjrRect viewport, const mjvOption *vis_options,
-	          const mjvPerturb *perturb, mjvCamera *camera, std::span<const mjvGeom> extra_geoms);
+	// Updates the mjrfScene with the current mjData state of the model. Returns how many of `extra_geoms`
+	// did not fit in the scene and were left out.
+	int Sync(const mjModel *model, mjData *data, mjrRect viewport, const mjvOption *vis_options,
+	         const mjvPerturb *perturb, mjvCamera *camera, std::span<const mjvGeom> extra_geoms);
 
 	float GetHeadlightIntensity() { return model_lights_->GetHeadlightIntensity(); }
 

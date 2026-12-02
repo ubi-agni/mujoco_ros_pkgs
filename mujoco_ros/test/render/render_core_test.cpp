@@ -2,6 +2,7 @@
 
 #include <mujoco_ros/render_backend.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -407,6 +408,127 @@ RenderStatus RenderWithRealBackend(const std::vector<mjvGeom> &plugin_geometry, 
 	const auto result = backend->Render(snapshot, camera, planes, boundary);
 	backend->ShutdownOnRenderThread();
 	return result;
+}
+
+// A red sphere in the upper left of a fixed camera's view; nothing else is in front of it.
+std::shared_ptr<const mjModel> UpperLeftSphereModel()
+{
+	const char *xml  = R"(
+<mujoco>
+  <visual>
+    <headlight ambient="0.8 0.8 0.8" diffuse="0.8 0.8 0.8" specular="0 0 0"/>
+  </visual>
+  <worldbody>
+    <geom type="sphere" pos="-0.5 0 0.4" size="0.25" rgba="1 0 0 1"/>
+    <camera name="camera" pos="0 -3 0" euler="90 0 0" fovy="35"/>
+  </worldbody>
+</mujoco>)";
+	char error[1024] = {};
+	mjSpec *spec     = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	if (spec == nullptr) {
+		throw std::runtime_error(error);
+	}
+	auto *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	if (model == nullptr) {
+		throw std::runtime_error("upper-left sphere model failed to compile");
+	}
+	return std::shared_ptr<const mjModel>(model, mj_deleteModel);
+}
+
+TEST(RenderBackend, CreateRenderBackendReturnsMjrf)
+{
+#if OFFSCREEN_RENDER_BACKEND == NO_BACKEND
+	GTEST_SKIP() << "offscreen rendering is disabled in this build";
+#else
+	EXPECT_STREQ(CompiledRenderBackendName(), "MJRF");
+	EXPECT_STRNE(CompiledRenderBackendName(), "NONE");
+
+	// The disabled backend answers every call with this message; the factory must not return it.
+	const auto model = ColoredGeometryModel();
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(16, 16);
+	auto backend               = CreateRenderBackend();
+	const auto initialized     = backend->Initialize(*model, configuration);
+	EXPECT_EQ(initialized.message.find("disabled"), std::string::npos) << initialized.message;
+	backend->ShutdownOnRenderThread();
+#endif
+}
+
+TEST(RenderBackend, RgbPlaneCommitsNonEmptyLease)
+{
+	constexpr int kWidth  = 128;
+	constexpr int kHeight = 64;
+	const auto layout     = PlaneLayout::Rgb8(kWidth, kHeight);
+	const FrameLayout frame_layout(kWidth, kHeight);
+	FrameBoundary boundary(1, frame_layout.slot_byte_length);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), frame_layout).ok());
+	const auto model = UpperLeftSphereModel();
+	auto data        = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), data.get());
+
+	const auto status = RenderWithRealBackend({}, boundary, model, data, PlaneMask::kRgb);
+	if (status.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << status.message;
+	}
+	ASSERT_TRUE(status.ok()) << status.message;
+
+	auto lease = boundary.AcquireLatest(PlaneKind::kRgb);
+	ASSERT_TRUE(lease.has_value());
+	EXPECT_EQ(lease->layout().byte_length, layout.byte_length);
+	ASSERT_EQ(lease->bytes().size(), layout.byte_length);
+
+	// Red-dominant pixels belong to the sphere: they exist, and sit in the upper-left quadrant. Top row
+	// first and no column mirroring are part of the published layout.
+	std::size_t red_pixels = 0;
+	std::size_t upper_left = 0;
+	for (int y = 0; y < kHeight; ++y) {
+		for (int x = 0; x < kWidth; ++x) {
+			const auto *pixel = lease->bytes().data() + static_cast<std::size_t>(y) * layout.stride_bytes +
+			                    static_cast<std::size_t>(x) * 3U;
+			const int red  = std::to_integer<int>(pixel[0]);
+			const int rest = std::max(std::to_integer<int>(pixel[1]), std::to_integer<int>(pixel[2]));
+			if (red > 100 && red > 2 * rest) {
+				++red_pixels;
+				upper_left += (x < kWidth / 2 && y < kHeight / 2) ? 1U : 0U;
+			}
+		}
+	}
+	EXPECT_GT(red_pixels, 0U) << "lit scene rendered no red sphere pixels";
+	EXPECT_GT(upper_left * 10U, red_pixels * 9U) << "sphere must appear upper left (top row first, not mirrored)";
+}
+
+TEST(RenderBackend, UnproducedPlanesFailLoudWithoutCommittingLease)
+{
+	constexpr int kWidth  = 32;
+	constexpr int kHeight = 32;
+	const auto model      = ColoredGeometryModel();
+	for (const auto plane : { PlaneKind::kDepth, PlaneKind::kSegmentation }) {
+		const auto mask = plane == PlaneKind::kDepth ? PlaneMask::kDepth : PlaneMask::kSegmentation;
+		FrameBoundary boundary(3, FrameLayout::LargestPlaneByteLength(kWidth, kHeight) * 3U);
+		ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(kWidth, kHeight)).ok());
+		RenderConfiguration configuration;
+		configuration.generation   = FrameGeneration(1);
+		configuration.frame_layout = FrameLayout(kWidth, kHeight);
+		auto backend               = CreateRenderBackend();
+		const auto initialized     = backend->Initialize(*model, configuration);
+		if (initialized.code == RenderStatusCode::kBackendUnavailable) {
+			GTEST_SKIP() << initialized.message;
+		}
+		ASSERT_TRUE(initialized.ok()) << initialized.message;
+		RenderSnapshot snapshot;
+		snapshot.model_generation = ModelGeneration(1);
+		snapshot.model            = model;
+		snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+		mj_forward(model.get(), snapshot.data.get());
+		const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, mask };
+
+		const auto result = backend->Render(snapshot, camera, mask, boundary);
+		EXPECT_FALSE(result.ok());
+		EXPECT_FALSE(boundary.AcquireLatest(plane).has_value());
+		backend->ShutdownOnRenderThread();
+	}
 }
 
 TEST(RenderSnapshot, PooledDataRendersLikeFreshCopy)
@@ -1144,13 +1266,26 @@ TEST(RenderBackend, PluginGeometryAppendsWithoutHidingModelGeometry)
 	EXPECT_NE(model_only->bytes(), with_plugin->bytes()) << "plugin geometry was not rendered";
 }
 
+TEST(RenderBackend, PluginGeometryAtClassicScaleStillRenders)
+{
+	const auto rgb_layout = PlaneLayout::Rgb8(128, 64);
+	FrameBoundary boundary(2, rgb_layout.byte_length * 2U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(128, 64)).ok());
+	std::vector<mjvGeom> plugin_geometry(19000, GreenPluginGeometry());
+	const auto result = RenderWithRealBackend(plugin_geometry, boundary);
+	if (result.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << result.message;
+	}
+	ASSERT_TRUE(result.ok()) << result.message;
+	EXPECT_TRUE(boundary.AcquireLatest(PlaneKind::kRgb).has_value());
+}
+
 TEST(RenderBackend, PluginGeometryCapacityFailureIsExplicit)
 {
 	const auto rgb_layout = PlaneLayout::Rgb8(128, 64);
 	FrameBoundary boundary(2, rgb_layout.byte_length * 2U);
 	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(128, 64)).ok());
-	// Offscreen mjv_makeScene(..., 20000). Size must exceed maxgeom even when model ngeom==0
-	// (strict > available); exact fill would skip the capacity gate and fail later as kBackendFailure.
+	// One more than the classic offscreen scene capacity (20000) can hold even with no model geometry.
 	std::vector<mjvGeom> plugin_geometry(20001, GreenPluginGeometry());
 	const auto result = RenderWithRealBackend(plugin_geometry, boundary);
 	if (result.code == RenderStatusCode::kBackendUnavailable) {

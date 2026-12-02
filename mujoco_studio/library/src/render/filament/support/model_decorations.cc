@@ -107,9 +107,9 @@ static mat4 CalcClipFromWorld(const mjModel *model, const mjData *data, mjvCamer
 	return projection * inverse(look_at);
 }
 
-void ModelDecorations::Update(mjData *data, const mjvOption *vis_option, const mjvPerturb *perturb, mjvCamera *camera,
-                              const mjrRect &viewport, DrawTextAtFn draw_text_at_fn,
-                              std::span<const mjvGeom> extra_geoms)
+int ModelDecorations::Update(mjData *data, const mjvOption *vis_option, const mjvPerturb *perturb, mjvCamera *camera,
+                             const mjrRect &viewport, DrawTextAtFn draw_text_at_fn,
+                             std::span<const mjvGeom> extra_geoms)
 {
 	Clear();
 
@@ -120,7 +120,8 @@ void ModelDecorations::Update(mjData *data, const mjvOption *vis_option, const m
 	// For decor rendering, we go through the mjvScene. Ideally, we would only
 	// update the mjvGeoms in the scene, but the API is not capable of that.
 	mjv_updateScene(model_, data, vis_option, perturb, camera, mjCAT_ALL, &mjv_scene_);
-	const int num_extra_geoms = std::min<int>(extra_geoms.size(), mjv_scene_.maxgeom - mjv_scene_.ngeom);
+	const int num_extra_geoms     = std::min<int>(extra_geoms.size(), mjv_scene_.maxgeom - mjv_scene_.ngeom);
+	const int dropped_extra_geoms = static_cast<int>(extra_geoms.size()) - num_extra_geoms;
 	for (int i = 0; i < num_extra_geoms; ++i) {
 		mjv_scene_.geoms[mjv_scene_.ngeom]          = extra_geoms[i];
 		mjv_scene_.geoms[mjv_scene_.ngeom].category = mjCAT_DECOR;
@@ -296,6 +297,7 @@ void ModelDecorations::Update(mjData *data, const mjvOption *vis_option, const m
 		mjrf_addSceneRenderable(scene_, renderable.get());
 		decorations_.push_back(std::move(renderable));
 	}
+	return dropped_extra_geoms;
 }
 
 } // namespace mujoco

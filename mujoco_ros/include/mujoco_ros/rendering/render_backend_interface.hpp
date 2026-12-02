@@ -83,9 +83,8 @@ public:
 	virtual RenderStatus Resize(const RenderConfiguration &)                                                  = 0;
 	virtual RenderStatus Render(const RenderSnapshot &, const CameraDescriptor &, PlaneMask, FrameBoundary &) = 0;
 	virtual void ShutdownOnRenderThread()                                                                     = 0;
-	// Tear down GL resources before a same-thread Initialize(). Default = full shutdown.
-	// GLFW keeps the process-wide library acquired so reload does not glfwTerminate/glfwInit.
-	// EGL destroys context/surface only — eglTerminate poisons later Initialize on GLFW+EGL.
+	// Tear down per-model resources before a same-thread Initialize(). Default = full shutdown.
+	// The mjrf backend keeps its graphics context so a model reload only rebuilds the scene.
 	virtual void PrepareReinitializeOnRenderThread() { ShutdownOnRenderThread(); }
 	// Any-thread interrupt so RenderCore::Shutdown can unblock a backend stuck in Render().
 	virtual void RequestStop() {}
@@ -101,7 +100,7 @@ enum class RenderBackendDisplayStyle
 	kEnvStartupLog,
 };
 
-// Public-facing backend label (OSMesa, EGL, GLFW, NONE; env log uses the long NONE suffix).
+// Public-facing backend label (mjrf, NONE; env log uses the long NONE suffix).
 const char *CompiledRenderBackendDisplayName(RenderBackendDisplayStyle style) noexcept;
 
 } // namespace mujoco_ros::rendering

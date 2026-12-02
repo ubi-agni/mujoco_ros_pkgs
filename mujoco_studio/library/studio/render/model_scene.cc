@@ -27,7 +27,8 @@
 
 namespace mujoco::studio {
 
-ModelScene::ModelScene(mjrfContext *ctx, mjrfScene *scene, mjModel *model, DrawTextAtFn draw_text_at_fn)
+ModelScene::ModelScene(mjrfContext *ctx, mjrfScene *scene, const mjModel *model, DrawTextAtFn draw_text_at_fn,
+                       int max_decor_geoms)
     : scene_(scene), draw_text_at_fn_(std::move(draw_text_at_fn))
 {
 	offsamples_ = model->vis.quality.offsamples;
@@ -35,7 +36,7 @@ ModelScene::ModelScene(mjrfContext *ctx, mjrfScene *scene, mjModel *model, DrawT
 	model_resources_   = std::make_unique<ModelResources>(model, ctx);
 	model_lights_      = std::make_unique<ModelLights>(scene, model_resources_.get());
 	model_renderables_ = std::make_unique<ModelRenderables>(scene, model_resources_.get());
-	model_decorations_ = std::make_unique<ModelDecorations>(ctx, scene, model);
+	model_decorations_ = std::make_unique<ModelDecorations>(ctx, scene, model, max_decor_geoms);
 
 	float clear_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	const int id         = mj_name2id(model, mjOBJ_NUMERIC, "filament.clear_color");
@@ -49,8 +50,10 @@ ModelScene::ModelScene(mjrfContext *ctx, mjrfScene *scene, mjModel *model, DrawT
 	mjrf_configureSceneFromModel(scene, model);
 }
 
-void ModelScene::Sync(const mjModel *model, mjData *data, mjrRect viewport, const mjvOption *vis_options,
-                      const mjvPerturb *perturb, mjvCamera *camera, std::span<const mjvGeom> extra_geoms)
+ModelScene::~ModelScene() = default;
+
+int ModelScene::Sync(const mjModel *model, mjData *data, mjrRect viewport, const mjvOption *vis_options,
+                     const mjvPerturb *perturb, mjvCamera *camera, std::span<const mjvGeom> extra_geoms)
 {
 	if (model->vis.quality.offsamples != offsamples_) {
 		offsamples_ = model->vis.quality.offsamples;
@@ -73,7 +76,7 @@ void ModelScene::Sync(const mjModel *model, mjData *data, mjrRect viewport, cons
 	}
 	model_renderables_->Update(data);
 
-	model_decorations_->Update(data, vis_options, perturb, camera, viewport, draw_text_at_fn_, extra_geoms);
+	return model_decorations_->Update(data, vis_options, perturb, camera, viewport, draw_text_at_fn_, extra_geoms);
 }
 
 } // namespace mujoco::studio

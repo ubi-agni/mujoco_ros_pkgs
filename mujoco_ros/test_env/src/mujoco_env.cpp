@@ -415,7 +415,7 @@ void MujocoEnv::Configure()
 	                                     rendering::RenderBackendDisplayStyle::kEnvStartupLog));
 #if RENDER_BACKEND == GLFW_BACKEND
 	// Viewer + EGL offscreen: last-window glfwTerminate poisons EGL GL used by cameras later.
-	if (std::strcmp(rendering::CompiledRenderBackendName(), "EGL") == 0) {
+	if (OFFSCREEN_RENDER_BACKEND == EGL_BACKEND) {
 		rendering::SetGlfwLibraryTerminateOnLastRelease(false);
 	}
 #endif

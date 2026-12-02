@@ -1,66 +1,20 @@
 #include <mujoco_ros/rendering/render_backend_interface.hpp>
 
-#include <algorithm>
-#include <array>
-#include <cmath>
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
-#include <limits>
-#include <mutex>
-#include <stdexcept>
+#include <memory>
+#include <span>
 #include <string>
-#include <vector>
 
-#if defined(MJR_RENDER_BACKEND_GLFW)
-#include <GLFW/glfw3.h>
-#include <mujoco_ros/glfw_dispatch.h>
-#include <mujoco_ros/rendering/glfw_library.hpp>
-#elif defined(MJR_RENDER_BACKEND_EGL)
-#include <EGL/egl.h>
-#elif defined(MJR_RENDER_BACKEND_OSMESA)
-#include <GL/osmesa.h>
-#endif
+#include <mujoco/mjrfilament.h>
+#include <mujoco/mujoco.h>
+#include <render/filament/support/mjrf_ptr.h>
+#include <studio/io/resources.h>
+#include <studio/render/model_scene.h>
 
 namespace mujoco_ros::rendering {
 namespace {
-
-#if defined(MJR_RENDER_BACKEND_GLFW)
-std::string DescribeGlfwError(const char *context)
-{
-	const char *description = nullptr;
-	const int code          = Glfw().glfwGetError(&description);
-	if (code == GLFW_NO_ERROR) {
-		return std::string(context) + " failed (no GLFW error description)";
-	}
-	return std::string(context) + " failed: " + (description != nullptr ? description : "unknown") + " (error " +
-	       std::to_string(code) + ")";
-}
-#endif
-
-void FlipRows(std::vector<std::byte> &bytes, std::size_t row_bytes, int height)
-{
-	std::vector<std::byte> row(row_bytes);
-	for (int y = 0; y < height / 2; ++y) {
-		auto *top    = bytes.data() + static_cast<std::size_t>(y) * row_bytes;
-		auto *bottom = bytes.data() + static_cast<std::size_t>(height - y - 1) * row_bytes;
-		std::memcpy(row.data(), top, row_bytes);
-		std::memcpy(top, bottom, row_bytes);
-		std::memcpy(bottom, row.data(), row_bytes);
-	}
-}
-
-void ConvertDepthBufferToMeters(std::vector<std::byte> &bytes, float znear, float zfar)
-{
-	if (!(znear > 0.0F) || !(zfar > znear)) {
-		throw std::invalid_argument("MuJoCo depth range is invalid");
-	}
-	const auto count = bytes.size() / sizeof(float);
-	auto *depth      = reinterpret_cast<float *>(bytes.data());
-	for (std::size_t index = 0; index < count; ++index) {
-		const float buffer_value = std::clamp(depth[index], 0.0F, 1.0F);
-		const float denominator  = zfar - buffer_value * (zfar - znear);
-		depth[index] = denominator > std::numeric_limits<float>::epsilon() ? znear * zfar / denominator : zfar;
-	}
-}
 
 RenderStatus FromFrameStatus(const FrameStatus &status)
 {
@@ -73,38 +27,53 @@ RenderStatus FromFrameStatus(const FrameStatus &status)
 	return RenderStatus::Failure(code, status.message);
 }
 
-RenderStatus PublishWriter(FrameWriter &writer)
-{
-	const auto status = writer.Commit();
-	return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
-}
+// Model decor plus plugin geometry per frame; matches the capacity of the classic offscreen scene.
+constexpr int kMaxDecorGeometry = 20000;
 
-class MuJoCoRenderBackend final : public IRenderBackend
+// Offscreen cameras render through a Filament context owned by this backend. It shares nothing with the
+// Studio UI context. mjrf renders and reads back synchronously, one read request per render.
+class MjrfRenderBackend final : public IRenderBackend
 {
 public:
-	~MuJoCoRenderBackend() override { ShutdownOnRenderThread(); }
+	~MjrfRenderBackend() override { ShutdownOnRenderThread(); }
 
-	RenderStatus Initialize(const mjModel &model, const RenderConfiguration &configuration) override
+	RenderStatus Initialize(const mjModel & /*unused*/, const RenderConfiguration &configuration) override
 	{
 		if (initialized_) {
 			return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "backend initialized twice");
 		}
-		std::string context_error;
-		if (!InitializeContext(configuration.frame_layout.width, configuration.frame_layout.height, context_error)) {
-			ShutdownOnRenderThread();
-			const auto message = context_error.empty() ? std::string("graphics context initialization failed") :
-			                                             "graphics context initialization failed: " + context_error;
-			return RenderStatus::Failure(RenderStatusCode::kBackendFailure, message);
+		stop_requested_ = false;
+		if (context_ == nullptr) {
+			// Without an X display Filament aborts the process; report it as a failure instead.
+			const char *display = std::getenv("DISPLAY");
+			if (display == nullptr || display[0] == '\0') {
+				return RenderStatus::Failure(RenderStatusCode::kBackendUnavailable,
+				                             "offscreen rendering needs an X display (DISPLAY is not set)");
+			}
+			mujoco::studio::RegisterProviders();
+			mjrfContextConfig context_config;
+			mjrf_defaultContextConfig(&context_config);
+			context_config.native_window = nullptr;
+			// The default API resolves to Vulkan, which aborts where no Vulkan instance can be created.
+			context_config.graphics_api = mjGRAPHICS_API_OPENGL;
+			context_                    = mujoco::CreateContext(context_config);
+			if (context_ == nullptr) {
+				return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf context creation failed");
+			}
+			mjrfRenderTargetConfig target_config;
+			mjrf_defaultRenderTargetConfig(&target_config);
+			target_config.width        = configuration.frame_layout.width;
+			target_config.height       = configuration.frame_layout.height;
+			target_config.color_format = mjPIXEL_FORMAT_RGB8;
+			target_config.depth_format = mjPIXEL_FORMAT_DEPTH32F;
+			target_                    = mujoco::CreateRenderTarget(context_.get(), target_config);
+			if (target_ == nullptr) {
+				context_.reset();
+				return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf render target creation failed");
+			}
+			target_width_  = target_config.width;
+			target_height_ = target_config.height;
 		}
-		mjr_defaultContext(&context_);
-		mjv_defaultScene(&scene_);
-		mjv_defaultCamera(&camera_);
-		mjv_defaultOption(&option_);
-		mjr_makeContext(&model, &context_, 50);
-		context_initialized_ = true;
-		mjv_makeScene(&model, &scene_, 20000);
-		scene_initialized_ = true;
-		mjr_setBuffer(mjFB_OFFSCREEN, &context_);
 		initialized_ = true;
 		return RenderStatus::Ok();
 	}
@@ -114,16 +83,7 @@ public:
 		if (!initialized_) {
 			return RenderStatus::Failure(RenderStatusCode::kNotInitialized, "backend is not initialized");
 		}
-#if defined(MJR_RENDER_BACKEND_OSMESA)
-		osmesa_buffer_.resize(static_cast<std::size_t>(configuration.frame_layout.width) *
-		                      static_cast<std::size_t>(configuration.frame_layout.height) * 4U);
-		if (!OSMesaMakeCurrent(osmesa_context_, osmesa_buffer_.data(), GL_UNSIGNED_BYTE, configuration.frame_layout.width,
-		                       configuration.frame_layout.height)) {
-			return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "OSMesa resize failed");
-		}
-#endif
-		mjr_resizeOffscreen(configuration.frame_layout.width, configuration.frame_layout.height, &context_);
-		mjr_setBuffer(mjFB_OFFSCREEN, &context_);
+		ResizeTarget(configuration.frame_layout.width, configuration.frame_layout.height);
 		return RenderStatus::Ok();
 	}
 
@@ -133,315 +93,152 @@ public:
 		if (!initialized_) {
 			return RenderStatus::Failure(RenderStatusCode::kNotInitialized, "backend is not initialized");
 		}
+		if (stop_requested_) {
+			return RenderStatus::Failure(RenderStatusCode::kStopped, "render backend stop requested");
+		}
 		if (!snapshot.valid()) {
 			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "render snapshot is incomplete");
 		}
-		camera_.type       = mjCAMERA_FIXED;
-		camera_.fixedcamid = static_cast<int>(camera.id) - 1;
-		option_            = camera.visual_options;
-		mjv_updateScene(snapshot.model.get(), snapshot.data.get(), &option_, nullptr, &camera_, mjCAT_ALL, &scene_);
-		const auto available_geometry   = static_cast<std::size_t>(scene_.maxgeom - scene_.ngeom);
-		const auto *plugin_geometry     = snapshot.plugin_geometry.get();
-		const auto plugin_geometry_size = plugin_geometry != nullptr ? plugin_geometry->size() : 0U;
-		if (plugin_geometry_size > available_geometry) {
-			return RenderStatus::Failure(
-			    RenderStatusCode::kFrameUnavailable,
-			    "plugin geometry capacity exhausted (model_geometry=" + std::to_string(scene_.ngeom) +
-			        ", plugin_geometry=" + std::to_string(plugin_geometry_size) +
-			        ", max_geometry=" + std::to_string(scene_.maxgeom) + ")");
+		const bool want_rgb = HasPlane(planes, PlaneKind::kRgb);
+		RenderStatus result = RenderStatus::Ok();
+		if (HasPlane(planes, PlaneKind::kDepth) || HasPlane(planes, PlaneKind::kSegmentation)) {
+			result = RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
+			                               "mjrf backend does not produce depth or segmentation planes");
 		}
-		if (plugin_geometry_size != 0U) {
-			std::memcpy(scene_.geoms + scene_.ngeom, plugin_geometry->data(), plugin_geometry_size * sizeof(mjvGeom));
-			scene_.ngeom += static_cast<int>(plugin_geometry_size);
+		if (!want_rgb) {
+			return result;
 		}
-		const mjrRect viewport{ 0, 0, camera.width, camera.height };
-		// mjr_makeContext copies model vis.global.offwidth/height (default 640x480). Camera
-		// resolution may be larger; without resize, mjr_readPixels past the FBO is garbage.
-		mjr_resizeOffscreen(camera.width, camera.height, &context_);
-		mjr_setBuffer(mjFB_OFFSCREEN, &context_);
-
-		RenderStatus last_failure = RenderStatus::Ok();
-		const bool want_rgb       = HasPlane(planes, PlaneKind::kRgb);
-		const bool want_depth     = HasPlane(planes, PlaneKind::kDepth);
-		if (want_rgb || want_depth) {
-			const auto result = want_rgb && want_depth ? ReadRgbAndDepth(snapshot, camera, viewport, boundary) :
-			                    want_rgb               ? ReadColor(snapshot, camera, viewport, boundary, false) :
-			                                             ReadDepth(snapshot, viewport, boundary, camera);
-			if (!result.ok() && IsContextIntegrityFailure(result)) {
-				return result;
-			} else if (!result.ok()) {
-				last_failure = result;
-			}
-		}
-		if (HasPlane(planes, PlaneKind::kSegmentation)) {
-			if (auto result = ReadColor(snapshot, camera, viewport, boundary, true);
-			    !result.ok() && IsContextIntegrityFailure(result)) {
-				return result;
-			} else if (!result.ok()) {
-				last_failure = result;
-			}
-		}
-		return last_failure.ok() ? RenderStatus::Ok() : last_failure;
+		const auto rgb = RenderRgb(snapshot, camera, boundary);
+		return rgb.ok() ? result : rgb;
 	}
 
-	void ShutdownOnRenderThread() override { TearDownOnRenderThread(true); }
-
-	void PrepareReinitializeOnRenderThread() override { TearDownOnRenderThread(false); }
-
-	void TearDownOnRenderThread(bool release_library)
+	void ShutdownOnRenderThread() override
 	{
-		if (scene_initialized_) {
-			mjv_freeScene(&scene_);
-			scene_initialized_ = false;
-		}
-		if (context_initialized_) {
-			mjr_freeContext(&context_);
-			context_initialized_ = false;
-		}
-#if defined(MJR_RENDER_BACKEND_GLFW)
-		if (glfw_window_ != nullptr || (release_library && glfw_acquired_)) {
-			std::lock_guard<std::mutex> glfw_lock(rendering::GlfwLibraryMutex());
-			if (glfw_window_ != nullptr) {
-				Glfw().glfwMakeContextCurrent(nullptr);
-				Glfw().glfwDestroyWindow(glfw_window_);
-				glfw_window_ = nullptr;
-			}
-			if (release_library && glfw_acquired_) {
-				rendering::ReleaseGlfwLibrary(Glfw().glfwTerminate);
-				glfw_acquired_ = false;
-			}
-		}
-#elif defined(MJR_RENDER_BACKEND_EGL)
-		// Never eglTerminate here. Terminating the process display after context/surface
-		// teardown makes later eglInitialize/MakeCurrent fail on GLFW+EGL CI (and reload).
-		// release_library is GLFW's terminate gate; EGL keeps the display for the process.
-		(void)release_library;
-		if (egl_display_ != EGL_NO_DISPLAY) {
-			eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-			if (egl_surface_ != EGL_NO_SURFACE) {
-				eglDestroySurface(egl_display_, egl_surface_);
-				egl_surface_ = EGL_NO_SURFACE;
-			}
-			if (egl_context_ != EGL_NO_CONTEXT) {
-				eglDestroyContext(egl_display_, egl_context_);
-				egl_context_ = EGL_NO_CONTEXT;
-			}
-			egl_display_ = EGL_NO_DISPLAY;
-		}
-#elif defined(MJR_RENDER_BACKEND_OSMESA)
-		(void)release_library;
-		if (osmesa_context_ != nullptr) {
-			OSMesaDestroyContext(osmesa_context_);
-			osmesa_context_ = nullptr;
-		}
-		osmesa_buffer_.clear();
-#else
-		(void)release_library;
-#endif
+		DropScene();
+		target_.reset();
+		context_.reset();
 		initialized_ = false;
 	}
 
+	// Keeps the Filament context across a model reload; only the model's scene is rebuilt.
+	void PrepareReinitializeOnRenderThread() override
+	{
+		DropScene();
+		initialized_ = false;
+	}
+
+	void RequestStop() override { stop_requested_ = true; }
+
 private:
-	bool InitializeContext(int width, int height, std::string &error_out)
+	void DropScene()
 	{
-#if defined(MJR_RENDER_BACKEND_GLFW)
-		// A dedicated hidden window gives this thread its own GLX context; the viewer's context is
-		// never made current here, so the two threads never contend for one context.
-		std::lock_guard<std::mutex> glfw_lock(rendering::GlfwLibraryMutex());
-		if (!glfw_acquired_) {
-			if (!rendering::AcquireGlfwLibrary(Glfw().glfwInit)) {
-				error_out = DescribeGlfwError("glfwInit");
-				return false;
-			}
-			glfw_acquired_ = true;
-		}
-		Glfw().glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-		Glfw().glfwWindowHint(GLFW_DOUBLEBUFFER, GLFW_TRUE);
-		Glfw().glfwWindowHint(GLFW_SAMPLES, 0);
-		glfw_window_ = Glfw().glfwCreateWindow(width > 0 ? width : 1, height > 0 ? height : 1, "mujoco_ros offscreen",
-		                                       nullptr, nullptr);
-		if (glfw_window_ == nullptr) {
-			error_out = DescribeGlfwError("glfwCreateWindow");
-			return false;
-		}
-		Glfw().glfwMakeContextCurrent(glfw_window_);
-		if (Glfw().glfwGetCurrentContext() != glfw_window_) {
-			error_out = DescribeGlfwError("glfwMakeContextCurrent");
-			return false;
-		}
-		return true;
-#elif defined(MJR_RENDER_BACKEND_EGL)
-		const auto egl_fail = [&error_out](const char *step) {
-			error_out = std::string(step) + " failed (eglGetError=" + std::to_string(eglGetError()) + ")";
-			return false;
-		};
-		egl_display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-		if (egl_display_ == EGL_NO_DISPLAY)
-			return egl_fail("eglGetDisplay");
-		EGLint major = 0, minor = 0;
-		if (!eglInitialize(egl_display_, &major, &minor))
-			return egl_fail("eglInitialize");
-		if (!eglBindAPI(EGL_OPENGL_API))
-			return egl_fail("eglBindAPI");
-		const EGLint attributes[] = { EGL_SURFACE_TYPE,
-			                           EGL_PBUFFER_BIT,
-			                           EGL_RENDERABLE_TYPE,
-			                           EGL_OPENGL_BIT,
-			                           EGL_RED_SIZE,
-			                           8,
-			                           EGL_GREEN_SIZE,
-			                           8,
-			                           EGL_BLUE_SIZE,
-			                           8,
-			                           EGL_DEPTH_SIZE,
-			                           24,
-			                           EGL_NONE };
-		EGLConfig config          = nullptr;
-		EGLint count              = 0;
-		if (!eglChooseConfig(egl_display_, attributes, &config, 1, &count) || count != 1)
-			return egl_fail("eglChooseConfig");
-		const EGLint surface_attributes[] = { EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE };
-		egl_surface_                      = eglCreatePbufferSurface(egl_display_, config, surface_attributes);
-		if (egl_surface_ == EGL_NO_SURFACE)
-			return egl_fail("eglCreatePbufferSurface");
-		egl_context_ = eglCreateContext(egl_display_, config, EGL_NO_CONTEXT, nullptr);
-		if (egl_context_ == EGL_NO_CONTEXT)
-			return egl_fail("eglCreateContext");
-		if (!eglMakeCurrent(egl_display_, egl_surface_, egl_surface_, egl_context_))
-			return egl_fail("eglMakeCurrent");
-		return true;
-#elif defined(MJR_RENDER_BACKEND_OSMESA)
-		osmesa_context_ = OSMesaCreateContextExt(OSMESA_RGBA, 24, 8, 8, nullptr);
-		osmesa_buffer_.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U);
-		return osmesa_context_ != nullptr &&
-		       OSMesaMakeCurrent(osmesa_context_, osmesa_buffer_.data(), GL_UNSIGNED_BYTE, width, height);
-#else
-		(void)width;
-		(void)height;
-		(void)error_out;
-		return false;
-#endif
+		model_scene_.reset();
+		scene_.reset();
+		scene_model_.reset();
 	}
 
-	RenderStatus ReadColor(const RenderSnapshot & /*unused*/, const CameraDescriptor &camera, mjrRect viewport,
-	                       FrameBoundary &boundary, bool segmentation)
+	void ResizeTarget(int width, int height)
 	{
-		if (segmentation) {
-			scene_.flags[mjRND_SEGMENT] = 1;
+		if (width != target_width_ || height != target_height_) {
+			mjrf_resizeRenderTarget(target_.get(), width, height);
+			target_width_  = width;
+			target_height_ = height;
 		}
-		const auto clear_segmentation = [this, segmentation]() {
-			if (segmentation) {
-				scene_.flags[mjRND_SEGMENT] = 0;
-			}
-		};
-		mjr_render(viewport, &scene_, &context_);
-		auto writer =
-		    boundary.TryAcquireWriter(boundary.generation(), segmentation ? PlaneKind::kSegmentation : PlaneKind::kRgb,
-		                              camera.layout(segmentation ? PlaneKind::kSegmentation : PlaneKind::kRgb));
-		if (!writer.status().ok()) {
-			clear_segmentation();
-			return FromFrameStatus(writer.status());
-		}
-		mjr_readPixels(reinterpret_cast<unsigned char *>(writer.bytes().data()), nullptr, viewport, &context_);
-		FlipRows(writer.bytes(), camera.layout(segmentation ? PlaneKind::kSegmentation : PlaneKind::kRgb).stride_bytes,
-		         camera.height);
-		const auto status = writer.Commit();
-		clear_segmentation();
-		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
 	}
 
-	// One mjr_render and one mjr_readPixels serve both planes. A plane whose writer
-	// cannot be acquired is read as nullptr and is not published; the other still is.
-	RenderStatus ReadRgbAndDepth(const RenderSnapshot &snapshot, const CameraDescriptor &camera, mjrRect viewport,
-	                             FrameBoundary &boundary)
+	// The scene keeps a pointer to the snapshot model, so it is rebuilt whenever that model changes.
+	void BindScene(const std::shared_ptr<const mjModel> &model)
 	{
-		mjr_render(viewport, &scene_, &context_);
-		auto rgb_writer =
-		    boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kRgb, camera.layout(PlaneKind::kRgb));
-		auto depth_writer =
-		    boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kDepth, camera.layout(PlaneKind::kDepth));
-		RenderStatus result = RenderStatus::Ok();
-		const auto note     = [&result](const RenderStatus &status) {
-         if (!status.ok() && (result.ok() || IsContextIntegrityFailure(status))) {
-            result = status;
-         }
-		};
-		bool rgb_ready   = rgb_writer.status().ok();
-		bool depth_ready = depth_writer.status().ok();
-		if (!rgb_ready) {
-			note(FromFrameStatus(rgb_writer.status()));
+		if (scene_model_ == model) {
+			return;
 		}
-		if (!depth_ready) {
-			note(FromFrameStatus(depth_writer.status()));
-		}
-		if (rgb_ready || depth_ready) {
-			mjr_readPixels(rgb_ready ? reinterpret_cast<unsigned char *>(rgb_writer.bytes().data()) : nullptr,
-			               depth_ready ? reinterpret_cast<float *>(depth_writer.bytes().data()) : nullptr, viewport,
-			               &context_);
-		}
-		if (rgb_ready) {
-			FlipRows(rgb_writer.bytes(), camera.layout(PlaneKind::kRgb).stride_bytes, camera.height);
-		}
-		if (depth_ready) {
-			FlipRows(depth_writer.bytes(), camera.layout(PlaneKind::kDepth).stride_bytes, camera.height);
-			try {
-				const float znear = snapshot.model->vis.map.znear * snapshot.model->stat.extent;
-				const float zfar  = snapshot.model->vis.map.zfar * snapshot.model->stat.extent;
-				ConvertDepthBufferToMeters(depth_writer.bytes(), znear, zfar);
-			} catch (const std::exception &error) {
-				note(RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, error.what()));
-				depth_ready = false;
-			}
-		}
-		if (rgb_ready) {
-			note(PublishWriter(rgb_writer));
-		}
-		if (depth_ready) {
-			note(PublishWriter(depth_writer));
-		}
-		return result;
+		DropScene();
+		mjrfSceneParams scene_params;
+		mjrf_defaultSceneParams(&scene_params);
+		scene_       = mujoco::CreateScene(context_.get(), scene_params);
+		model_scene_ = std::make_unique<mujoco::studio::ModelScene>(context_.get(), scene_.get(), model.get(), nullptr,
+		                                                            kMaxDecorGeometry);
+		scene_model_ = model;
 	}
 
-	RenderStatus ReadDepth(const RenderSnapshot &snapshot, mjrRect viewport, FrameBoundary &boundary,
-	                       const CameraDescriptor &camera)
+	RenderStatus RenderRgb(const RenderSnapshot &snapshot, const CameraDescriptor &camera, FrameBoundary &boundary)
 	{
-		mjr_render(viewport, &scene_, &context_);
-		auto writer =
-		    boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kDepth, camera.layout(PlaneKind::kDepth));
+		const auto layout = camera.layout(PlaneKind::kRgb);
+		auto writer       = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kRgb, layout);
 		if (!writer.status().ok()) {
 			return FromFrameStatus(writer.status());
 		}
-		mjr_readPixels(nullptr, reinterpret_cast<float *>(writer.bytes().data()), viewport, &context_);
-		FlipRows(writer.bytes(), camera.layout(PlaneKind::kDepth).stride_bytes, camera.height);
-		try {
-			const float znear = snapshot.model->vis.map.znear * snapshot.model->stat.extent;
-			const float zfar  = snapshot.model->vis.map.zfar * snapshot.model->stat.extent;
-			ConvertDepthBufferToMeters(writer.bytes(), znear, zfar);
-		} catch (const std::exception &error) {
-			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, error.what());
+		const mjModel &model = *snapshot.model;
+		if (camera.id == 0 || static_cast<int>(camera.id) > model.ncam) {
+			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
+			                             "camera id " + std::to_string(camera.id) + " is not in the model");
 		}
+		if (writer.bytes().size() != layout.byte_length) {
+			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "frame slot does not match plane layout");
+		}
+
+		BindScene(snapshot.model);
+		ResizeTarget(camera.width, camera.height);
+		const mjrRect viewport{ 0, 0, camera.width, camera.height };
+		mjvCamera view_camera;
+		mjv_defaultCamera(&view_camera);
+		view_camera.type       = mjCAMERA_FIXED;
+		view_camera.fixedcamid = static_cast<int>(camera.id) - 1;
+		mjvPerturb perturb;
+		mjv_defaultPerturb(&perturb);
+		const auto *plugin_geometry = snapshot.plugin_geometry.get();
+		const std::span<const mjvGeom> extra_geometry =
+		    plugin_geometry != nullptr ? std::span<const mjvGeom>(*plugin_geometry) : std::span<const mjvGeom>();
+		const int dropped_geometry = model_scene_->Sync(&model, snapshot.data.get(), viewport, &camera.visual_options,
+		                                                &perturb, &view_camera, extra_geometry);
+		if (dropped_geometry > 0) {
+			return RenderStatus::Failure(
+			    RenderStatusCode::kFrameUnavailable,
+			    "plugin geometry capacity exhausted (plugin_geometry=" + std::to_string(extra_geometry.size()) +
+			        ", dropped=" + std::to_string(dropped_geometry) + ")");
+		}
+
+		mjrfRenderRequest request;
+		mjrf_defaultRenderRequest(&request);
+		request.scene               = scene_.get();
+		request.camera              = mjv_camera2GLCamera(&model, snapshot.data.get(), &view_camera);
+		request.viewport            = viewport;
+		request.target              = target_.get();
+		request.draw_mode           = mjDRAW_MODE_DEFAULT;
+		request.headlight           = model.vis.headlight.active;
+		request.headlight_color[0]  = model.vis.headlight.diffuse[0];
+		request.headlight_color[1]  = model.vis.headlight.diffuse[1];
+		request.headlight_color[2]  = model.vis.headlight.diffuse[2];
+		request.headlight_intensity = model_scene_->GetHeadlightIntensity();
+
+		std::atomic<bool> read_completed{ false };
+		mjrfReadRequest read;
+		mjrf_defaultReadRequest(&read);
+		read.target         = target_.get();
+		read.output         = writer.bytes().data();
+		read.num_bytes      = static_cast<mjtSize>(layout.byte_length);
+		read.read_completed = [](void *flag) { static_cast<std::atomic<bool> *>(flag)->store(true); };
+		read.user_data      = &read_completed;
+
+		const auto frame = mjrf_render(context_.get(), &request, 1, &read, 1);
+		mjrf_waitForFrame(context_.get(), frame);
+		if (!read_completed.load()) {
+			return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf RGB read did not complete");
+		}
+		// mjrf reads rows top first, the order of the published layout; no flip.
 		const auto status = writer.Commit();
 		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
 	}
 
-	mjrContext context_{};
-	mjvScene scene_{};
-	mjvCamera camera_{};
-	mjvOption option_{};
-	bool initialized_         = false;
-	bool context_initialized_ = false;
-	bool scene_initialized_   = false;
-#if defined(MJR_RENDER_BACKEND_GLFW)
-	GLFWwindow *glfw_window_ = nullptr;
-	bool glfw_acquired_      = false;
-#elif defined(MJR_RENDER_BACKEND_EGL)
-	EGLDisplay egl_display_ = EGL_NO_DISPLAY;
-	EGLSurface egl_surface_ = EGL_NO_SURFACE;
-	EGLContext egl_context_ = EGL_NO_CONTEXT;
-#elif defined(MJR_RENDER_BACKEND_OSMESA)
-	OSMesaContext osmesa_context_ = nullptr;
-	std::vector<unsigned char> osmesa_buffer_;
-#endif
+	mujoco::UniquePtr<mjrfContext> context_{ nullptr, mjrf_destroyContext };
+	mujoco::UniquePtr<mjrfRenderTarget> target_{ nullptr, mjrf_destroyRenderTarget };
+	mujoco::UniquePtr<mjrfScene> scene_{ nullptr, mjrf_destroyScene };
+	std::unique_ptr<mujoco::studio::ModelScene> model_scene_;
+	std::shared_ptr<const mjModel> scene_model_;
+	int target_width_  = 0;
+	int target_height_ = 0;
+	bool initialized_  = false;
+	std::atomic<bool> stop_requested_{ false };
 };
 
 class DisabledRenderBackend final : public IRenderBackend
@@ -473,20 +270,17 @@ std::unique_ptr<IRenderBackend> CreateDisabledRenderBackend()
 std::unique_ptr<IRenderBackend> CreateRenderBackend()
 {
 #if defined(MJR_RENDER_BACKEND_GLFW) || defined(MJR_RENDER_BACKEND_EGL) || defined(MJR_RENDER_BACKEND_OSMESA)
-	return std::make_unique<MuJoCoRenderBackend>();
+	return std::make_unique<MjrfRenderBackend>();
 #else
 	return CreateDisabledRenderBackend();
 #endif
 }
 
+// Stable token: any value other than "NONE" means offscreen rendering is available.
 const char *CompiledRenderBackendName() noexcept
 {
-#if defined(MJR_RENDER_BACKEND_GLFW)
-	return "GLFW";
-#elif defined(MJR_RENDER_BACKEND_EGL)
-	return "EGL";
-#elif defined(MJR_RENDER_BACKEND_OSMESA)
-	return "OSMESA";
+#if defined(MJR_RENDER_BACKEND_GLFW) || defined(MJR_RENDER_BACKEND_EGL) || defined(MJR_RENDER_BACKEND_OSMESA)
+	return "MJRF";
 #else
 	return "NONE";
 #endif
@@ -495,10 +289,10 @@ const char *CompiledRenderBackendName() noexcept
 const char *CompiledRenderBackendDisplayName(RenderBackendDisplayStyle style) noexcept
 {
 	const char *name = CompiledRenderBackendName();
-	if (std::strcmp(name, "OSMESA") == 0) {
-		return "OSMesa";
+	if (std::strcmp(name, "MJRF") == 0) {
+		return "mjrf";
 	}
-	if (style == RenderBackendDisplayStyle::kEnvStartupLog && std::strcmp(name, "NONE") == 0) {
+	if (style == RenderBackendDisplayStyle::kEnvStartupLog) {
 		return "NONE. No offscreen rendering available.";
 	}
 	return name;

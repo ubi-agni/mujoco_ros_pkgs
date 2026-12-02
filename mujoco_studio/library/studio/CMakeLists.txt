@@ -167,7 +167,7 @@ add_dependencies(mujoco_studio_library mujoco_studio_assets)
 add_library(mujoco::platform ALIAS ${MUJOCO_STUDIO_PLATFORM_TARGET_NAME})
 
 # The version script can only export symbols with default visibility.
-set_target_properties(mujoco_studio_platform mujoco_studio_library PROPERTIES
+set_target_properties(mujoco_studio_platform mujoco_studio_library mujoco_filament PROPERTIES
     CXX_VISIBILITY_PRESET default
 )
 set_target_properties(mujoco_studio_library PROPERTIES
