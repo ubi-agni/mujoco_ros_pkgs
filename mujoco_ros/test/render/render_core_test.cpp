@@ -589,7 +589,7 @@ TEST(RenderBackend, DepthPlaneFailsLoudOnInvalidClipRange)
 	backend->ShutdownOnRenderThread();
 }
 
-// A depth render forces a black clear color; colour planes must get the model's background back afterwards.
+// Depth and segmentation renders force a black clear color; colour planes must get the model's background back.
 TEST(RenderBackend, ColourBackgroundSurvivesDepthRender)
 {
 	constexpr int kWidth  = 64;
@@ -633,7 +633,8 @@ TEST(RenderBackend, ColourBackgroundSurvivesDepthRender)
 	snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
 	mj_forward(model.get(), snapshot.data.get());
 	const auto both = PlaneMask::kRgb | PlaneMask::kDepth;
-	const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, both };
+	const auto all  = PlaneMask::kAll;
+	const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, all };
 
 	// Bottom-right pixel: background only.
 	const auto corner_is_green = [&](PlaneMask planes) {
@@ -644,8 +645,8 @@ TEST(RenderBackend, ColourBackgroundSurvivesDepthRender)
 		if (!lease.has_value()) {
 			return false;
 		}
-		const auto layout  = PlaneLayout::Rgb8(kWidth, kHeight);
-		const auto *pixel  = lease->bytes().data() + static_cast<std::size_t>(kHeight - 1) * layout.stride_bytes +
+		const auto layout = PlaneLayout::Rgb8(kWidth, kHeight);
+		const auto *pixel = lease->bytes().data() + static_cast<std::size_t>(kHeight - 1) * layout.stride_bytes +
 		                    static_cast<std::size_t>(kWidth - 1) * 3U;
 		const int red   = std::to_integer<int>(pixel[0]);
 		const int green = std::to_integer<int>(pixel[1]);
@@ -655,38 +656,98 @@ TEST(RenderBackend, ColourBackgroundSurvivesDepthRender)
 	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background before any depth render";
 	EXPECT_TRUE(corner_is_green(both)) << "background in an RGB+depth render";
 	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background after a depth render";
+	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb | PlaneMask::kSegmentation)) << "background in an RGB+seg render";
+	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background after a segmentation render";
+	EXPECT_TRUE(corner_is_green(all)) << "background in an RGB+depth+seg render";
+	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background after an all-planes render";
 	backend->ShutdownOnRenderThread();
 }
 
-TEST(RenderBackend, UnproducedPlanesFailLoudWithoutCommittingLease)
+// Two geoms side by side: geom 0 (red sphere) left, geom 1 (blue box) right.
+std::shared_ptr<const mjModel> TwoGeomModel()
 {
-	constexpr int kWidth  = 32;
-	constexpr int kHeight = 32;
-	const auto model      = ColoredGeometryModel();
-	for (const auto plane : { PlaneKind::kSegmentation }) {
-		const auto mask = PlaneMask::kSegmentation;
-		FrameBoundary boundary(3, FrameLayout::LargestPlaneByteLength(kWidth, kHeight) * 3U);
-		ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(kWidth, kHeight)).ok());
-		RenderConfiguration configuration;
-		configuration.generation   = FrameGeneration(1);
-		configuration.frame_layout = FrameLayout(kWidth, kHeight);
-		auto backend               = CreateRenderBackend();
-		const auto initialized     = backend->Initialize(*model, configuration);
-		if (initialized.code == RenderStatusCode::kBackendUnavailable) {
-			GTEST_SKIP() << initialized.message;
-		}
-		ASSERT_TRUE(initialized.ok()) << initialized.message;
-		RenderSnapshot snapshot;
-		snapshot.model_generation = ModelGeneration(1);
-		snapshot.model            = model;
-		snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
-		mj_forward(model.get(), snapshot.data.get());
-		const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, mask };
+	const char *xml  = R"(
+<mujoco>
+  <visual>
+    <headlight ambient="0.8 0.8 0.8" diffuse="0.8 0.8 0.8" specular="0 0 0"/>
+  </visual>
+  <worldbody>
+    <geom type="sphere" pos="-0.5 0 0" size="0.25" rgba="1 0 0 1"/>
+    <geom type="box" pos="0.5 0 0" size="0.25 0.25 0.25" rgba="0 0 1 1"/>
+    <camera name="camera" pos="0 -3 0" euler="90 0 0" fovy="35"/>
+  </worldbody>
+</mujoco>)";
+	char error[1024] = {};
+	mjSpec *spec     = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	if (spec == nullptr) {
+		throw std::runtime_error(error);
+	}
+	auto *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	if (model == nullptr) {
+		throw std::runtime_error("two geom model failed to compile");
+	}
+	return std::shared_ptr<const mjModel>(model, mj_deleteModel);
+}
 
-		const auto result = backend->Render(snapshot, camera, mask, boundary);
-		EXPECT_FALSE(result.ok());
-		EXPECT_FALSE(boundary.AcquireLatest(plane).has_value());
-		backend->ShutdownOnRenderThread();
+// Segmentation ids are geom index + 1; background is 0, so no geom collides with it.
+TEST(RenderBackend, SegmentationPlaneSeparatesGeoms)
+{
+	constexpr int kWidth  = 128;
+	constexpr int kHeight = 64;
+	const FrameLayout frame_layout(kWidth, kHeight);
+	FrameBoundary boundary(3, frame_layout.slot_byte_length * 4U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), frame_layout).ok());
+	const auto model = TwoGeomModel();
+	auto data        = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), data.get());
+
+	const auto status = RenderWithRealBackend({}, boundary, model, data, PlaneMask::kSegmentation);
+	if (status.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << status.message;
+	}
+	ASSERT_TRUE(status.ok()) << status.message;
+	auto lease = boundary.AcquireLatest(PlaneKind::kSegmentation);
+	ASSERT_TRUE(lease.has_value());
+	const auto layout = PlaneLayout::Segmentation8(kWidth, kHeight);
+	ASSERT_EQ(lease->bytes().size(), layout.byte_length);
+
+	const auto decode = [&](int x, int y) {
+		const auto *pixel =
+		    lease->bytes().data() + static_cast<std::size_t>(y) * layout.stride_bytes + static_cast<std::size_t>(x) * 3U;
+		return std::to_integer<int>(pixel[0]) + (std::to_integer<int>(pixel[1]) << 8) +
+		       (std::to_integer<int>(pixel[2]) << 16);
+	};
+	EXPECT_EQ(decode(kWidth / 2 - 15, kHeight / 2), 1) << "left sphere is geom 0 -> id 1";
+	EXPECT_EQ(decode(kWidth / 2 + 15, kHeight / 2), 2) << "right box is geom 1 -> id 2";
+	EXPECT_EQ(decode(0, 0), 0) << "background is 0";
+	EXPECT_EQ(decode(kWidth - 1, kHeight - 1), 0) << "background is 0";
+}
+
+TEST(RenderBackend, AllPlanesTogetherPublishRgbDepthAndSegmentation)
+{
+	constexpr int kWidth  = 128;
+	constexpr int kHeight = 64;
+	const FrameLayout frame_layout(kWidth, kHeight);
+	FrameBoundary boundary(3, frame_layout.slot_byte_length * 4U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), frame_layout).ok());
+	const auto model = TwoGeomModel();
+	auto data        = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), data.get());
+
+	const auto status = RenderWithRealBackend({}, boundary, model, data, PlaneMask::kAll);
+	if (status.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << status.message;
+	}
+	ASSERT_TRUE(status.ok()) << status.message;
+	for (const auto plane : { PlaneKind::kRgb, PlaneKind::kDepth, PlaneKind::kSegmentation }) {
+		auto lease = boundary.AcquireLatest(plane);
+		ASSERT_TRUE(lease.has_value());
+		bool any = false;
+		for (const auto byte : lease->bytes()) {
+			any = any || byte != std::byte{ 0 };
+		}
+		EXPECT_TRUE(any);
 	}
 }
 
@@ -1311,7 +1372,18 @@ TEST(RenderBackend, SegmentationWriterFailureRestoresVisualState)
 	ASSERT_TRUE(expected.ok()) << expected.message;
 	auto expected_lease = expected_boundary.AcquireLatest(PlaneKind::kRgb);
 	ASSERT_TRUE(expected_lease.has_value());
-	EXPECT_EQ(after_failure->bytes(), expected_lease->bytes());
+	// mjrf colour output carries frame-to-frame dithering (a few LSB, even between plain RGB renders), so
+	// compare within a tolerance. This model has a black background, so it cannot detect a leaked clear
+	// colour; ColourBackgroundSurvivesDepthRender covers that.
+	const auto &actual         = after_failure->bytes();
+	const auto &expected_bytes = expected_lease->bytes();
+	ASSERT_EQ(actual.size(), expected_bytes.size());
+	int max_difference = 0;
+	for (std::size_t i = 0; i < actual.size(); ++i) {
+		max_difference =
+		    std::max(max_difference, std::abs(std::to_integer<int>(actual[i]) - std::to_integer<int>(expected_bytes[i])));
+	}
+	EXPECT_LE(max_difference, 16);
 	backend->ShutdownOnRenderThread();
 }
 

@@ -102,13 +102,9 @@ public:
 		}
 		const bool want_rgb   = HasPlane(planes, PlaneKind::kRgb);
 		const bool want_depth = HasPlane(planes, PlaneKind::kDepth);
-		RenderStatus result   = RenderStatus::Ok();
-		if (HasPlane(planes, PlaneKind::kSegmentation)) {
-			result = RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
-			                               "mjrf backend does not produce a segmentation plane");
-		}
-		if (!want_rgb && !want_depth) {
-			return result;
+		const bool want_seg   = HasPlane(planes, PlaneKind::kSegmentation);
+		if (!want_rgb && !want_depth && !want_seg) {
+			return RenderStatus::Ok();
 		}
 		if (want_depth) {
 			// The meter mapping needs a valid clip range; refuse before MuJoCo aborts on it or any plane commits.
@@ -126,19 +122,54 @@ public:
 		if (!prepared.ok()) {
 			return prepared;
 		}
+		// Acquire every writer first so a missing slot fails before any plane commits. A render failure
+		// later also drops all writers uncommitted; only a failing Commit itself can leave earlier planes.
+		FrameWriter rgb_writer;
+		FrameWriter depth_writer;
+		FrameWriter seg_writer;
+		const auto acquire = [&](PlaneKind kind, FrameWriter &writer) {
+			writer = boundary.TryAcquireWriter(boundary.generation(), kind, camera.layout(kind));
+			return writer.status().ok() ? RenderStatus::Ok() : FromFrameStatus(writer.status());
+		};
 		if (want_rgb) {
-			const auto rgb = RenderRgb(camera, request, boundary);
-			if (!rgb.ok()) {
-				return rgb;
+			if (const auto s = acquire(PlaneKind::kRgb, rgb_writer); !s.ok()) {
+				return s;
 			}
 		}
 		if (want_depth) {
-			const auto depth = RenderDepth(camera, request, boundary);
-			if (!depth.ok()) {
-				return depth;
+			if (const auto s = acquire(PlaneKind::kDepth, depth_writer); !s.ok()) {
+				return s;
 			}
 		}
-		return result;
+		if (want_seg) {
+			if (const auto s = acquire(PlaneKind::kSegmentation, seg_writer); !s.ok()) {
+				return s;
+			}
+		}
+		if (want_rgb) {
+			if (const auto s = RenderRgb(camera, request, rgb_writer); !s.ok()) {
+				return s;
+			}
+		}
+		if (want_depth) {
+			if (const auto s = RenderDepth(camera, request, depth_writer); !s.ok()) {
+				return s;
+			}
+		}
+		if (want_seg) {
+			if (const auto s = RenderSegmentation(camera, request, seg_writer); !s.ok()) {
+				return s;
+			}
+		}
+		for (auto *writer : { want_rgb ? &rgb_writer : nullptr, want_depth ? &depth_writer : nullptr,
+		                      want_seg ? &seg_writer : nullptr }) {
+			if (writer != nullptr) {
+				if (const auto status = writer->Commit(); !status.ok()) {
+					return FromFrameStatus(status);
+				}
+			}
+		}
+		return RenderStatus::Ok();
 	}
 
 	void ShutdownOnRenderThread() override
@@ -273,33 +304,40 @@ private:
 		return RenderStatus::Ok();
 	}
 
-	RenderStatus RenderRgb(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameBoundary &boundary)
+	// The render functions fill the writer; Render commits all planes together afterwards.
+	// mjrf reads rows top first, the order of the published layout; no flip.
+	RenderStatus RenderRgb(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameWriter &writer)
 	{
-		const auto layout = camera.layout(PlaneKind::kRgb);
-		auto writer       = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kRgb, layout);
-		if (!writer.status().ok()) {
-			return FromFrameStatus(writer.status());
-		}
-		const auto rendered = RenderAndRead(request, target_.get(), writer, layout, "RGB");
-		if (!rendered.ok()) {
-			return rendered;
-		}
-		// mjrf reads rows top first, the order of the published layout; no flip.
-		const auto status = writer.Commit();
-		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
+		return RenderAndRead(request, target_.get(), writer, camera.layout(PlaneKind::kRgb), "RGB");
+	}
+
+	// Segmentation ids are geom index + 1 (ModelRenderables::GetSegmentationId), encoded RGB8 as
+	// r + (g << 8) + (b << 16). Background clears to 0, which no object uses, so ids never collide with it.
+	RenderStatus RenderSegmentation(const CameraDescriptor &camera, const mjrfRenderRequest &request,
+	                                FrameWriter &writer)
+	{
+		mjrfRenderRequest seg_request = request;
+		seg_request.draw_mode         = mjDRAW_MODE_SEGMENTATION_BY_ID;
+		seg_request.post_processing   = false;
+		seg_request.skybox            = false;
+		seg_request.haze              = false;
+		seg_request.shadows           = false;
+		seg_request.reflections       = false;
+		const float black[3]          = { 0.0F, 0.0F, 0.0F };
+		mjrf_setClearColor(context_.get(), black);
+		const auto rendered =
+		    RenderAndRead(seg_request, target_.get(), writer, camera.layout(PlaneKind::kSegmentation), "segmentation");
+		mjrf_setClearColor(context_.get(), clear_color_);
+		return rendered;
 	}
 
 	// Filament writes reversed-z device depth: 1 at the near plane, 0 at the far plane. The classic near/far
 	// linearization applies to 1 - raw and yields planar distance in meters.
-	RenderStatus RenderDepth(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameBoundary &boundary)
+	RenderStatus RenderDepth(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameWriter &writer)
 	{
 		const auto layout = camera.layout(PlaneKind::kDepth);
 		if (layout.stride_bytes != static_cast<std::size_t>(camera.width) * sizeof(float)) {
 			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "depth layout must be tightly packed");
-		}
-		auto writer = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kDepth, layout);
-		if (!writer.status().ok()) {
-			return FromFrameStatus(writer.status());
 		}
 		if (depth_target_ == nullptr) {
 			mjrfRenderTargetConfig config;
@@ -340,8 +378,7 @@ private:
 			const float meters = static_cast<float>(znear * zfar / (zfar - z * (zfar - znear)));
 			std::memcpy(bytes.data() + offset, &meters, sizeof(float));
 		}
-		const auto status = writer.Commit();
-		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
+		return RenderStatus::Ok();
 	}
 
 	mujoco::UniquePtr<mjrfContext> context_{ nullptr, mjrf_destroyContext };
