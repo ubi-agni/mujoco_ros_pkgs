@@ -344,22 +344,23 @@ RenderSnapshot Snapshot(ModelGeneration generation, std::int64_t simulation_time
 	return snapshot;
 }
 
-std::shared_ptr<const mjModel> ColoredGeometryModel()
+std::shared_ptr<const mjModel> ColoredGeometryModel(const char *sphere_rgba = "1 0 0 1")
 {
-	const char *xml = R"(
+	const std::string xml = std::string(R"(
 <mujoco>
   <visual>
     <global offwidth="128" offheight="64"/>
     <headlight ambient="0.8 0.8 0.8" diffuse="0.8 0.8 0.8" specular="0 0 0"/>
   </visual>
   <worldbody>
-    <geom type="sphere" pos="-0.5 0 0" size="0.25" rgba="1 0 0 1"/>
+    <geom type="sphere" pos="-0.5 0 0" size="0.25" rgba=")") +
+	                        sphere_rgba + R"("/>
     <camera name="camera" pos="0 -3 0" euler="90 0 0" fovy="35"/>
   </worldbody>
 </mujoco>)";
 	mjVFS vfs;
 	mj_defaultVFS(&vfs);
-	mj_addBufferVFS(&vfs, "colored_geometry.xml", xml, std::strlen(xml));
+	mj_addBufferVFS(&vfs, "colored_geometry.xml", xml.c_str(), xml.size());
 	char error[1024] = {};
 	auto *model      = mj_loadXML("colored_geometry.xml", &vfs, error, sizeof(error));
 	mj_deleteVFS(&vfs);
@@ -1495,6 +1496,67 @@ TEST(RenderBackend, PluginGeometryAppendsWithoutHidingModelGeometry)
 	ASSERT_GT(model_pixels, 0U) << "model-only real-backend frame has no visible geometry";
 	EXPECT_GT(preserved_model_pixels, model_pixels * 9U / 10U) << "plugin geometry hid model geometry";
 	EXPECT_NE(model_only->bytes(), with_plugin->bytes()) << "plugin geometry was not rendered";
+}
+
+TEST(RenderBackend, ModelReloadKeepsRendering)
+{
+	const auto rgb_layout = PlaneLayout::Rgb8(128, 64);
+	FrameBoundary boundary(4, rgb_layout.byte_length * 4U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(128, 64)).ok());
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(128, 64);
+	auto backend               = CreateRenderBackend();
+
+	// Renders one generation; returns the number of strongly red / strongly blue pixels.
+	const auto render_generation = [&](const std::shared_ptr<const mjModel> &model, std::uint64_t generation,
+	                                   std::size_t &red, std::size_t &blue) {
+		RenderSnapshot snapshot;
+		snapshot.model_generation = ModelGeneration(generation);
+		snapshot.model            = model;
+		snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+		mj_forward(model.get(), snapshot.data.get());
+		snapshot.plugin_geometry = std::make_shared<const std::vector<mjvGeom>>(1, GreenPluginGeometry());
+		CameraDescriptor camera{ CameraId(1), "camera", 128, 64, PlaneMask::kRgb };
+		const auto status = backend->Render(snapshot, camera, PlaneMask::kRgb, boundary);
+		if (!status.ok()) {
+			return status;
+		}
+		auto lease = boundary.AcquireLatest(PlaneKind::kRgb);
+		if (!lease.has_value()) {
+			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "no rgb lease committed");
+		}
+		red = blue = 0;
+		for (std::size_t i = 0; i + 2 < lease->bytes().size(); i += 3) {
+			const int r = std::to_integer<int>(lease->bytes()[i]);
+			const int b = std::to_integer<int>(lease->bytes()[i + 2]);
+			red += (r > 100 && b < 60) ? 1 : 0;
+			blue += (b > 100 && r < 60) ? 1 : 0;
+		}
+		return RenderStatus::Ok();
+	};
+
+	const auto first_model  = ColoredGeometryModel("1 0 0 1");
+	const auto second_model = ColoredGeometryModel("0 0 1 1");
+	const auto initialized  = backend->Initialize(*first_model, configuration);
+	if (initialized.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << initialized.message;
+	}
+	ASSERT_TRUE(initialized.ok()) << initialized.message;
+	std::size_t red = 0, blue = 0;
+	const auto first = render_generation(first_model, 1, red, blue);
+	ASSERT_TRUE(first.ok()) << first.message;
+	EXPECT_GT(red, 0U);
+	EXPECT_EQ(blue, 0U);
+
+	backend->PrepareReinitializeOnRenderThread();
+	const auto reinitialized = backend->Initialize(*second_model, configuration);
+	ASSERT_TRUE(reinitialized.ok()) << reinitialized.message;
+	const auto second = render_generation(second_model, 2, red, blue);
+	ASSERT_TRUE(second.ok()) << second.message;
+	EXPECT_GT(blue, 0U) << "second model generation was not rendered";
+	EXPECT_EQ(red, 0U) << "first model scene leaked into the second generation";
+	backend->ShutdownOnRenderThread();
 }
 
 TEST(RenderBackend, PluginGeometryAtClassicScaleStillRenders)
