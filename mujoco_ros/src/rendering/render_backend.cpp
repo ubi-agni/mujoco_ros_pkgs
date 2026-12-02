@@ -1,5 +1,6 @@
 #include <mujoco_ros/rendering/render_backend_interface.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -99,22 +100,51 @@ public:
 		if (!snapshot.valid()) {
 			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "render snapshot is incomplete");
 		}
-		const bool want_rgb = HasPlane(planes, PlaneKind::kRgb);
-		RenderStatus result = RenderStatus::Ok();
-		if (HasPlane(planes, PlaneKind::kDepth) || HasPlane(planes, PlaneKind::kSegmentation)) {
+		const bool want_rgb   = HasPlane(planes, PlaneKind::kRgb);
+		const bool want_depth = HasPlane(planes, PlaneKind::kDepth);
+		RenderStatus result   = RenderStatus::Ok();
+		if (HasPlane(planes, PlaneKind::kSegmentation)) {
 			result = RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
-			                               "mjrf backend does not produce depth or segmentation planes");
+			                               "mjrf backend does not produce a segmentation plane");
 		}
-		if (!want_rgb) {
+		if (!want_rgb && !want_depth) {
 			return result;
 		}
-		const auto rgb = RenderRgb(snapshot, camera, boundary);
-		return rgb.ok() ? result : rgb;
+		if (want_depth) {
+			// The meter mapping needs a valid clip range; refuse before MuJoCo aborts on it or any plane commits.
+			const double extent = snapshot.model->stat.extent;
+			const double znear  = snapshot.model->vis.map.znear * extent;
+			const double zfar   = snapshot.model->vis.map.zfar * extent;
+			if (!(znear > 0) || !(zfar > znear)) {
+				return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
+				                             "invalid depth range (znear=" + std::to_string(znear) +
+				                                 ", zfar=" + std::to_string(zfar) + ")");
+			}
+		}
+		mjrfRenderRequest request;
+		const auto prepared = PrepareView(snapshot, camera, request);
+		if (!prepared.ok()) {
+			return prepared;
+		}
+		if (want_rgb) {
+			const auto rgb = RenderRgb(camera, request, boundary);
+			if (!rgb.ok()) {
+				return rgb;
+			}
+		}
+		if (want_depth) {
+			const auto depth = RenderDepth(camera, request, boundary);
+			if (!depth.ok()) {
+				return depth;
+			}
+		}
+		return result;
 	}
 
 	void ShutdownOnRenderThread() override
 	{
 		DropScene();
+		depth_target_.reset();
 		target_.reset();
 		context_.reset();
 		initialized_ = false;
@@ -141,6 +171,9 @@ private:
 	{
 		if (width != target_width_ || height != target_height_) {
 			mjrf_resizeRenderTarget(target_.get(), width, height);
+			if (depth_target_ != nullptr) {
+				mjrf_resizeRenderTarget(depth_target_.get(), width, height);
+			}
 			target_width_  = width;
 			target_height_ = height;
 		}
@@ -159,22 +192,22 @@ private:
 		model_scene_ = std::make_unique<mujoco::studio::ModelScene>(context_.get(), scene_.get(), model.get(), nullptr,
 		                                                            kMaxDecorGeometry);
 		scene_model_ = model;
+		// ModelScene applies the model's clear color to the context; remember it for after depth renders.
+		const int id = mj_name2id(model.get(), mjOBJ_NUMERIC, "filament.clear_color");
+		for (int i = 0; i < 3; ++i) {
+			clear_color_[i] = (id >= 0 && model->numeric_size[id] == 4) ?
+			                      static_cast<float>(model->numeric_data[model->numeric_adr[id] + i]) :
+			                      0.0F;
+		}
 	}
 
-	RenderStatus RenderRgb(const RenderSnapshot &snapshot, const CameraDescriptor &camera, FrameBoundary &boundary)
+	// Syncs the scene to the snapshot and fills the render request shared by every plane of this turn.
+	RenderStatus PrepareView(const RenderSnapshot &snapshot, const CameraDescriptor &camera, mjrfRenderRequest &request)
 	{
-		const auto layout = camera.layout(PlaneKind::kRgb);
-		auto writer       = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kRgb, layout);
-		if (!writer.status().ok()) {
-			return FromFrameStatus(writer.status());
-		}
 		const mjModel &model = *snapshot.model;
 		if (camera.id == 0 || static_cast<int>(camera.id) > model.ncam) {
 			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable,
 			                             "camera id " + std::to_string(camera.id) + " is not in the model");
-		}
-		if (writer.bytes().size() != layout.byte_length) {
-			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "frame slot does not match plane layout");
 		}
 
 		BindScene(snapshot.model);
@@ -198,7 +231,6 @@ private:
 			        ", dropped=" + std::to_string(dropped_geometry) + ")");
 		}
 
-		mjrfRenderRequest request;
 		mjrf_defaultRenderRequest(&request);
 		request.scene               = scene_.get();
 		request.camera              = mjv_camera2GLCamera(&model, snapshot.data.get(), &view_camera);
@@ -210,34 +242,118 @@ private:
 		request.headlight_color[1]  = model.vis.headlight.diffuse[1];
 		request.headlight_color[2]  = model.vis.headlight.diffuse[2];
 		request.headlight_intensity = model_scene_->GetHeadlightIntensity();
+		return RenderStatus::Ok();
+	}
+
+	// One render and one read into the writer's slot; mjrf reads synchronously, one read per render.
+	RenderStatus RenderAndRead(const mjrfRenderRequest &request, mjrfRenderTarget *target, FrameWriter &writer,
+	                           const PlaneLayout &layout, const char *plane_name)
+	{
+		if (writer.bytes().size() != layout.byte_length) {
+			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "frame slot does not match plane layout");
+		}
+		mjrfRenderRequest plane_request = request;
+		plane_request.target            = target;
 
 		std::atomic<bool> read_completed{ false };
 		mjrfReadRequest read;
 		mjrf_defaultReadRequest(&read);
-		read.target         = target_.get();
+		read.target         = target;
 		read.output         = writer.bytes().data();
 		read.num_bytes      = static_cast<mjtSize>(layout.byte_length);
 		read.read_completed = [](void *flag) { static_cast<std::atomic<bool> *>(flag)->store(true); };
 		read.user_data      = &read_completed;
 
-		const auto frame = mjrf_render(context_.get(), &request, 1, &read, 1);
+		const auto frame = mjrf_render(context_.get(), &plane_request, 1, &read, 1);
 		mjrf_waitForFrame(context_.get(), frame);
 		if (!read_completed.load()) {
-			return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf RGB read did not complete");
+			return RenderStatus::Failure(RenderStatusCode::kBackendFailure,
+			                             std::string("mjrf ") + plane_name + " read did not complete");
+		}
+		return RenderStatus::Ok();
+	}
+
+	RenderStatus RenderRgb(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameBoundary &boundary)
+	{
+		const auto layout = camera.layout(PlaneKind::kRgb);
+		auto writer       = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kRgb, layout);
+		if (!writer.status().ok()) {
+			return FromFrameStatus(writer.status());
+		}
+		const auto rendered = RenderAndRead(request, target_.get(), writer, layout, "RGB");
+		if (!rendered.ok()) {
+			return rendered;
 		}
 		// mjrf reads rows top first, the order of the published layout; no flip.
 		const auto status = writer.Commit();
 		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
 	}
 
+	// Filament writes reversed-z device depth: 1 at the near plane, 0 at the far plane. The classic near/far
+	// linearization applies to 1 - raw and yields planar distance in meters.
+	RenderStatus RenderDepth(const CameraDescriptor &camera, const mjrfRenderRequest &request, FrameBoundary &boundary)
+	{
+		const auto layout = camera.layout(PlaneKind::kDepth);
+		if (layout.stride_bytes != static_cast<std::size_t>(camera.width) * sizeof(float)) {
+			return RenderStatus::Failure(RenderStatusCode::kFrameUnavailable, "depth layout must be tightly packed");
+		}
+		auto writer = boundary.TryAcquireWriter(boundary.generation(), PlaneKind::kDepth, layout);
+		if (!writer.status().ok()) {
+			return FromFrameStatus(writer.status());
+		}
+		if (depth_target_ == nullptr) {
+			mjrfRenderTargetConfig config;
+			mjrf_defaultRenderTargetConfig(&config);
+			config.width        = target_width_;
+			config.height       = target_height_;
+			config.color_format = mjPIXEL_FORMAT_R32F;
+			config.depth_format = mjPIXEL_FORMAT_DEPTH32F;
+			depth_target_       = mujoco::CreateRenderTarget(context_.get(), config);
+			if (depth_target_ == nullptr) {
+				return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf depth render target creation failed");
+			}
+		}
+		mjrfRenderRequest depth_request = request;
+		depth_request.draw_mode         = mjDRAW_MODE_DEPTH;
+		depth_request.post_processing   = false;
+		depth_request.skybox            = false;
+		depth_request.haze              = false;
+		depth_request.shadows           = false;
+		depth_request.reflections       = false;
+
+		// Background pixels must read raw 0 (far); the model's clear color is restored for colour planes.
+		const float black[3] = { 0.0F, 0.0F, 0.0F };
+		mjrf_setClearColor(context_.get(), black);
+		const auto rendered = RenderAndRead(depth_request, depth_target_.get(), writer, layout, "depth");
+		mjrf_setClearColor(context_.get(), clear_color_);
+		if (!rendered.ok()) {
+			return rendered;
+		}
+
+		const double znear = request.camera.frustum_near;
+		const double zfar  = request.camera.frustum_far;
+		auto &bytes        = writer.bytes();
+		for (std::size_t offset = 0; offset + sizeof(float) <= bytes.size(); offset += sizeof(float)) {
+			float raw;
+			std::memcpy(&raw, bytes.data() + offset, sizeof(float));
+			const double z     = std::clamp(1.0 - static_cast<double>(raw), 0.0, 1.0);
+			const float meters = static_cast<float>(znear * zfar / (zfar - z * (zfar - znear)));
+			std::memcpy(bytes.data() + offset, &meters, sizeof(float));
+		}
+		const auto status = writer.Commit();
+		return status.ok() ? RenderStatus::Ok() : FromFrameStatus(status);
+	}
+
 	mujoco::UniquePtr<mjrfContext> context_{ nullptr, mjrf_destroyContext };
 	mujoco::UniquePtr<mjrfRenderTarget> target_{ nullptr, mjrf_destroyRenderTarget };
+	mujoco::UniquePtr<mjrfRenderTarget> depth_target_{ nullptr, mjrf_destroyRenderTarget };
 	mujoco::UniquePtr<mjrfScene> scene_{ nullptr, mjrf_destroyScene };
 	std::unique_ptr<mujoco::studio::ModelScene> model_scene_;
 	std::shared_ptr<const mjModel> scene_model_;
-	int target_width_  = 0;
-	int target_height_ = 0;
-	bool initialized_  = false;
+	float clear_color_[3] = { 0.0F, 0.0F, 0.0F };
+	int target_width_     = 0;
+	int target_height_    = 0;
+	bool initialized_     = false;
 	std::atomic<bool> stop_requested_{ false };
 };
 

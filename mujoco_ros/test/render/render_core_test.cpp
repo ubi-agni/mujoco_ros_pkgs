@@ -499,13 +499,172 @@ TEST(RenderBackend, RgbPlaneCommitsNonEmptyLease)
 	EXPECT_GT(upper_left * 10U, red_pixels * 9U) << "sphere must appear upper left (top row first, not mirrored)";
 }
 
+// A wide flat wall whose front face is 2.9 m from the camera along the optical axis.
+std::shared_ptr<const mjModel> FlatWallModel()
+{
+	const char *xml  = R"(
+<mujoco>
+  <visual>
+    <headlight ambient="0.8 0.8 0.8" diffuse="0.8 0.8 0.8" specular="0 0 0"/>
+  </visual>
+  <worldbody>
+    <geom type="box" pos="0 0 0" size="20 0.1 20" rgba="0 0 1 1"/>
+    <camera name="camera" pos="0 -3 0" euler="90 0 0" fovy="35"/>
+  </worldbody>
+</mujoco>)";
+	char error[1024] = {};
+	mjSpec *spec     = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	if (spec == nullptr) {
+		throw std::runtime_error(error);
+	}
+	auto *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	if (model == nullptr) {
+		throw std::runtime_error("flat wall model failed to compile");
+	}
+	return std::shared_ptr<const mjModel>(model, mj_deleteModel);
+}
+
+TEST(RenderBackend, DepthPlaneIsMeters)
+{
+	constexpr int kWidth  = 128;
+	constexpr int kHeight = 64;
+	const FrameLayout frame_layout(kWidth, kHeight);
+	FrameBoundary boundary(3, frame_layout.slot_byte_length * 2U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), frame_layout).ok());
+	const auto model = FlatWallModel();
+	auto data        = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), data.get());
+
+	const auto status = RenderWithRealBackend({}, boundary, model, data, PlaneMask::kDepth);
+	if (status.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << status.message;
+	}
+	ASSERT_TRUE(status.ok()) << status.message;
+
+	auto lease = boundary.AcquireLatest(PlaneKind::kDepth);
+	ASSERT_TRUE(lease.has_value());
+	ASSERT_EQ(lease->bytes().size(), PlaneLayout::Depth32F(kWidth, kHeight).byte_length);
+	double sum = 0.0;
+	for (std::size_t i = 0; i < static_cast<std::size_t>(kWidth) * kHeight; ++i) {
+		float meters;
+		std::memcpy(&meters, lease->bytes().data() + i * sizeof(float), sizeof(float));
+		sum += meters;
+	}
+	EXPECT_NEAR(sum / (kWidth * kHeight), 2.9, 0.01) << "wall front face is 2.9 m from the camera";
+}
+
+TEST(RenderBackend, DepthPlaneFailsLoudOnInvalidClipRange)
+{
+	constexpr int kWidth  = 32;
+	constexpr int kHeight = 32;
+	const auto source     = FlatWallModel();
+	auto *copy            = mj_copyModel(nullptr, source.get());
+	ASSERT_NE(copy, nullptr);
+	copy->vis.map.znear = 0.0F;
+	const std::shared_ptr<const mjModel> model(copy, mj_deleteModel);
+
+	FrameBoundary boundary(3, FrameLayout::LargestPlaneByteLength(kWidth, kHeight) * 3U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(kWidth, kHeight)).ok());
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(kWidth, kHeight);
+	auto backend               = CreateRenderBackend();
+	const auto initialized     = backend->Initialize(*model, configuration);
+	if (initialized.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << initialized.message;
+	}
+	ASSERT_TRUE(initialized.ok()) << initialized.message;
+	RenderSnapshot snapshot;
+	snapshot.model_generation = ModelGeneration(1);
+	snapshot.model            = model;
+	snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), snapshot.data.get());
+	const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, PlaneMask::kRgb | PlaneMask::kDepth };
+
+	const auto result = backend->Render(snapshot, camera, camera.planes, boundary);
+	EXPECT_FALSE(result.ok());
+	EXPECT_FALSE(boundary.AcquireLatest(PlaneKind::kDepth).has_value());
+	EXPECT_FALSE(boundary.AcquireLatest(PlaneKind::kRgb).has_value());
+	backend->ShutdownOnRenderThread();
+}
+
+// A depth render forces a black clear color; colour planes must get the model's background back afterwards.
+TEST(RenderBackend, ColourBackgroundSurvivesDepthRender)
+{
+	constexpr int kWidth  = 64;
+	constexpr int kHeight = 32;
+	const char *xml       = R"(
+<mujoco>
+  <visual>
+    <headlight ambient="0.8 0.8 0.8" diffuse="0.8 0.8 0.8" specular="0 0 0"/>
+  </visual>
+  <custom>
+    <numeric name="filament.clear_color" data="0 0.8 0 1"/>
+  </custom>
+  <worldbody>
+    <geom type="sphere" pos="-0.5 0 0.4" size="0.25" rgba="1 0 0 1"/>
+    <camera name="camera" pos="0 -3 0" euler="90 0 0" fovy="35"/>
+  </worldbody>
+</mujoco>)";
+	char error[1024]      = {};
+	mjSpec *spec          = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	ASSERT_NE(spec, nullptr) << error;
+	auto *compiled = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	ASSERT_NE(compiled, nullptr);
+	const std::shared_ptr<const mjModel> model(compiled, mj_deleteModel);
+
+	const FrameLayout frame_layout(kWidth, kHeight);
+	FrameBoundary boundary(3, frame_layout.slot_byte_length * 4U);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), frame_layout).ok());
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = frame_layout;
+	auto backend               = CreateRenderBackend();
+	const auto initialized     = backend->Initialize(*model, configuration);
+	if (initialized.code == RenderStatusCode::kBackendUnavailable) {
+		GTEST_SKIP() << initialized.message;
+	}
+	ASSERT_TRUE(initialized.ok()) << initialized.message;
+	RenderSnapshot snapshot;
+	snapshot.model_generation = ModelGeneration(1);
+	snapshot.model            = model;
+	snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
+	mj_forward(model.get(), snapshot.data.get());
+	const auto both = PlaneMask::kRgb | PlaneMask::kDepth;
+	const CameraDescriptor camera{ CameraId(1), "camera", kWidth, kHeight, both };
+
+	// Bottom-right pixel: background only.
+	const auto corner_is_green = [&](PlaneMask planes) {
+		const auto result = backend->Render(snapshot, camera, planes, boundary);
+		EXPECT_TRUE(result.ok()) << result.message;
+		auto lease = boundary.AcquireLatest(PlaneKind::kRgb);
+		EXPECT_TRUE(lease.has_value());
+		if (!lease.has_value()) {
+			return false;
+		}
+		const auto layout  = PlaneLayout::Rgb8(kWidth, kHeight);
+		const auto *pixel  = lease->bytes().data() + static_cast<std::size_t>(kHeight - 1) * layout.stride_bytes +
+		                    static_cast<std::size_t>(kWidth - 1) * 3U;
+		const int red   = std::to_integer<int>(pixel[0]);
+		const int green = std::to_integer<int>(pixel[1]);
+		const int blue  = std::to_integer<int>(pixel[2]);
+		return green > 150 && green > red + 100 && green > blue + 100;
+	};
+	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background before any depth render";
+	EXPECT_TRUE(corner_is_green(both)) << "background in an RGB+depth render";
+	EXPECT_TRUE(corner_is_green(PlaneMask::kRgb)) << "background after a depth render";
+	backend->ShutdownOnRenderThread();
+}
+
 TEST(RenderBackend, UnproducedPlanesFailLoudWithoutCommittingLease)
 {
 	constexpr int kWidth  = 32;
 	constexpr int kHeight = 32;
 	const auto model      = ColoredGeometryModel();
-	for (const auto plane : { PlaneKind::kDepth, PlaneKind::kSegmentation }) {
-		const auto mask = plane == PlaneKind::kDepth ? PlaneMask::kDepth : PlaneMask::kSegmentation;
+	for (const auto plane : { PlaneKind::kSegmentation }) {
+		const auto mask = PlaneMask::kSegmentation;
 		FrameBoundary boundary(3, FrameLayout::LargestPlaneByteLength(kWidth, kHeight) * 3U);
 		ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(kWidth, kHeight)).ok());
 		RenderConfiguration configuration;
