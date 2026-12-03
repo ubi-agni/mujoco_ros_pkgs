@@ -817,7 +817,8 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.dropped_polled);
 	EXPECT_FALSE(result.dropped_ok);
 	EXPECT_NE(result.dropped_reason.find("generation"), std::string::npos) << result.dropped_reason;
-	EXPECT_EQ(result.armature_after_recompile, 0.0) << "edits die with the recompiled model";
+	EXPECT_EQ(result.armature_after_recompile, 0.9)
+	    << "applied edits are copied into the spec and survive; the dropped batch (0.3) does not";
 	EXPECT_TRUE(result.reload_dropped_polled);
 	EXPECT_FALSE(result.reload_dropped_ok);
 	EXPECT_NE(result.reload_dropped_reason.find("generation"), std::string::npos) << result.reload_dropped_reason;
@@ -1438,6 +1439,54 @@ TEST(StudioBreadcrumbs, ActiveLeaseAndLoadRebindAreEdgeTriggered)
 	mj_deleteModel(model);
 	mj_deleteSpec(spec);
 	adapter.Shutdown();
+}
+
+constexpr char kCopyBackXml[] = R"(<mujoco><worldbody><body name="b"><joint type="hinge"/>
+<geom size="0.1" mass="1"/></body></worldbody></mujoco>)";
+
+TEST(StudioControlBackend, CopyBackCarriesEditedModelIntoSpecOnlyAfterAnEdit)
+{
+	char error[256] = "";
+	mjSpec *spec    = mj_parseXMLString(kCopyBackXml, nullptr, error, sizeof(error));
+	ASSERT_NE(spec, nullptr) << error;
+	mjModel *model = mj_compile(spec, nullptr);
+	ASSERT_NE(model, nullptr);
+	mjsBody *body = mjs_findBody(spec, "b");
+	ASSERT_NE(body, nullptr);
+	const mjtNum edited_spec_mass = 7.0;
+	body->mass                    = edited_spec_mass;
+
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	backend.OnModelBound(model);
+	backend.SetRecompileSpec(spec);
+
+	// No live edit: the SpecEditor's pending spec value must survive.
+	model->body_mass[1] = 3.0;
+	backend.ControlCopyBackToSpec();
+	EXPECT_EQ(body->mass, edited_spec_mass);
+
+	backend.OnModelEdited();
+	backend.ControlCopyBackToSpec();
+	EXPECT_EQ(body->mass, 3.0);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(spec);
+}
+
+TEST(StudioControlBackend, CopyBackWithEditedModelAndNoSpecThrows)
+{
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mjSpec *spec = mj_parseXMLString(kCopyBackXml, nullptr, nullptr, 0);
+	ASSERT_NE(spec, nullptr);
+	mjModel *model = mj_compile(spec, nullptr);
+	ASSERT_NE(model, nullptr);
+	backend.OnModelBound(model);
+	backend.OnModelEdited();
+
+	EXPECT_THROW(backend.ControlCopyBackToSpec(), std::runtime_error);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(spec);
 }
 
 } // namespace

@@ -575,7 +575,10 @@ PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *dat
 	return plugin_host_->LoadGeneration(model, data, model_generation, PluginGeneration(next));
 }
 
-void MiddlewareCore::PrepareRecompile() {}
+void MiddlewareCore::PrepareRecompile()
+{
+	Backend().ControlCopyBackToSpec();
+}
 
 MiddlewareCore::AfterRecompileResult MiddlewareCore::AfterRecompile(mjModel *model, mjData *data,
                                                                     ModelGeneration model_generation)

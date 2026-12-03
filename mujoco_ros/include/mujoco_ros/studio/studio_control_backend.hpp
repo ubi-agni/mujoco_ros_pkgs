@@ -46,6 +46,10 @@ public:
 	void Drain();
 	/// Physics lock held: one Studio step completed.
 	void OnStepCompleted();
+	/// Physics lock held: a model edit changed the live model, so the next recompile must carry it into the spec.
+	void OnModelEdited();
+	/// Physics lock held, around PrepareRecompile: the spec the SpecEditor is about to compile (nullptr clears it).
+	void SetRecompileSpec(mjSpec *spec);
 	/// After LaunchStudio returned: fails queued and future requests loudly.
 	void Close();
 
@@ -98,6 +102,10 @@ public:
 	void ControlQueueModelStringLoad(const std::string &model) override;
 	bool ControlLoadResult(char *load_error, int error_sz) override;
 
+	/// Copies model values into the spec only when a live model edit happened since the last recompile. A
+	/// SpecEditor edit lives in the spec only, and mj_copyBack would overwrite it with the stale model value, so an
+	/// unedited model is never copied back. Throws std::runtime_error when an edit is pending but cannot be copied.
+	void ControlCopyBackToSpec() override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;
@@ -114,6 +122,9 @@ private:
 
 	std::atomic<mujoco::studio::SimControl *> port_{ nullptr };
 	std::atomic<mjModel *> model_{ nullptr };
+	// Physics lock held.
+	mjSpec *recompile_spec_ = nullptr;
+	bool model_edited_      = false;
 	std::atomic<std::uint64_t> admission_epoch_{ 0 };
 	std::atomic<double> real_time_factor_{ 1.0 };
 	SimulationControlState control_state_;

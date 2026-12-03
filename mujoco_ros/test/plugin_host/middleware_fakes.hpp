@@ -83,6 +83,7 @@ public:
 	std::size_t ControlMaxModelStringLength() const override { return 10; }
 	void ControlQueueModelStringLoad(const std::string &) override {}
 	bool ControlLoadResult(char *, int) override { return true; }
+	void ControlCopyBackToSpec() override { ++copy_back_calls; }
 	void ControlLogDebug(const std::string &) override {}
 	void ControlLogWarn(const std::string &) override {}
 	void ControlLogError(const std::string &message) override { errors.push_back(message); }
@@ -98,6 +99,7 @@ public:
 	int admitted_steps            = 0;
 	int reset_requests            = 0;
 	int reload_requests           = 0;
+	int copy_back_calls           = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;
 	std::vector<std::string> errors;

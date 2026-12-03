@@ -1443,6 +1443,11 @@ bool EnvControlBackend::ControlLoadResult(char *load_error, int error_sz)
 	return env_.sim_state_.model_valid;
 }
 
+void EnvControlBackend::ControlCopyBackToSpec()
+{
+	// The env host never edits through a SpecEditor spec, so there is no spec to carry model changes into.
+}
+
 void EnvControlBackend::ControlLogDebug(const std::string &message)
 {
 	MJR_DEBUG("%s", message.c_str());

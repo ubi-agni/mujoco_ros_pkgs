@@ -41,6 +41,7 @@ public:
 	void ControlQueueModelStringLoad(const std::string &model) override;
 	bool ControlLoadResult(char *load_error, int error_sz) override;
 
+	void ControlCopyBackToSpec() override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;

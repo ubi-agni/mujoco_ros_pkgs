@@ -58,6 +58,10 @@ public:
 	/// Copies last load error (if buffer given) and returns whether the model is valid.
 	virtual bool ControlLoadResult(char *load_error, int error_sz) = 0;
 
+	/// Before a SpecEditor recompile, under the physics lock: carries live model changes into the spec the
+	/// recompile compiles from. Must not overwrite spec edits. Throws (after ControlLogError) when it cannot.
+	virtual void ControlCopyBackToSpec() = 0;
+
 	virtual void ControlLogDebug(const std::string &message) = 0;
 	virtual void ControlLogWarn(const std::string &message)  = 0;
 	virtual void ControlLogError(const std::string &message) = 0;

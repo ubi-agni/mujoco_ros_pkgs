@@ -216,6 +216,28 @@ TEST(MiddlewareCore, AfterRecompileRebindsPluginsAndReappliesRuntimeOptions)
 	EXPECT_THROW(core.AfterRecompile(nullptr, nullptr, ModelGeneration(3)), std::logic_error);
 }
 
+TEST(MiddlewareCore, PrepareRecompileCallsControlCopyBackToSpec)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	ASSERT_EQ(backend.copy_back_calls, 0);
+
+	core.PrepareRecompile();
+
+	EXPECT_EQ(backend.copy_back_calls, 1);
+}
+
+TEST(MiddlewareCore, PrepareRecompilePropagatesCopyBackFailure)
+{
+	struct ThrowingBackend : FakeControlBackend
+	{
+		void ControlCopyBackToSpec() override { throw std::runtime_error("copyBack failed"); }
+	} backend;
+	MiddlewareCore core(backend);
+
+	EXPECT_THROW(core.PrepareRecompile(), std::runtime_error);
+}
+
 TEST(MiddlewareCore, AfterRecompileReappliesLastAppliedRuntimeOptions)
 {
 	FakeControlBackend backend;

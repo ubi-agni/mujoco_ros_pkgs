@@ -216,13 +216,14 @@ void StudioAdapter::ApplyModelEdits(mjModel &model, mjData &data)
 		}
 	}
 	if (applied) {
+		backend_.OnModelEdited();
 		// mj_setConst leaves kinematics and the mass matrix computed at qpos0, not at the live pose. Paused, no step
 		// refreshes them before viewers and sensors read, so refresh here.
 		mj_forward(&model, &data);
 	}
 }
 
-bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec * /*spec*/, const mjModel * /*model*/,
+bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const mjModel * /*model*/,
                                const mjData * /*data*/, const mjvCamera * /*camera*/)
 {
 	auto &adapter = Self();
@@ -230,7 +231,14 @@ bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec * /*spec*/, c
 		return false;
 	}
 	StudioControlBackend::PhysicsScope scope;
-	adapter.core_.PrepareRecompile();
+	adapter.backend_.SetRecompileSpec(spec);
+	try {
+		adapter.core_.PrepareRecompile();
+	} catch (...) {
+		adapter.backend_.SetRecompileSpec(nullptr);
+		throw;
+	}
+	adapter.backend_.SetRecompileSpec(nullptr);
 	return true;
 }
 

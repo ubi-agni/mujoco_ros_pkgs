@@ -53,6 +53,7 @@ void StudioControlBackend::AttachSimControl(mujoco::studio::SimControl &port)
 void StudioControlBackend::OnModelLoaded()
 {
 	model_.store(nullptr);
+	model_edited_ = false;
 	++admission_epoch_;
 	control_state_.SetLifecyclePhase(ModelLifecyclePhase::kLoading);
 	control_state_.CancelPendingSteps();
@@ -63,6 +64,37 @@ void StudioControlBackend::OnModelBound(mjModel *model)
 {
 	model_.store(model);
 	control_state_.PublishOperationalIdle();
+}
+
+void StudioControlBackend::OnModelEdited()
+{
+	model_edited_ = true;
+}
+
+void StudioControlBackend::SetRecompileSpec(mjSpec *spec)
+{
+	recompile_spec_ = spec;
+}
+
+void StudioControlBackend::ControlCopyBackToSpec()
+{
+	if (!model_edited_) {
+		return;
+	}
+	mjModel *model = model_.load();
+	if (model == nullptr || recompile_spec_ == nullptr) {
+		const std::string message = "Cannot copy edited model state into the spec: no model or spec to recompile";
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	if (mj_copyBack(recompile_spec_, model) != 1) {
+		const std::string message = std::string("mj_copyBack failed; recompiling would discard live model edits: ") +
+		                            mjs_getError(recompile_spec_);
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	// The spec now carries the edits, so later recompiles need no copy until the next edit.
+	model_edited_ = false;
 }
 
 void StudioControlBackend::Drain()
