@@ -481,7 +481,8 @@ RuntimeOptionsTransactionResult MiddlewareCore::ApplyRuntimeOptions(const std::v
 		}
 		mjOption candidate_option = *option;
 		WriteRuntimeOptions(candidate, candidate_option);
-		*option = candidate_option;
+		*option                       = candidate_option;
+		last_applied_runtime_options_ = candidate;
 		backend.ControlNotifySettingsChanged();
 		options_epoch_ = OptionsEpoch(options_epoch_.value() + 1);
 		result         = RuntimeOptionsTransactionResult::Applied(candidate, options_epoch_);
@@ -521,7 +522,22 @@ std::optional<RuntimeOptionsError> MiddlewareCore::ApplyPendingRuntimeOptions(mj
 	}
 	mjOption candidate_option = option;
 	WriteRuntimeOptions(candidate, candidate_option);
-	option = candidate_option;
+	option                        = candidate_option;
+	last_applied_runtime_options_ = candidate;
+	AdvanceOptionsEpoch();
+	return std::nullopt;
+}
+
+std::optional<RuntimeOptionsError> MiddlewareCore::ReapplyLastRuntimeOptions(mjOption &option)
+{
+	if (!last_applied_runtime_options_) {
+		return std::nullopt;
+	}
+	const auto valid = ValidateRuntimeOptions(*last_applied_runtime_options_);
+	if (!valid.ok()) {
+		return valid.error;
+	}
+	WriteRuntimeOptions(*last_applied_runtime_options_, option);
 	AdvanceOptionsEpoch();
 	return std::nullopt;
 }
@@ -568,8 +584,11 @@ MiddlewareCore::AfterRecompileResult MiddlewareCore::AfterRecompile(mjModel *mod
 		throw std::logic_error("MiddlewareCore: AfterRecompile needs the recompiled model");
 	}
 	AfterRecompileResult result;
-	result.plugins       = RebindPlugins(model, data, model_generation);
-	result.options_error = ApplyPendingRuntimeOptions(model->opt);
+	result.plugins = RebindPlugins(model, data, model_generation);
+	// A pending startup patch is one-shot and becomes the last-applied state; otherwise the last-applied state
+	// is re-applied on every recompile.
+	result.options_error =
+	    has_pending_runtime_options_ ? ApplyPendingRuntimeOptions(model->opt) : ReapplyLastRuntimeOptions(model->opt);
 	return result;
 }
 

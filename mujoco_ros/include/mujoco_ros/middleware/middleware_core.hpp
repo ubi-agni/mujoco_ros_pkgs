@@ -101,6 +101,9 @@ public:
 	/// Applies and consumes the pending patch on `option` (bumps the epoch). Returns the validation error when
 	/// the patch is rejected (patch is dropped either way). No-op without a pending patch.
 	std::optional<RuntimeOptionsError> ApplyPendingRuntimeOptions(mjOption &option);
+	/// Re-applies the last successfully applied Runtime Options to `option` (bumps the epoch). Not consumed:
+	/// repeats on every call. No-op when nothing was applied yet.
+	std::optional<RuntimeOptionsError> ReapplyLastRuntimeOptions(mjOption &option);
 
 	// --- Model edits (name-keyed edits of the compiled mjModel) ---
 	/// Never blocks on physics. A batch overlapping a still-pending (entity kind, name, field) is rejected whole:
@@ -213,6 +216,7 @@ private:
 	OptionsEpoch options_epoch_;
 	RuntimeOptionsPatch pending_runtime_options_;
 	bool has_pending_runtime_options_ = false;
+	std::optional<RuntimeOptionsSnapshot> last_applied_runtime_options_;
 
 	// Plugin Host. Declared last so plugins are destroyed first.
 	IPluginAdapterFactory *plugin_factory_ = nullptr;

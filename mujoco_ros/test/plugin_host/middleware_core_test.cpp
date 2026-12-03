@@ -216,6 +216,58 @@ TEST(MiddlewareCore, AfterRecompileRebindsPluginsAndReappliesRuntimeOptions)
 	EXPECT_THROW(core.AfterRecompile(nullptr, nullptr, ModelGeneration(3)), std::logic_error);
 }
 
+TEST(MiddlewareCore, AfterRecompileReappliesLastAppliedRuntimeOptions)
+{
+	FakeControlBackend backend;
+	mj_defaultOption(&backend.option);
+	CountingFactory factory;
+	MiddlewareCore core(backend);
+	core.AttachPluginFactory(factory);
+	ASSERT_TRUE(core.ApplyRuntimeOptions({ { "timestep", 0.004 } }).ok());
+	core.ClearPendingRuntimeOptions();
+
+	mjModel model{};
+	mj_defaultOption(&model.opt);
+	ASSERT_DOUBLE_EQ(model.opt.timestep, 0.002);
+	const auto epoch = core.options_epoch().value();
+
+	const auto result = core.AfterRecompile(&model, nullptr, ModelGeneration(2));
+	EXPECT_FALSE(result.options_error.has_value());
+	EXPECT_DOUBLE_EQ(model.opt.timestep, 0.004);
+	EXPECT_EQ(core.options_epoch().value(), epoch + 1);
+}
+
+TEST(MiddlewareCore, AfterRecompileReappliesLastAppliedTwice)
+{
+	FakeControlBackend backend;
+	mj_defaultOption(&backend.option);
+	CountingFactory factory;
+	MiddlewareCore core(backend);
+	core.AttachPluginFactory(factory);
+	ASSERT_TRUE(core.ApplyRuntimeOptions({ { "timestep", 0.004 } }).ok());
+
+	for (unsigned gen = 2; gen <= 3; ++gen) {
+		mjModel model{};
+		mj_defaultOption(&model.opt);
+		EXPECT_FALSE(core.AfterRecompile(&model, nullptr, ModelGeneration(gen)).options_error.has_value());
+		EXPECT_DOUBLE_EQ(model.opt.timestep, 0.004) << "recompile " << gen;
+	}
+}
+
+TEST(MiddlewareCore, AfterRecompileWithoutLastAppliedKeepsEpoch)
+{
+	FakeControlBackend backend;
+	CountingFactory factory;
+	MiddlewareCore core(backend);
+	core.AttachPluginFactory(factory);
+	mjModel model{};
+	mj_defaultOption(&model.opt);
+	const auto epoch = core.options_epoch().value();
+	EXPECT_FALSE(core.AfterRecompile(&model, nullptr, ModelGeneration(2)).options_error.has_value());
+	EXPECT_DOUBLE_EQ(model.opt.timestep, 0.002);
+	EXPECT_EQ(core.options_epoch().value(), epoch);
+}
+
 TEST(MiddlewareCore, PluginApiWithoutFactoryFailsLoud)
 {
 	FakeControlBackend backend;
