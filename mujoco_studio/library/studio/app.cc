@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -840,17 +841,56 @@ Renderer::View App::GetUxView()
 bool App::BuildModel(const BuildModelInfo &info)
 {
 	if (std::holds_alternative<RecompileFromSpec>(info)) {
+		// SpecEditor compile keeps the running dynamics: no OnModelLoaded, no ResetPhysics (ADR 2026-12-03-5d6f).
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
-		auto tmp_holder                   = spec_editor_.Compile(&vfs_);
-		if (tmp_holder->ok()) {
-			preserve_camera_on_load_        = true;
-			model_holder_                   = std::move(tmp_holder);
-			native_ui_context_.curr_element = nullptr;
-			RestoreKeyframeSelection(saved_key);
-			OnModelLoaded("", model_kind_);
-		} else {
-			RecordLoadError(tmp_holder->error());
+		try {
+			ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+				if (plugin->pre_editor_compile) {
+					plugin->pre_editor_compile(plugin, spec_editor_.GetActiveSpec());
+				}
+			});
+		} catch (const std::exception &e) {
+			RecordLoadError(std::string("SpecEditor compile aborted, prior model kept: ") + e.what());
+			return false;
 		}
+		auto tmp_holder = spec_editor_.Compile(&vfs_);
+		if (!tmp_holder) {
+			return false;
+		}
+		if (!tmp_holder->ok()) {
+			RecordLoadError(tmp_holder->error());
+			return false;
+		}
+		if (has_model() && has_data()) {
+			const mjModel *old_m = model();
+			const mjModel *new_m = tmp_holder->model();
+			if (old_m->nq != new_m->nq || old_m->nv != new_m->nv || old_m->nu != new_m->nu || old_m->na != new_m->na) {
+				RecordLoadError("SpecEditor compile changes the model's state size (nq " + std::to_string(old_m->nq) +
+				                "->" + std::to_string(new_m->nq) + ", nv " + std::to_string(old_m->nv) + "->" +
+				                std::to_string(new_m->nv) + ", nu " + std::to_string(old_m->nu) + "->" +
+				                std::to_string(new_m->nu) + ", na " + std::to_string(old_m->na) + "->" +
+				                std::to_string(new_m->na) +
+				                "); the running state cannot be carried over, prior model "
+				                "kept. Reload the model to apply it.");
+				return false;
+			}
+			const mjData *old_d = data();
+			mjData *new_d       = tmp_holder->data();
+			new_d->time         = old_d->time;
+			mju_copy(new_d->qpos, old_d->qpos, new_m->nq);
+			mju_copy(new_d->qvel, old_d->qvel, new_m->nv);
+			mju_copy(new_d->ctrl, old_d->ctrl, new_m->nu);
+			mju_copy(new_d->act, old_d->act, new_m->na);
+			mj_forward(tmp_holder->model(), new_d);
+		}
+		model_holder_ = std::move(tmp_holder);
+		load_error_   = model_holder_->warning();
+		RefreshAfterModelSwap(saved_key);
+		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+			if (plugin->post_editor_compile) {
+				plugin->post_editor_compile(plugin, spec(), model(), data());
+			}
+		});
 	} else if (std::holds_alternative<RecompileModel>(info)) {
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
 		if (!model_holder_->Recompile()) {
@@ -858,17 +898,7 @@ bool App::BuildModel(const BuildModelInfo &info)
 			RecordLoadError(model_holder_->error());
 			return false;
 		}
-		++model_change_;
-		native_ui_context_.curr_element = nullptr;
-
-		// Recompiling can delete or renumber the selected body, flex or skin.
-		ResetPerturbForModelChange(&perturb_);
-
-		RestoreKeyframeSelection(saved_key);
-		InitModelScene();
-		ResetHistory(sim_history_, timeline_, has_model() ? model() : nullptr, has_data() ? data() : nullptr);
-		timer_prev_ = {};
-		profiler_.ResetTimers();
+		RefreshAfterModelSwap(saved_key);
 	} else if (std::holds_alternative<EmptyModel>(info)) {
 		model_holder_.reset();
 		native_ui_context_.curr_element = nullptr;
@@ -938,6 +968,22 @@ bool App::BuildModel(const BuildModelInfo &info)
 		}
 	}
 	return true;
+}
+
+void App::RefreshAfterModelSwap(const KeyframeSelection &saved_key)
+{
+	++model_change_;
+	native_ui_context_.curr_element = nullptr;
+
+	// Recompiling can delete or renumber the selected body, flex or skin.
+	ResetPerturbForModelChange(&perturb_);
+
+	RestoreKeyframeSelection(saved_key);
+	InitModelScene();
+	ResetHistory(sim_history_, timeline_, has_model() ? model() : nullptr, has_data() ? data() : nullptr);
+	timer_prev_ = {};
+	profiler_.ResetTimers();
+	tmp_.update_threadpool = true;
 }
 
 void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)

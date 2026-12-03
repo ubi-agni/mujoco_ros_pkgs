@@ -73,6 +73,9 @@ void StudioAdapter::RegisterWithStudio()
 	spec_editor.name         = "mujoco_ros.spec_editor";
 	spec_editor.pre_compile  = &StudioAdapter::PreCompile;
 	spec_editor.post_compile = &StudioAdapter::PostCompile;
+	// The SpecEditor window's Compile shares both ends, so it rebinds exactly once per success.
+	spec_editor.pre_editor_compile  = &StudioAdapter::PreEditorCompile;
+	spec_editor.post_editor_compile = &StudioAdapter::PostCompile;
 	mujoco::studio::RegisterPlugin(spec_editor);
 }
 
@@ -223,14 +226,10 @@ void StudioAdapter::ApplyModelEdits(mjModel &model, mjData &data)
 	}
 }
 
-bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const mjModel * /*model*/,
-                               const mjData * /*data*/, const mjvCamera * /*camera*/)
+void StudioAdapter::PrepareSpec(mjSpec *spec)
 {
-	auto &adapter = Self();
-	if (!adapter.recompile_requested_.exchange(false)) {
-		return false;
-	}
 	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self();
 	adapter.backend_.SetRecompileSpec(spec);
 	try {
 		adapter.core_.PrepareRecompile();
@@ -239,7 +238,21 @@ bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const 
 		throw;
 	}
 	adapter.backend_.SetRecompileSpec(nullptr);
+}
+
+bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const mjModel * /*model*/,
+                               const mjData * /*data*/, const mjvCamera * /*camera*/)
+{
+	if (!Self().recompile_requested_.exchange(false)) {
+		return false;
+	}
+	PrepareSpec(spec);
 	return true;
+}
+
+void StudioAdapter::PreEditorCompile(SpecEditorPlugin * /*self*/, mjSpec *spec)
+{
+	PrepareSpec(spec);
 }
 
 void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*spec*/, const mjModel *model,

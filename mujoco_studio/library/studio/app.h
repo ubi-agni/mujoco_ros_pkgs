@@ -308,6 +308,8 @@ private:
 	};
 	KeyframeSelection CaptureKeyframeSelection(bool is_reload) const;
 	void RestoreKeyframeSelection(const KeyframeSelection &saved);
+	// Resets the model-dependent UI and scene state after an in-place model swap (no physics reset).
+	void RefreshAfterModelSwap(const KeyframeSelection &saved_key);
 
 	void SwitchGraphicsMode(int width, int height, GraphicsMode mode);
 

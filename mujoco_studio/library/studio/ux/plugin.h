@@ -151,6 +151,15 @@ struct SpecEditorPlugin final
 	// Callback that is called after the spec has been recompiled.
 	PostCompileFn post_compile = nullptr;
 
+	// Called with the SpecEditor's active spec right before the SpecEditor window's Compile. Throwing aborts the
+	// compile and keeps the prior model.
+	using PreEditorCompileFn              = void (*)(SpecEditorPlugin *self, mjSpec *spec);
+	PreEditorCompileFn pre_editor_compile = nullptr;
+
+	// Called after a successful SpecEditor compile swapped the new model in, whose dynamics were restored from the
+	// prior one (no reset, no post_model_loaded).
+	PostCompileFn post_editor_compile = nullptr;
+
 	// Optional data pointer.
 	void *data = nullptr;
 };

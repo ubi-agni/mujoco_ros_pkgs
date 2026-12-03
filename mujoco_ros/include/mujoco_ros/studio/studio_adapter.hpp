@@ -87,6 +87,8 @@ private:
 	static void RegisterWithStudio();
 	static bool PreCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec, const mjModel *model,
 	                       const mjData *data, const mjvCamera *camera);
+	static void PreEditorCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec);
+	static void PrepareSpec(mjSpec *spec);
 	static void PostCompile(mujoco::studio::SpecEditorPlugin *self, const mjSpec *spec, const mjModel *model,
 	                        mjData *data);
 	static void PostModelLoaded(mujoco::studio::ModelPlugin *self, const mjModel *model, const char *model_path);

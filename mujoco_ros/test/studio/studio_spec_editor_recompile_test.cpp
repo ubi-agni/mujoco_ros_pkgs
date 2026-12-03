@@ -1,0 +1,291 @@
+// SpecEditor Compile through a real Studio App with the mujoco_ros adapter attached: a successful compile keeps
+// qpos/qvel/time/ctrl and the Runtime Options, rebinds plugins once and keeps the SpecEditor's own edit; a compile
+// that fails or cannot carry the state over keeps the prior model (ADR 2026-12-03-5d6f). The SpecEditor C++ API and
+// App::RequestRecompile drive it, not ImGui.
+
+#include <gtest/gtest.h>
+
+#include <mujoco/mujoco.h>
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_ros/studio/studio_adapter.hpp>
+#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <studio/app.h>
+#include <studio/hal/graphics_mode.h>
+#include <studio/io/resources.h>
+#include <studio/launcher.h>
+#include <studio/sim/step_control.h>
+#include <studio/ux/spec_editor.h>
+#include <studio/ux/viewer_role.h>
+
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace mujoco::studio {
+
+struct AppTestPeer
+{
+	static SpecEditor &Editor(App &app) { return app.spec_editor_; }
+	static void Pause(App &app) { app.step_control_.SetPauseState(StepControl::PauseState::kNormalPaused); }
+	static mjModel *Model(App &app) { return app.model(); }
+	static mjData *Data(App &app) { return app.data(); }
+	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
+};
+
+} // namespace mujoco::studio
+
+namespace {
+
+namespace fs = std::filesystem;
+using mujoco::studio::App;
+using mujoco::studio::AppTestPeer;
+using mujoco::studio::ViewerRoleStatus;
+
+constexpr char kArmXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
+<body name="arm"><joint name="hinge" type="hinge" axis="0 1 0"/><geom name="link" type="capsule" size="0.05 0.2"/></body>
+</worldbody><actuator><motor name="m" joint="hinge"/></actuator></mujoco>)";
+
+std::atomic<int> plugin_loads{ 0 };
+
+struct NoConfig final : mujoco_ros::middleware::IConfigSource
+{
+	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
+	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
+	std::optional<double> GetDouble(const std::string &) const override { return std::nullopt; }
+	std::optional<std::string> GetString(const std::string &) const override { return std::nullopt; }
+	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
+};
+
+struct NullClock final : mujoco_ros::middleware::ITimePublisher
+{
+	void PublishSimTime(mjtNum) override {}
+};
+
+class LoadCountingPlugin : public mujoco_ros::IPluginAdapter
+{
+public:
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return name_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		++plugin_loads;
+		return true;
+	}
+	void Passive(const mjModel *, mjData *) override {}
+	void Control(const mjModel *, mjData *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
+
+private:
+	std::string name_ = "studio_spec_editor_recompile_test.load_counter";
+};
+
+struct Factory : mujoco_ros::IPluginAdapterFactory
+{
+	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<LoadCountingPlugin>());
+		return adapters;
+	}
+};
+
+class SpecEditorCompile : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		static int counter = 0;
+		dir_               = fs::temp_directory_path() /
+		       ("studio_spec_editor_recompile_" + std::to_string(getpid()) + "_" + std::to_string(counter++));
+		fs::create_directories(dir_);
+		std::ofstream(dir_ / "arm.xml") << kArmXml;
+
+		core_.AttachPorts(no_config_, clock_);
+		core_.AttachPluginFactory(factory_);
+		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+
+		mujoco::studio::RegisterProviders();
+		App::Config config;
+		config.width       = 640;
+		config.height      = 480;
+		config.ini_path    = (dir_ / "studio.ini").string();
+		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.hide_window = true;
+		config.may_mutate  = [] { return true; };
+		config.viewer_role = [] { return ViewerRoleStatus{ .active = true, .slot_vacant = false }; };
+		app_               = std::make_unique<App>(std::move(config));
+		backend_.AttachSimControl(app_->sim_control());
+		app_->LoadModelFromFile((dir_ / "arm.xml").string());
+		ASSERT_FALSE(app_->load_failed()) << app_->load_error();
+		AppTestPeer::Pause(*app_);
+		Frames(3);
+	}
+
+	void TearDown() override
+	{
+		app_.reset();
+		adapter_->Shutdown();
+		adapter_.reset();
+		fs::remove_all(dir_);
+	}
+
+	void Frames(int n)
+	{
+		for (int i = 0; i < n; ++i) {
+			app_->Update();
+			app_->BuildGui();
+			app_->Render();
+		}
+	}
+
+	mjModel *model() { return AppTestPeer::Model(*app_); }
+	mjData *data() { return AppTestPeer::Data(*app_); }
+	mujoco::studio::SpecEditor &editor() { return AppTestPeer::Editor(*app_); }
+
+	void SetDynamics(mjtNum qpos, mjtNum qvel, mjtNum time, mjtNum ctrl)
+	{
+		data()->qpos[0] = qpos;
+		data()->qvel[0] = qvel;
+		data()->time    = time;
+		data()->ctrl[0] = ctrl;
+	}
+
+	// Stages the edit in the SpecEditor, then compiles it the way the Compile button does.
+	void EditGeomSize(mjtNum radius)
+	{
+		mjsGeom *geom = FindLink();
+		ASSERT_NE(geom, nullptr);
+		editor().SetActiveElement(geom->element);
+		geom->size[0] = radius;
+		editor().CommitChanges(geom->element);
+	}
+
+	mjsGeom *FindLink() { return mjs_asGeom(mjs_findElement(editor().GetActiveSpec(), mjOBJ_GEOM, "link")); }
+
+	void Compile()
+	{
+		ASSERT_TRUE(app_->RequestRecompile(app_->native_ui_context()));
+		Frames(2);
+	}
+
+	fs::path dir_;
+	NoConfig no_config_;
+	NullClock clock_;
+	Factory factory_;
+	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	std::unique_ptr<App> app_;
+};
+
+TEST_F(SpecEditorCompile, SpecEditorCompilePreservesQposQvelTimeCtrl)
+{
+	SetDynamics(0.7, -0.3, 3.25, 0.4);
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	EditGeomSize(0.08);
+	Compile();
+	ASSERT_GT(AppTestPeer::ModelChange(*app_), before) << "the compile ran";
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->qvel[0], -0.3);
+	EXPECT_EQ(data()->time, 3.25);
+	EXPECT_EQ(data()->ctrl[0], 0.4);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileReappliesLastRuntimeOptions)
+{
+	auto applied = std::async(std::launch::async, [&] {
+		return core_.ApplyRuntimeOptions({ { "timestep", mujoco_ros::RuntimeOptionValue(0.004) } });
+	});
+	while (applied.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+		Frames(1);
+	}
+	ASSERT_TRUE(applied.get().ok());
+	ASSERT_EQ(model()->opt.timestep, 0.004);
+
+	EditGeomSize(0.08);
+	Compile();
+	EXPECT_EQ(model()->opt.timestep, 0.004) << "the XML says 0.002; the applied Runtime Option holds";
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileKeepsStructuralEdit)
+{
+	EditGeomSize(0.08);
+	Compile();
+	const int geom = mj_name2id(model(), mjOBJ_GEOM, "link");
+	ASSERT_GE(geom, 0);
+	EXPECT_EQ(model()->geom_size[3 * geom], 0.08) << "not reverted by a stale copyBack";
+	EXPECT_EQ(FindLink()->size[0], 0.08);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileFailureKeepsDynamics)
+{
+	SetDynamics(0.7, -0.3, 3.25, 0.4);
+	mjModel *model_before      = model();
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	mjsGeom *bad               = mjs_addGeom(mjs_findBody(editor().GetActiveSpec(), "arm"), nullptr);
+	bad->type                  = mjGEOM_MESH; // a mesh geom without a mesh does not compile
+	Compile();
+	EXPECT_EQ(model(), model_before) << "the prior model stays";
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
+	EXPECT_FALSE(app_->load_error().empty()) << "the failure is loud";
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->time, 3.25);
+	EXPECT_EQ(data()->ctrl[0], 0.4);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileIncompatibleDofFailsLoud)
+{
+	SetDynamics(0.7, -0.3, 3.25, 0.4);
+	mjModel *model_before = model();
+	const int nq          = model()->nq;
+	// A second hinged body adds a DOF, so the running qpos has no mapping onto the new model.
+	mjsElement *element = editor().AddBodyElement(mjs_findBody(editor().GetActiveSpec(), "world"), mjOBJ_BODY);
+	ASSERT_NE(element, nullptr);
+	mjsBody *extra = mjs_asBody(element);
+	ASSERT_NE(extra, nullptr);
+	mjs_setName(extra->element, "extra");
+	editor().CommitChanges(extra->element);
+	mjsJoint *joint = mjs_addJoint(extra, nullptr);
+	joint->type     = mjJNT_HINGE;
+	mjsGeom *geom   = mjs_addGeom(extra, nullptr);
+	geom->size[0]   = 0.05;
+	editor().CommitChanges(extra->element);
+
+	Compile();
+	EXPECT_EQ(model(), model_before) << "no silent zero-fill swap";
+	EXPECT_EQ(model()->nq, nq);
+	EXPECT_NE(app_->load_error().find("state size"), std::string::npos) << app_->load_error();
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->time, 3.25);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileRebindsPluginsOnce)
+{
+	const int loads_before = plugin_loads.load();
+	const auto generation  = core_.plugin_generation().value();
+	EditGeomSize(0.08);
+	Compile();
+	Frames(3);
+	EXPECT_EQ(plugin_loads.load() - loads_before, 1) << "After rebinds once; DoUpdate does not rebind again";
+	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+}
+
+} // namespace
