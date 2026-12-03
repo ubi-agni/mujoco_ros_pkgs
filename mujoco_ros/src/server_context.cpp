@@ -21,6 +21,31 @@ OffscreenCameraHandle::~OffscreenCameraHandle()
 	host_.CloseCamera(consumer_);
 }
 
+void OffscreenCameraHandle::SetVisualOptions(const mjvOption &options)
+{
+	host_.SetVisualOptions(consumer_, options);
+}
+
+void OffscreenCameraHandle::SetVisualFlag(int flag, bool enable)
+{
+	if (flag < 0 || flag >= mjNVISFLAG) {
+		throw std::out_of_range("visual flag index out of range");
+	}
+	auto options = host_.VisualOptions(consumer_);
+	options.flags[flag] = enable ? 1 : 0;
+	SetVisualOptions(options);
+}
+
+void OffscreenCameraHandle::SetGeomGroup(int group, bool enable)
+{
+	if (group < 0 || group >= mjNGROUP) {
+		throw std::out_of_range("geom group index out of range");
+	}
+	auto options = host_.VisualOptions(consumer_);
+	options.geomgroup[group] = enable ? 1 : 0;
+	SetVisualOptions(options);
+}
+
 std::optional<rendering::FrameLease> OffscreenCameraHandle::AcquireLatest(rendering::PlaneKind plane) const
 {
 	return host_.AcquireLatest(consumer_, plane);

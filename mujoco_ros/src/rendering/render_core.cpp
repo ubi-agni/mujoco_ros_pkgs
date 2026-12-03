@@ -113,6 +113,28 @@ void RenderCore::SetConsumerPlanes(ConsumerId consumer, PlaneMask planes)
 	demand_.SetConsumerPlanes(consumer, planes);
 }
 
+void RenderCore::SetConsumerVisualOptions(ConsumerId consumer, const mjvOption &options)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	demand_.SetConsumerVisualOptions(consumer, options);
+}
+
+std::vector<RenderPlan> RenderCore::EvaluateDemandPerVisualOptions(std::chrono::nanoseconds simulation_time,
+                                                                   CameraId camera) const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	auto plans            = demand_.SplitByVisualOptions(demand_.Evaluate(simulation_time, camera));
+	const auto descriptor = cameras_.find(camera);
+	for (auto &plan : plans) {
+		plan.frame_generation = configuration_.generation;
+		if (descriptor != cameras_.end()) {
+			plan.camera = descriptor->second;
+			plan.planes = demand_.ResolvePlanes(plan, descriptor->second.planes);
+		}
+	}
+	return plans;
+}
+
 RenderPlan RenderCore::EvaluateDemand(std::chrono::nanoseconds simulation_time, CameraId camera) const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -540,11 +562,14 @@ void RenderCore::RenderLoop()
 
 		if (!stale_turn && result.ok()) {
 			try {
-				const auto &camera = turn->plan.camera;
-				const auto stamp   = frame_boundary_.BeginCapture(turn->snapshot->model_generation,
-				                                                  turn->snapshot->simulation_time_ns, camera.id);
-				turn_capture_id    = stamp.capture_id;
-				result             = backend_->Render(*turn->snapshot, camera, turn->plan.planes, frame_boundary_);
+				auto camera = turn->plan.camera;
+				if (turn->plan.visual_options.has_value()) {
+					camera.visual_options = *turn->plan.visual_options;
+				}
+				const auto stamp = frame_boundary_.BeginCapture(turn->snapshot->model_generation,
+				                                                turn->snapshot->simulation_time_ns, camera.id);
+				turn_capture_id  = stamp.capture_id;
+				result           = backend_->Render(*turn->snapshot, camera, turn->plan.planes, frame_boundary_);
 			} catch (const std::exception &error) {
 				result = ClassifyCaptureException(error);
 			}

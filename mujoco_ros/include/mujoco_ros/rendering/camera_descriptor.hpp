@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,16 @@ inline mjvOption DefaultCameraVisualOptions()
 	mjv_defaultOption(&options);
 	ApplyInteractiveViewerGeomDefaults(&options);
 	return options;
+}
+
+// Field-wise: mjvOption has padding, so memcmp could report equal options as different.
+inline bool SameVisualOptions(const mjvOption &a, const mjvOption &b)
+{
+	const auto same = [](const auto &x, const auto &y) { return std::equal(std::begin(x), std::end(x), std::begin(y)); };
+	return a.label == b.label && a.frame == b.frame && a.bvh_depth == b.bvh_depth && a.flex_layer == b.flex_layer &&
+	       same(a.geomgroup, b.geomgroup) && same(a.sitegroup, b.sitegroup) && same(a.jointgroup, b.jointgroup) &&
+	       same(a.tendongroup, b.tendongroup) && same(a.actuatorgroup, b.actuatorgroup) &&
+	       same(a.flexgroup, b.flexgroup) && same(a.skingroup, b.skingroup) && same(a.flags, b.flags);
 }
 
 using CameraId = std::uint32_t;

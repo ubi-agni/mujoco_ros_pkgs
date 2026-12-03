@@ -107,6 +107,51 @@ RenderPlan DemandScheduler::Evaluate(std::chrono::nanoseconds simulation_time, C
 	return plan;
 }
 
+void DemandScheduler::SetConsumerVisualOptions(ConsumerId consumer, const mjvOption &options)
+{
+	auto it = consumers_.find(consumer.value());
+	if (it == consumers_.end()) {
+		throw std::invalid_argument("unknown render consumer");
+	}
+	it->second.visual_options = options;
+}
+
+std::vector<RenderPlan> DemandScheduler::SplitByVisualOptions(const RenderPlan &plan) const
+{
+	std::vector<RenderPlan> plans;
+	if (plan.consumers.empty()) {
+		return plans;
+	}
+	const auto options_of = [this](ConsumerId consumer) -> const std::optional<mjvOption> * {
+		const auto it = consumers_.find(consumer.value());
+		return it != consumers_.end() && it->second.visual_options.has_value() ? &it->second.visual_options : nullptr;
+	};
+	RenderPlan base = plan;
+	base.consumers.clear();
+	base.visual_options.reset();
+	plans.push_back(base);
+	for (const auto consumer : plan.consumers) {
+		const auto *options = options_of(consumer);
+		if (options == nullptr) {
+			plans.front().consumers.push_back(consumer);
+			continue;
+		}
+		auto group = std::find_if(plans.begin() + 1, plans.end(), [&](const RenderPlan &candidate) {
+			return SameVisualOptions(*candidate.visual_options, **options);
+		});
+		if (group == plans.end()) {
+			plans.push_back(base);
+			group                 = plans.end() - 1;
+			group->visual_options = **options;
+		}
+		group->consumers.push_back(consumer);
+	}
+	if (plans.front().consumers.empty()) {
+		plans.erase(plans.begin());
+	}
+	return plans;
+}
+
 PlaneMask DemandScheduler::ResolvePlanes(const RenderPlan &plan, PlaneMask camera_planes) const
 {
 	if (plan.consumers.empty()) {

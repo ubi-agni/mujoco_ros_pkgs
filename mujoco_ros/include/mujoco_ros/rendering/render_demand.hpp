@@ -36,6 +36,8 @@ struct RenderPlan
 	CameraId camera_id = 0;
 	CameraDescriptor camera;
 	PlaneMask planes = PlaneMask::kRgb;
+	// Set when every consumer in this plan asked for the same options; they replace the camera's for this render only.
+	std::optional<mjvOption> visual_options;
 	FrameGeneration frame_generation;
 	std::chrono::nanoseconds evaluated_at{ 0 };
 	std::vector<ConsumerId> consumers;
@@ -56,8 +58,12 @@ public:
 	// Restrict which configured camera planes this consumer needs. Unset (default) means all
 	// camera planes when the consumer is due — used by Python/continuous buffers.
 	void SetConsumerPlanes(ConsumerId consumer, PlaneMask planes);
+	void SetConsumerVisualOptions(ConsumerId consumer, const mjvOption &options);
 
 	RenderPlan Evaluate(std::chrono::nanoseconds simulation_time, CameraId camera) const;
+	// One plan per distinct visual options among the plan's consumers (default-option consumers first), so a render
+	// never applies one consumer's options to another.
+	std::vector<RenderPlan> SplitByVisualOptions(const RenderPlan &plan) const;
 	PlaneMask ResolvePlanes(const RenderPlan &plan, PlaneMask camera_planes) const;
 	void MarkDelivered(const RenderPlan &plan, ConsumerId consumer);
 
@@ -72,6 +78,7 @@ private:
 		CameraId camera_id      = 0;
 		bool enabled            = true;
 		std::optional<PlaneMask> planes;
+		std::optional<mjvOption> visual_options;
 	};
 
 	std::uint64_t next_id_ = 1;

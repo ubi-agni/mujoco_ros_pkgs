@@ -57,6 +57,12 @@ public:
 	/// Throws std::invalid_argument for an unknown camera name and std::logic_error without a bound model.
 	Consumer OpenCamera(const std::string &camera_name, std::chrono::nanoseconds cadence, PlaneMask planes);
 	void CloseCamera(const Consumer &consumer);
+	/// Applies to this consumer's renders only. Throws std::logic_error for a closed consumer, and when another open
+	/// consumer of the same camera would then see different options: a camera retains one latest frame, so mixed
+	/// options would hand one consumer the other's pixels.
+	void SetVisualOptions(const Consumer &consumer, const mjvOption &options);
+	/// Options this consumer renders with: its own, else the camera's. Throws std::logic_error for a closed consumer.
+	mjvOption VisualOptions(const Consumer &consumer) const;
 	/// Throws std::logic_error for a consumer closed by CloseCamera, BindModel or Quiesce.
 	std::optional<FrameLease> AcquireLatest(const Consumer &consumer, PlaneKind plane) const;
 
@@ -75,6 +81,7 @@ private:
 		std::vector<RenderPlan> plans;
 	};
 
+	mjvOption EffectiveOptionsLocked(std::uint64_t consumer) const;
 	std::vector<RenderPlan> DuePlansLocked(std::chrono::nanoseconds simulation_time) const;
 	void TurnLoop();
 
@@ -89,6 +96,8 @@ private:
 	FrameGeneration frame_generation_;
 	std::unordered_map<std::string, CameraId> cameras_;
 	std::unordered_set<std::uint64_t> consumers_;
+	std::unordered_map<std::uint64_t, mjvOption> consumer_options_;
+	std::unordered_map<std::uint64_t, CameraId> consumer_cameras_;
 	std::optional<Turn> turn_;
 	bool in_flight_ = false;
 	bool accepting_ = false;

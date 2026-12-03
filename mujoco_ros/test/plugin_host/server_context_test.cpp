@@ -285,6 +285,41 @@ TEST(ServerContext, OpenCameraWithoutHostFailsLoud)
 	EXPECT_THROW(context.open_offscreen_camera("cam", std::chrono::milliseconds(10), PlaneMask::kRgb), std::logic_error);
 }
 
+TEST(ServerContext, OffscreenCameraHandleSetVisualFlag)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+
+	auto handle = context.open_offscreen_camera("cam", std::chrono::nanoseconds(1), PlaneMask::kRgb);
+	handle->SetVisualFlag(mjVIS_COM, true);
+	handle->SetGeomGroup(1, false);
+	EXPECT_THROW(handle->SetVisualFlag(mjNVISFLAG, true), std::out_of_range);
+	EXPECT_THROW(handle->SetGeomGroup(-1, true), std::out_of_range);
+
+	// A second consumer with other options on the same camera fails loud instead of sharing pixels.
+	EXPECT_THROW(context.open_offscreen_camera("cam", std::chrono::nanoseconds(1), PlaneMask::kRgb),
+	             std::logic_error);
+
+	sim.data->time = 0.001;
+	ASSERT_TRUE(host.Submit(*sim.data).ok());
+	ASSERT_TRUE(probe->WaitForRenders(1));
+	host.Shutdown();
+
+	std::lock_guard<std::mutex> lock(probe->mutex);
+	ASSERT_EQ(probe->rendered_options.size(), 1U);
+	const auto &seen = probe->rendered_options.front();
+	EXPECT_EQ(seen.flags[mjVIS_COM], 1);
+	EXPECT_EQ(seen.geomgroup[1], 0);
+	// Setting one field keeps the camera's other options (the viewer default hides group 2).
+	EXPECT_EQ(seen.geomgroup[2], rendering::DefaultCameraVisualOptions().geomgroup[2]);
+}
+
 TEST(ServerContext, OpenCameraHandleGatesHostRenders)
 {
 	FakeControlBackend backend;

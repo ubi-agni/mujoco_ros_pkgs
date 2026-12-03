@@ -86,6 +86,62 @@ TEST_F(OffscreenHostTest, OpenedCameraDeliversFrameLeases)
 	ASSERT_TRUE(lease.has_value());
 }
 
+TEST_F(OffscreenHostTest, OffscreenConsumerVisualOptionsAreIsolated)
+{
+	const auto first             = host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	const auto second            = host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	auto com_options             = DefaultCameraVisualOptions();
+	com_options.flags[mjVIS_COM] = 1;
+
+	// The camera keeps one latest frame, so a differing sibling would be served this consumer's pixels.
+	EXPECT_THROW(host->SetVisualOptions(first, com_options), std::logic_error);
+	EXPECT_TRUE(SameVisualOptions(host->VisualOptions(first), DefaultCameraVisualOptions()));
+	EXPECT_TRUE(SameVisualOptions(host->VisualOptions(second), DefaultCameraVisualOptions()));
+
+	// Consumers on identical options still share one render.
+	sim.data->time = 0.001;
+	ASSERT_TRUE(host->Submit(*sim.data).ok());
+	ASSERT_TRUE(probe->WaitForRenders(1));
+	host->Quiesce();
+	std::lock_guard<std::mutex> lock(probe->mutex);
+	ASSERT_EQ(probe->rendered_options.size(), 1U);
+	EXPECT_TRUE(SameVisualOptions(probe->rendered_options.front(), DefaultCameraVisualOptions()));
+}
+
+TEST_F(OffscreenHostTest, SoleConsumerRendersWithItsOwnOptionsUntilASiblingWouldMismatch)
+{
+	const auto first         = host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	auto options             = DefaultCameraVisualOptions();
+	options.flags[mjVIS_COM] = 1;
+	options.geomgroup[1]     = 0;
+	host->SetVisualOptions(first, options);
+	EXPECT_TRUE(SameVisualOptions(host->VisualOptions(first), options));
+	EXPECT_THROW(host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb), std::logic_error)
+	    << "a default-option consumer must not share a camera rendering custom options";
+
+	sim.data->time = 0.001;
+	ASSERT_TRUE(host->Submit(*sim.data).ok());
+	ASSERT_TRUE(probe->WaitForRenders(1));
+	sim.data->time = 0.002;
+	ASSERT_TRUE(host->Submit(*sim.data).ok());
+	const auto lease = host->AcquireLatest(first, PlaneKind::kRgb);
+	ASSERT_TRUE(lease.has_value());
+
+	host->CloseCamera(first);
+	EXPECT_NO_THROW(host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb)) << "closing frees the camera";
+	host->Quiesce();
+	std::lock_guard<std::mutex> lock(probe->mutex);
+	ASSERT_GE(probe->rendered_options.size(), 1U);
+	EXPECT_TRUE(SameVisualOptions(probe->rendered_options.front(), options));
+}
+
+TEST_F(OffscreenHostTest, SetVisualOptionsRejectsClosedConsumer)
+{
+	const auto consumer = host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	host->CloseCamera(consumer);
+	EXPECT_THROW(host->SetVisualOptions(consumer, DefaultCameraVisualOptions()), std::logic_error);
+}
+
 TEST_F(OffscreenHostTest, SecondSubmitBlocksPhysicsUntilTheInFlightTurnCompletes)
 {
 	host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);

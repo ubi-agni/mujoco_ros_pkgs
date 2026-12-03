@@ -113,6 +113,8 @@ void OffscreenHost::Quiesce()
 		core_.UnregisterConsumer(ConsumerId(consumer));
 	}
 	consumers_.clear();
+	consumer_options_.clear();
+	consumer_cameras_.clear();
 	cameras_.clear();
 	model_.reset();
 	last_turn_status_ = FrameStatus::Ok();
@@ -133,9 +135,20 @@ OffscreenHost::Consumer OffscreenHost::OpenCamera(const std::string &camera_name
 	if (camera == cameras_.end()) {
 		throw std::invalid_argument("offscreen host has no camera '" + camera_name + "'");
 	}
+	// ponytail: one option set per camera. The camera keeps one latest frame, so mixed options would serve wrong
+	// pixels; upgrade to per-consumer frame retention before allowing more.
+	for (const auto other : consumers_) {
+		if (consumer_cameras_.at(other) == camera->second &&
+		    !SameVisualOptions(EffectiveOptionsLocked(other), DefaultCameraVisualOptions())) {
+			throw std::logic_error("camera '" + camera_name +
+			                       "' already renders with custom visual options; a consumer with different options "
+			                       "cannot share it");
+		}
+	}
 	const auto id = core_.RegisterCadencedConsumer(camera_name, cadence, camera->second);
 	core_.SetConsumerPlanes(id, planes);
 	consumers_.insert(id.value());
+	consumer_cameras_.emplace(id.value(), camera->second);
 	return Consumer{ camera->second, id };
 }
 
@@ -143,8 +156,43 @@ void OffscreenHost::CloseCamera(const Consumer &consumer)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (consumers_.erase(consumer.id.value()) != 0) {
+		consumer_options_.erase(consumer.id.value());
+		consumer_cameras_.erase(consumer.id.value());
 		core_.UnregisterConsumer(consumer.id);
 	}
+}
+
+void OffscreenHost::SetVisualOptions(const Consumer &consumer, const mjvOption &options)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (consumers_.count(consumer.id.value()) == 0) {
+		throw std::logic_error("offscreen consumer is closed or belongs to a previous model");
+	}
+	// ponytail: one option set per camera (see OpenCamera).
+	for (const auto other : consumers_) {
+		if (other != consumer.id.value() && consumer_cameras_.at(other) == consumer.camera &&
+		    !SameVisualOptions(EffectiveOptionsLocked(other), options)) {
+			throw std::logic_error("another consumer of this camera renders with different visual options; a camera "
+			                       "serves one option set");
+		}
+	}
+	core_.SetConsumerVisualOptions(consumer.id, options);
+	consumer_options_.insert_or_assign(consumer.id.value(), options);
+}
+
+mjvOption OffscreenHost::EffectiveOptionsLocked(std::uint64_t consumer) const
+{
+	const auto it = consumer_options_.find(consumer);
+	return it != consumer_options_.end() ? it->second : DefaultCameraVisualOptions();
+}
+
+mjvOption OffscreenHost::VisualOptions(const Consumer &consumer) const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (consumers_.count(consumer.id.value()) == 0) {
+		throw std::logic_error("offscreen consumer is closed or belongs to a previous model");
+	}
+	return EffectiveOptionsLocked(consumer.id.value());
 }
 
 std::optional<FrameLease> OffscreenHost::AcquireLatest(const Consumer &consumer, PlaneKind plane) const
@@ -164,8 +212,7 @@ std::vector<RenderPlan> OffscreenHost::DuePlansLocked(std::chrono::nanoseconds s
 	}
 	for (const auto &[name, camera] : cameras_) {
 		(void)name;
-		auto plan = core_.EvaluateDemand(simulation_time, camera);
-		if (!plan.consumers.empty()) {
+		for (auto &plan : core_.EvaluateDemandPerVisualOptions(simulation_time, camera)) {
 			plans.push_back(std::move(plan));
 		}
 	}

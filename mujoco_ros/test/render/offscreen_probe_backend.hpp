@@ -33,6 +33,7 @@ struct BackendProbe
 	int max_overlap              = 0;
 	std::vector<double> rendered_times;
 	std::vector<const mjData *> rendered_data;
+	std::vector<mjvOption> rendered_options;
 
 	void SetBlock(bool value)
 	{
@@ -117,6 +118,7 @@ public:
 		// Read at render time: a live-data renderer would see the mutations the test makes after Submit.
 		probe_->rendered_times.push_back(snapshot.data->time);
 		probe_->rendered_data.push_back(snapshot.data.get());
+		probe_->rendered_options.push_back(camera.visual_options);
 		++probe_->renders;
 		probe_->changed.notify_all();
 		return RenderStatus::Ok();

@@ -40,7 +40,11 @@ public:
 	void RequestOneShot(ConsumerId consumer);
 	void SetConsumerEnabled(ConsumerId consumer, bool enabled);
 	void SetConsumerPlanes(ConsumerId consumer, PlaneMask planes);
+	void SetConsumerVisualOptions(ConsumerId consumer, const mjvOption &options);
 	RenderPlan EvaluateDemand(std::chrono::nanoseconds simulation_time, CameraId camera) const;
+	/// EvaluateDemand split so each plan carries one set of per-consumer visual options.
+	std::vector<RenderPlan> EvaluateDemandPerVisualOptions(std::chrono::nanoseconds simulation_time,
+	                                                       CameraId camera) const;
 	void MarkDelivered(const RenderPlan &plan, ConsumerId consumer);
 	FrameStatus UpdateCameraVisualOptions(CameraId camera, const mjvOption &options);
 	FrameStatus SetRenderBackpressurePolicy(RenderBackpressurePolicy policy);

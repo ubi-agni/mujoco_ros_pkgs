@@ -44,6 +44,13 @@ public:
 
 	const std::string &camera_name() const { return camera_name_; }
 	rendering::PlaneMask planes() const { return planes_; }
+	/// Visual options for this consumer's renders. Throws std::logic_error when another open consumer of the camera
+	/// would then render with different options (a camera serves one option set).
+	void SetVisualOptions(const mjvOption &options);
+	/// Throws std::out_of_range for `flag` outside [0, mjNVISFLAG).
+	void SetVisualFlag(int flag, bool enable);
+	/// Throws std::out_of_range for `group` outside [0, mjNGROUP).
+	void SetGeomGroup(int group, bool enable);
 	/// Latest rendered frame of `plane`, if any. Throws std::logic_error once the host bound another model.
 	std::optional<rendering::FrameLease> AcquireLatest(rendering::PlaneKind plane) const;
 
