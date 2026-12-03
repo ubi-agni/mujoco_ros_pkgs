@@ -115,29 +115,33 @@ Offscreen RenderCore and Frame Boundary
 
 Offscreen rendering is coordinated by the core package through ``RenderCore``,
 which owns the ``Render Backend`` and the transport-neutral ``Frame Boundary``.
-The standalone ``mujoco_ros_render_core`` library links ``mujoco::mujoco`` and
-the selected offscreen graphics target (EGL, OSMesa, GLFW when ``ANY``/GUI
-resolves to a hidden GLFW context, or none). Its public include graph does not
-depend on ROS headers, ``MujocoEnv``, pluginlib, or the visible viewer GLFW
-stack. Visible GUI rendering remains outside this target.
+``CreateRenderBackend()`` always returns the Filament-based ``mjrf`` backend
+(when offscreen is enabled): RGB, depth (float32 metres), and segmentation.
+The standalone ``mujoco_ros_render_core`` library links ``mujoco`` / Studio
+``mjrf`` and the GL target used to create that offscreen context. Its public
+include graph does not depend on ROS headers, ``MujocoEnv``, pluginlib, or the
+visible viewer GLFW stack. Visible GUI rendering remains outside this target.
 
 Configure visible GLFW GUI with ``WITH_GUI`` (``ON`` or ``OFF``) and the
-offscreen backend with ``OFFSCREEN_BACKEND`` (``ANY``, ``EGL``, ``OSMESA``, or
-``DISABLE``). ``OFFSCREEN_BACKEND`` never accepts ``GLFW``; with
-``WITH_GUI=ON`` the default ``ANY`` resolves to a hidden GLFW window/context
-owned by the RenderCore thread (hosted CI uses Xvfb). ``ANY`` selects EGL
-instead only when a ``/dev/dri/renderD*`` node exists and a probe finds a
-non-software renderer. ``WITH_GUI=ON`` with ``OFFSCREEN_BACKEND=OSMESA`` fails
-at configure time because OSMesa and the viewer's libGL conflict in one
+offscreen GL target with ``OFFSCREEN_BACKEND`` (``ANY``, ``EGL``, ``OSMESA``, or
+``DISABLE``). That flag selects how the ``mjrf`` context is created; it is not
+a classic ``mjr_*`` renderer switch. ``OFFSCREEN_BACKEND`` never accepts
+``GLFW``; with ``WITH_GUI=ON`` the default ``ANY`` resolves to a hidden GLFW
+window/context owned by the RenderCore thread (hosted CI uses Xvfb). ``ANY``
+selects EGL instead only when a ``/dev/dri/renderD*`` node exists and a probe
+finds a non-software renderer. ``WITH_GUI=ON`` with ``OFFSCREEN_BACKEND=OSMESA``
+fails at configure time because OSMesa and the viewer's libGL conflict in one
 process; use ``EGL`` or ``ANY``. With ``WITH_GUI=OFF``, ``ANY`` prefers EGL,
 then OSMesa. With ``WITH_GUI=OFF``, when neither EGL nor OSMesa is available
 and ``DISABLE`` is not selected, offscreen rendering is disabled rather than
-silently falling back to another backend.
+silently falling back to another backend. Filament needs a display
+(``DISPLAY`` / Xvfb); without one, ``Initialize`` returns
+``kBackendUnavailable``.
 
-When the offscreen backend is EGL, teardown destroys the EGL context and
+When the offscreen GL target is EGL, teardown destroys the EGL context and
 surface but does not call ``eglTerminate`` on the process display, so later
 initialize or reload can reuse it. When a visible GLFW viewer shares the
-process with an EGL RenderCore, the last GLFW library release also skips
+process with an EGL-backed RenderCore, the last GLFW library release also skips
 ``glfwTerminate`` so viewer shutdown does not poison EGL GL state.
 
 The Frame Boundary owns a bounded pool of frame slots and byte storage. Model
