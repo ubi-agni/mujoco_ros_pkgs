@@ -97,6 +97,9 @@ public:
 
 	void ControlRequestReset() override;
 	void ControlRequestReload() override;
+	void ControlRequestShutdown() override;
+	/// True once Core asked for shutdown; the Studio host polls it as a quit request.
+	bool ShutdownRequested() const { return control_state_.IsShutdownRequested(); }
 	int ControlOperationalStatus() override;
 	std::size_t ControlMaxModelStringLength() const override;
 	void ControlQueueModelStringLoad(const std::string &model) override;

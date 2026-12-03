@@ -52,6 +52,7 @@ public:
 
 	virtual void ControlRequestReset()                                 = 0;
 	virtual void ControlRequestReload()                                = 0;
+	virtual void ControlRequestShutdown()                              = 0;
 	virtual int ControlOperationalStatus()                             = 0;
 	virtual std::size_t ControlMaxModelStringLength() const            = 0;
 	virtual void ControlQueueModelStringLoad(const std::string &model) = 0;

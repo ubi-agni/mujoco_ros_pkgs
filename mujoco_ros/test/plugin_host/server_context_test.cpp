@@ -201,6 +201,11 @@ TEST(ServerContext, ControlApiQueuesRequestsWithTheCoreRules)
 	EXPECT_EQ(backend.reset_requests, 1);
 	EXPECT_EQ(backend.reload_requests, 1);
 
+	EXPECT_FALSE(control.RequestShutdown("wrong"));
+	EXPECT_EQ(backend.shutdown_calls, 0);
+	EXPECT_TRUE(control.RequestShutdown("secret"));
+	EXPECT_EQ(backend.shutdown_calls, 1);
+
 	EXPECT_TRUE(control.GetRuntimeOptions().ok());
 	backend.lifecycle = ModelLifecyclePhase::kLoading;
 	EXPECT_FALSE(control.ApplyRuntimeOptions({}).ok()) << "the Loading Window still rejects option writes";

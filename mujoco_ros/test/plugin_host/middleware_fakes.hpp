@@ -79,6 +79,7 @@ public:
 		}
 		++reload_requests;
 	}
+	void ControlRequestShutdown() override { ++shutdown_calls; }
 	int ControlOperationalStatus() override { return 0; }
 	std::size_t ControlMaxModelStringLength() const override { return 10; }
 	void ControlQueueModelStringLoad(const std::string &) override {}
@@ -99,6 +100,7 @@ public:
 	int admitted_steps            = 0;
 	int reset_requests            = 0;
 	int reload_requests           = 0;
+	int shutdown_calls            = 0;
 	int copy_back_calls           = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;

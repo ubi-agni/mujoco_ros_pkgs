@@ -41,6 +41,8 @@ public:
 	bool RequestReset();
 	/// Queues a model reload; false when the host rejects it (always on the Studio host, see above).
 	bool RequestReload();
+	/// Requires the admin hash like pausing; false when it is rejected.
+	bool RequestShutdown(const std::string &admin_hash = std::string());
 
 	RuntimeOptionsTransactionResult GetRuntimeOptions();
 	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);

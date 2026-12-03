@@ -513,6 +513,18 @@ bool MiddlewareCore::RequestReload()
 	return true;
 }
 
+bool MiddlewareCore::RequestShutdown(const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	backend.ControlLogDebug("Trying to request shutdown");
+	if (!backend.ControlVerifyAdminHash(admin_hash)) {
+		backend.ControlLogError("Unauthorized shutdown request detected. Ignoring request");
+		return false;
+	}
+	backend.ControlRequestShutdown();
+	return true;
+}
+
 void MiddlewareCore::Reset()
 {
 	auto &backend = Backend();

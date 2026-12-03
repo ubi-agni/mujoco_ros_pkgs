@@ -336,6 +336,11 @@ void StudioControlBackend::ControlRequestReload()
 	ThrowUnsupported("Reload");
 }
 
+void StudioControlBackend::ControlRequestShutdown()
+{
+	control_state_.RequestShutdown();
+}
+
 int StudioControlBackend::ControlOperationalStatus()
 {
 	ThrowUnsupported("Operational status");

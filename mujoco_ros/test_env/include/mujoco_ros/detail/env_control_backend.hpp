@@ -36,6 +36,7 @@ public:
 
 	void ControlRequestReset() override;
 	void ControlRequestReload() override;
+	void ControlRequestShutdown() override;
 	int ControlOperationalStatus() override;
 	std::size_t ControlMaxModelStringLength() const override;
 	void ControlQueueModelStringLoad(const std::string &model) override;

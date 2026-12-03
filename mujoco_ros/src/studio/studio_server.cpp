@@ -148,7 +148,10 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.gfx_mode       = options.gfx_mode;
 	config.model_file     = load.model_file;
 	config.handle_signals = options.handle_signals;
-	config.quit_requested = options.quit_requested;
+	// A plugin's RequestShutdown only flags the backend; the host must read it or it keeps running.
+	config.quit_requested = [&backend, &options] {
+		return backend.ShutdownRequested() || (options.quit_requested && options.quit_requested());
+	};
 	config.log_debug      = options.log_debug;
 	config.may_mutate     = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 	config.viewer_role    = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };

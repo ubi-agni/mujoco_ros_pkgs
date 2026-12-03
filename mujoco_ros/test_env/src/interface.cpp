@@ -1420,6 +1420,12 @@ void EnvControlBackend::ControlRequestReload()
 	env_.PublishLoadRequest(3, []() {});
 }
 
+void EnvControlBackend::ControlRequestShutdown()
+{
+	// Plugin-requested shutdown is Studio-only; MujocoEnv keeps its own shutdown path.
+	ControlLogError("Plugin shutdown requests are not supported by MujocoEnv");
+}
+
 int EnvControlBackend::ControlOperationalStatus()
 {
 	return env_.GetOperationalStatus();

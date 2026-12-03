@@ -142,6 +142,37 @@ TEST(StudioServerEmbedding, RunsOnWorkerThreadsSequentiallyAndKeepsProcessSignal
 	EXPECT_EQ(after.sa_handler, &IgnoreSignal) << "the embedded server replaced the process SIGTERM handler";
 }
 
+// A plugin's Core::RequestShutdown must end the host, with no quit_requested hook installed.
+TEST(StudioServerEmbedding, CoreRequestShutdownEndsTheHost)
+{
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	AtomicTimePublisher clock;
+	std::atomic<bool> shutdown_returned{ false };
+
+	StudioServerOptions options;
+	options.gfx_mode       = "opengl_headless";
+	options.modelfile      = TEST_MODEL_FILE;
+	options.start_paused   = true;
+	options.config_source  = &config;
+	options.time_publisher = &clock;
+	options.handle_signals = false;
+	options.on_ready       = [&shutdown_returned](StudioServerHandle &h) {
+      shutdown_returned.store(h.core().RequestShutdown());
+	};
+
+	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	auto exited = task.get_future();
+	std::thread worker(std::move(task));
+	if (exited.wait_for(20s) != std::future_status::ready) {
+		worker.detach();
+		FAIL() << "RequestShutdown did not end RunStudioServer";
+	}
+	worker.join();
+	EXPECT_EQ(exited.get(), 0);
+	EXPECT_TRUE(shutdown_returned.load());
+}
+
 // ---- Web viewer: the real listener inside the server, over loopback ----
 
 namespace web_client = mujoco_ros::test::web;

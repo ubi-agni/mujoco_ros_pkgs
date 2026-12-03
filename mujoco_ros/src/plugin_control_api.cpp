@@ -29,6 +29,11 @@ bool PluginControlApi::RequestReload()
 	return core_.RequestReload();
 }
 
+bool PluginControlApi::RequestShutdown(const std::string &admin_hash)
+{
+	return core_.RequestShutdown(admin_hash);
+}
+
 RuntimeOptionsTransactionResult PluginControlApi::GetRuntimeOptions()
 {
 	return core_.GetRuntimeOptions();

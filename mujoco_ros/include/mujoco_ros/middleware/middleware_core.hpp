@@ -86,6 +86,8 @@ public:
 	/// False, with an error log, when the host does not support the request (its backend throws std::logic_error).
 	bool RequestReset();
 	bool RequestReload();
+	/// Ends the host; the admin hash gate is the same as for pausing. False when rejected.
+	bool RequestShutdown(const std::string &admin_hash = {});
 	bool LoadModelFromString(const std::string &model, char *load_error = nullptr, int error_sz = 0);
 
 	// --- Runtime Options ---

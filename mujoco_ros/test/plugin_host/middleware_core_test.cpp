@@ -64,6 +64,25 @@ TEST(MiddlewareCore, TogglePausedKeepsAdminHashRule)
 	EXPECT_TRUE(backend.running);
 }
 
+TEST(MiddlewareCore, RequestShutdownCallsBackendWhenHashOk)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	ASSERT_EQ(backend.shutdown_calls, 0);
+	EXPECT_TRUE(core.RequestShutdown("secret"));
+	EXPECT_EQ(backend.shutdown_calls, 1);
+}
+
+TEST(MiddlewareCore, RequestShutdownRejectsBadHash)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	EXPECT_FALSE(core.RequestShutdown("wrong"));
+	EXPECT_FALSE(core.RequestShutdown());
+	EXPECT_EQ(backend.shutdown_calls, 0);
+	EXPECT_EQ(backend.errors.size(), 2u);
+}
+
 TEST(MiddlewareCore, ControlApiWithoutBackendFailsLoud)
 {
 	FakeConfigSource config;
