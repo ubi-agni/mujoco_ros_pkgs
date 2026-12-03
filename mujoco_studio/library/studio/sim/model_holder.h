@@ -63,9 +63,9 @@ public:
 	std::string_view warning() const { return warning_; }
 
 	// Attempts to recompile the model and data in-place from the current spec.
-	// If, unsuccessful, the model and data will be reset to nullptr and an error
-	// will be set.
-	void Recompile();
+	// Returns false on failure: the prior model and data are kept and error()
+	// describes the failure (so ok() is false until the next successful call).
+	bool Recompile();
 
 	// Releases ownership of the underlying MuJoCo structures. Callers are now
 	// responsible for calling the appropriate `mj_delete*` function on these

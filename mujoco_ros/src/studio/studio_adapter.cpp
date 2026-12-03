@@ -247,7 +247,7 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 {
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self();
-	// The recompiled model keeps its address but its contents changed, so the old plugins must not run again.
+	// The recompiled model replaces the old one, so the old plugins must not run again.
 	adapter.core_.QuiescePlugins();
 	adapter.core_.ClearPendingModelEdits("model generation changed (model recompiled)");
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);

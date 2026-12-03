@@ -283,7 +283,8 @@ private:
 	};
 
 	// (Re)builds the model based on the given configuration.
-	void BuildModel(const BuildModelInfo &info);
+	// Returns false only when an in-place recompile failed and the prior model was kept.
+	bool BuildModel(const BuildModelInfo &info);
 
 	// Updates the currently loaded model to the given model. If model is null,
 	// then compile the spec to a model.

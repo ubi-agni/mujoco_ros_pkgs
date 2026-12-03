@@ -8,6 +8,7 @@
 #include <mujoco_ros/studio/studio_adapter.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 #include <studio/launcher.h>
+#include <studio/sim/model_holder.h>
 #include <studio/sim/sim_control.h>
 #include <studio/ux/mutation_guard.h>
 #include <studio/ux/spec_editor.h>
@@ -134,6 +135,8 @@ struct StudioProbe
 	// guaranteed still queued when the new Model Generation lands.
 	std::atomic<bool> submit_then_recompile{ false };
 	std::atomic<bool> submit_in_load{ false };
+	// Makes the spec uncompilable, then requests a recompile.
+	std::atomic<bool> break_spec_then_recompile{ false };
 	std::atomic<std::uint64_t> dropped_id{ 0 };
 	std::atomic<bool> dropped_submitted{ false };
 	std::atomic<std::uint64_t> reload_dropped_id{ 0 };
@@ -359,6 +362,13 @@ struct DriveResult
 	double timestep_after_failed    = -1;
 	double failed_load_wait_s       = -1;
 	bool step_after_failed_load     = false;
+	// A recompile that cannot compile keeps the model: no new Plugin Generation, no model load, stepping goes on.
+	bool failed_recompile_attempted     = false;
+	std::uint64_t generation_before_bad = 0;
+	std::uint64_t generation_after_bad  = 0;
+	int models_before_bad               = -1;
+	int models_after_bad                = -1;
+	bool steps_continue_after_bad       = false;
 };
 
 double SecondsSince(Clock::time_point start)
@@ -570,6 +580,15 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	r.clock_decreases_at_reset        = sim_clock.decreases;
 	r.in_step_time_decreases_at_reset = plugin_counters.in_step_time_decreases;
 
+	r.generation_before_bad = core.plugin_generation().value();
+	r.models_before_bad     = studio.models_loaded;
+	studio.break_spec_then_recompile = true;
+	r.failed_recompile_attempted     = WaitFor([] { return !studio.break_spec_then_recompile.load(); });
+	steps_mark                       = studio.steps;
+	r.steps_continue_after_bad       = WaitFor([&] { return studio.steps >= steps_mark + kStepsBeforeDriving; });
+	r.generation_after_bad           = core.plugin_generation().value();
+	r.models_after_bad               = studio.models_loaded;
+
 	// Studio fails to load a model: the Control API must keep answering within a bound, on the model Studio has now.
 	r.clock_before_reload        = sim_clock.last;
 	const int models_mark        = studio.models_loaded;
@@ -604,6 +623,7 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 		r.step_after_failed_load = core.Step(1, /*blocking=*/true);
 		r.clock_after_reload     = sim_clock.last;
 	}
+
 	return r;
 }
 
@@ -623,8 +643,14 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	// that submitted the batch.
 	mujoco::studio::SpecEditorPlugin spec_probe;
 	spec_probe.name        = "studio_adapter_test.spec_probe";
-	spec_probe.pre_compile = [](mujoco::studio::SpecEditorPlugin *, mjSpec *, const mjModel *, const mjData *,
+	spec_probe.pre_compile = [](mujoco::studio::SpecEditorPlugin *, mjSpec *spec, const mjModel *, const mjData *,
 	                            const mjvCamera *) {
+		if (studio.break_spec_then_recompile.exchange(false)) {
+			// A mesh geom without a mesh does not compile.
+			mjsGeom *bad = mjs_addGeom(mjs_findBody(spec, "world"), nullptr);
+			bad->type    = mjGEOM_MESH;
+			studio.adapter->RequestRecompile();
+		}
 		if (studio.submit_then_recompile.exchange(false)) {
 			studio.dropped_id        = studio.core->SubmitModelEditBatch(ArmatureBatch(0.3));
 			studio.dropped_submitted = true;
@@ -846,6 +872,12 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_NE(result.timestep_after_failed, 0.001);
 	EXPECT_LT(result.failed_load_wait_s, std::chrono::duration<double>(kPhysicsWaitUpperBnd).count());
 	EXPECT_TRUE(result.step_after_failed_load);
+
+	// A failed in-place recompile skips PostCompile: the model stays, the Model Generation does not move.
+	EXPECT_TRUE(result.failed_recompile_attempted);
+	EXPECT_TRUE(result.steps_continue_after_bad);
+	EXPECT_EQ(result.generation_after_bad, result.generation_before_bad);
+	EXPECT_EQ(result.models_after_bad, result.models_before_bad);
 }
 
 // Reset and reload are not wired on the Studio host yet; callers (plugins through PluginControlApi)
@@ -1487,6 +1519,51 @@ TEST(StudioControlBackend, CopyBackWithEditedModelAndNoSpecThrows)
 
 	mj_deleteModel(model);
 	mj_deleteSpec(spec);
+}
+
+// A spec edit that cannot compile: mesh geom without a mesh.
+TEST(StudioRecompile, RecompileModelFailureKeepsPriorModel)
+{
+	mjSpec *spec = mj_parseXMLString(kCopyBackXml, nullptr, nullptr, 0);
+	ASSERT_NE(spec, nullptr);
+	auto holder = mujoco::studio::ModelHolder::FromSpec(spec);
+	ASSERT_TRUE(holder->ok());
+	mjModel *model_before = holder->model();
+	mjData *data_before   = holder->data();
+	const int nbody       = model_before->nbody;
+
+	mjsBody *body = mjs_findBody(spec, "b");
+	ASSERT_NE(body, nullptr);
+	mjsGeom *bad = mjs_addGeom(body, nullptr);
+	bad->type    = mjGEOM_MESH;
+
+	EXPECT_FALSE(holder->Recompile());
+	EXPECT_EQ(holder->model(), model_before);
+	EXPECT_EQ(holder->data(), data_before);
+	ASSERT_NE(holder->model(), nullptr);
+	EXPECT_EQ(holder->model()->nbody, nbody);
+	EXPECT_FALSE(holder->error().empty());
+	mj_forward(holder->model(), holder->data());
+}
+
+TEST(StudioRecompile, RecompileModelSuccessSwapsInRecompiledModel)
+{
+	mjSpec *spec = mj_parseXMLString(kCopyBackXml, nullptr, nullptr, 0);
+	ASSERT_NE(spec, nullptr);
+	auto holder = mujoco::studio::ModelHolder::FromSpec(spec);
+	ASSERT_TRUE(holder->ok());
+	holder->data()->qpos[0] = 0.25;
+
+	mjsBody *extra = mjs_addBody(mjs_findBody(spec, "world"), nullptr);
+	mjs_setName(extra->element, "extra");
+
+	ASSERT_TRUE(holder->Recompile());
+	ASSERT_TRUE(holder->ok());
+	ASSERT_NE(holder->model(), nullptr);
+	ASSERT_NE(holder->data(), nullptr);
+	EXPECT_EQ(holder->model()->nbody, 3);
+	EXPECT_EQ(holder->data()->qpos[0], 0.25) << "state survives the recompile";
+	mj_forward(holder->model(), holder->data());
 }
 
 } // namespace

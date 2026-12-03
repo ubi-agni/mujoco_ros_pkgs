@@ -837,7 +837,7 @@ Renderer::View App::GetUxView()
 	return view;
 }
 
-void App::BuildModel(const BuildModelInfo &info)
+bool App::BuildModel(const BuildModelInfo &info)
 {
 	if (std::holds_alternative<RecompileFromSpec>(info)) {
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
@@ -853,13 +853,13 @@ void App::BuildModel(const BuildModelInfo &info)
 		}
 	} else if (std::holds_alternative<RecompileModel>(info)) {
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
+		if (!model_holder_->Recompile()) {
+			// The prior model is still live; replacing it with an empty one would lose the user's work.
+			RecordLoadError(model_holder_->error());
+			return false;
+		}
 		++model_change_;
 		native_ui_context_.curr_element = nullptr;
-		model_holder_->Recompile();
-		if (!model_holder_->ok()) {
-			SetLoadError(std::string(model_holder_->error()));
-			return;
-		}
 
 		// Recompiling can delete or renumber the selected body, flex or skin.
 		ResetPerturbForModelChange(&perturb_);
@@ -937,6 +937,7 @@ void App::BuildModel(const BuildModelInfo &info)
 			spec_editor_.Reset();
 		}
 	}
+	return true;
 }
 
 void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)
@@ -1042,8 +1043,7 @@ void App::ProcessPendingLoads()
 	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 		if (plugin->pre_compile) {
 			if (plugin->pre_compile(plugin, spec(), model(), data(), &camera_)) {
-				BuildModel(RecompileModel{});
-				if (plugin->post_compile) {
+				if (BuildModel(RecompileModel{}) && plugin->post_compile) {
 					plugin->post_compile(plugin, spec(), model(), data());
 				}
 			};

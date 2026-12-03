@@ -139,17 +139,41 @@ void ModelHolder::InitFromBuffer(std::span<const std::byte> buffer, std::string_
 	}
 }
 
-void ModelHolder::Recompile()
+bool ModelHolder::Recompile()
 {
 	if (!spec_) {
-		return;
+		return false;
 	}
 
-	if (mj_recompile(spec_, vfs_, model_, data_) != 0) {
-		model_ = nullptr;
-		data_  = nullptr;
+	error_[0] = 0;
+	// mj_recompile edits its arguments in place and leaves them unusable when compilation fails. A trial compile
+	// rules that out up front, and the recompile itself runs on copies so the live pair is never touched.
+	mjModel *trial = mj_compile(spec_, vfs_);
+	if (!trial) {
 		SetLoadError(mjs_getError(spec_));
+		return false;
 	}
+	mj_deleteModel(trial);
+
+	mjModel *new_model = mj_copyModel(nullptr, model_);
+	mjData *new_data   = new_model ? mj_copyData(nullptr, new_model, data_) : nullptr;
+	if (!new_data) {
+		if (new_model) {
+			mj_deleteModel(new_model);
+		}
+		SetLoadError("Error copying model for recompile.");
+		return false;
+	}
+	if (mj_recompile(spec_, vfs_, new_model, new_data) != 0) {
+		// The copies are in an undefined state and deleting them crashed, so they are leaked: the live pair stays.
+		SetLoadError(mjs_getError(spec_));
+		return false;
+	}
+	mj_deleteData(data_);
+	mj_deleteModel(model_);
+	model_ = new_model;
+	data_  = new_data;
+	return true;
 }
 
 void ModelHolder::SetLoadError(std::string_view error)
