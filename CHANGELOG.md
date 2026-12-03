@@ -15,7 +15,7 @@
 * [major] Bump MuJoCo dependency pin to `4.0.1` across CMake, Docker, CI, and docs (feat/mujoco-4)
 * [major] Python `MujocoEnv` attaches in-process to a Studio-owned host (`BUILD_PYTHON_BINDINGS=ON` requires Python >= 3.11 / MuJoCo 4.0.1; Studio builds across every `mujoco_ros` CI leg with pre-seeded Filament) (feat/mujoco-4)
 * [minor] Demote legacy C++ `MujocoEnv` to test-only `mujoco_ros_test_env`; run host offscreen submits with one in-flight render turn (feat/mujoco-4)
-* [major] Offscreen cameras render only through the Filament-based `mjrf` backend; the classic `mjr_*` offscreen path is removed, so RGB, depth, and segmentation appearance may differ slightly from earlier releases (feat/mujoco-4)
+* [major] Offscreen cameras render only through the Filament-based `mjrf` backend; the classic `mjr_*` offscreen path is removed. RGB is not bit-identical. Depth stays float32 metres under the classic near/far contract. Segmentation uses upstream `mjDRAW_MODE_SEGMENTATION_BY_ID` (RGB8 lower 24 bits = `r+(g<<8)+(b<<16)`, same packing as classic `mjRND_IDCOLOR` / `use_segid=true`); model object ids come from Studio `ModelRenderables` (geom index + 1, then sites/flexes/skins/tendons/actuators). Plugin/decor geometry may read as background id 0. RGB Phong vs Filament PBR appearance may differ (feat/mujoco-4)
 * [chore] Document Runtime Model Edit Batches, Studio-hosted runtime, Filament feature tiers, and prune/sort `mujoco_ros/test/` (feat/mujoco-4)
 
 ### Removed
