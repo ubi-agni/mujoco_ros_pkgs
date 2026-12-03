@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -50,7 +51,9 @@ public:
 	// Attempts to compile the active spec, returning a ModelHolder. If the
 	// compilation was successfully, it will also update the reference spec to be
 	// the source spec.
-	std::unique_ptr<ModelHolder> Compile(mjVFS *vfs);
+	// If `accept` is given and rejects a successfully compiled holder, the reference spec is left alone (the caller
+	// discards the holder), so the editor's modified markers stay true to the live model.
+	std::unique_ptr<ModelHolder> Compile(mjVFS *vfs, const std::function<bool(ModelHolder &)> &accept = {});
 
 	// Returns the active spec being edited. That said, users should not directly
 	// modify this spec. Instead, they should use the add/delete operations below.

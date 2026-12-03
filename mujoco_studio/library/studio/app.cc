@@ -838,6 +838,39 @@ Renderer::View App::GetUxView()
 	return view;
 }
 
+// Why the running mjData cannot be copied onto `next`, or empty when it can: the state is copied by index, so
+// every joint (type, name, address) and actuator (name, transmission) must line up, not just the counts.
+static std::string StateMapMismatch(const mjModel &prev, const mjModel &next)
+{
+	auto name = [](const mjModel &m, mjtObj type, int id) {
+		const char *n = mj_id2name(&m, type, id);
+		return std::string(n ? n : "");
+	};
+	if (prev.nq != next.nq || prev.nv != next.nv || prev.nu != next.nu || prev.na != next.na) {
+		return "state size changed: nq " + std::to_string(prev.nq) + "->" + std::to_string(next.nq) + ", nv " +
+		       std::to_string(prev.nv) + "->" + std::to_string(next.nv) + ", nu " + std::to_string(prev.nu) + "->" +
+		       std::to_string(next.nu) + ", na " + std::to_string(prev.na) + "->" + std::to_string(next.na);
+	}
+	if (prev.njnt != next.njnt) {
+		return "joint count changed";
+	}
+	for (int i = 0; i < prev.njnt; ++i) {
+		if (prev.jnt_type[i] != next.jnt_type[i] || prev.jnt_qposadr[i] != next.jnt_qposadr[i] ||
+		    prev.jnt_dofadr[i] != next.jnt_dofadr[i] || name(prev, mjOBJ_JOINT, i) != name(next, mjOBJ_JOINT, i)) {
+			return "joint " + std::to_string(i) + " ('" + name(prev, mjOBJ_JOINT, i) + "') changed type, name or address";
+		}
+	}
+	for (int i = 0; i < prev.nu; ++i) {
+		if (prev.actuator_trntype[i] != next.actuator_trntype[i] ||
+		    prev.actuator_trnid[2 * i] != next.actuator_trnid[2 * i] ||
+		    prev.actuator_dyntype[i] != next.actuator_dyntype[i] ||
+		    name(prev, mjOBJ_ACTUATOR, i) != name(next, mjOBJ_ACTUATOR, i)) {
+			return "actuator " + std::to_string(i) + " ('" + name(prev, mjOBJ_ACTUATOR, i) + "') changed";
+		}
+	}
+	return {};
+}
+
 bool App::BuildModel(const BuildModelInfo &info)
 {
 	if (std::holds_alternative<RecompileFromSpec>(info)) {
@@ -853,8 +886,20 @@ bool App::BuildModel(const BuildModelInfo &info)
 			RecordLoadError(std::string("SpecEditor compile aborted, prior model kept: ") + e.what());
 			return false;
 		}
-		auto tmp_holder = spec_editor_.Compile(&vfs_);
-		if (!tmp_holder) {
+		bool rejected   = false;
+		auto tmp_holder = spec_editor_.Compile(&vfs_, [&](ModelHolder &holder) {
+			if (!has_model() || !has_data()) {
+				return true;
+			}
+			const std::string mismatch = StateMapMismatch(*model(), *holder.model());
+			if (!mismatch.empty()) {
+				RecordLoadError("SpecEditor compile: the running state cannot be carried over (" + mismatch +
+				                "); prior model kept. Reload the model to apply it.");
+				rejected = true;
+			}
+			return !rejected;
+		});
+		if (!tmp_holder || rejected) {
 			return false;
 		}
 		if (!tmp_holder->ok()) {
@@ -862,21 +907,10 @@ bool App::BuildModel(const BuildModelInfo &info)
 			return false;
 		}
 		if (has_model() && has_data()) {
-			const mjModel *old_m = model();
 			const mjModel *new_m = tmp_holder->model();
-			if (old_m->nq != new_m->nq || old_m->nv != new_m->nv || old_m->nu != new_m->nu || old_m->na != new_m->na) {
-				RecordLoadError("SpecEditor compile changes the model's state size (nq " + std::to_string(old_m->nq) +
-				                "->" + std::to_string(new_m->nq) + ", nv " + std::to_string(old_m->nv) + "->" +
-				                std::to_string(new_m->nv) + ", nu " + std::to_string(old_m->nu) + "->" +
-				                std::to_string(new_m->nu) + ", na " + std::to_string(old_m->na) + "->" +
-				                std::to_string(new_m->na) +
-				                "); the running state cannot be carried over, prior model "
-				                "kept. Reload the model to apply it.");
-				return false;
-			}
-			const mjData *old_d = data();
-			mjData *new_d       = tmp_holder->data();
-			new_d->time         = old_d->time;
+			const mjData *old_d  = data();
+			mjData *new_d        = tmp_holder->data();
+			new_d->time          = old_d->time;
 			mju_copy(new_d->qpos, old_d->qpos, new_m->nq);
 			mju_copy(new_d->qvel, old_d->qvel, new_m->nv);
 			mju_copy(new_d->ctrl, old_d->ctrl, new_m->nu);
@@ -884,7 +918,8 @@ bool App::BuildModel(const BuildModelInfo &info)
 			mj_forward(tmp_holder->model(), new_d);
 		}
 		model_holder_ = std::move(tmp_holder);
-		load_error_   = model_holder_->warning();
+		// Warnings are shown but do not pause (unlike a load): an in-place compile must not stop a running sim.
+		load_error_ = model_holder_->warning();
 		RefreshAfterModelSwap(saved_key);
 		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 			if (plugin->post_editor_compile) {

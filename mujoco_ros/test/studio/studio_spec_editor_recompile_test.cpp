@@ -235,6 +235,31 @@ TEST_F(SpecEditorCompile, SpecEditorCompileKeepsStructuralEdit)
 	EXPECT_EQ(FindLink()->size[0], 0.08);
 }
 
+// A middleware model edit makes the compile copy the live model back into the spec; that must not revert a
+// SpecEditor edit to another field. (Same field and entity: the live model edit wins, a documented limit.)
+TEST_F(SpecEditorCompile, SpecEditorCompileKeepsStructuralEditAfterModelEdit)
+{
+	mujoco_ros::ModelEditBatch batch;
+	batch.joint_edits.push_back({ "hinge", mujoco_ros::ModelEditField::kDofArmature, 0.9 });
+	const auto id = core_.SubmitModelEditBatch(batch);
+	for (int i = 0; i < 20 && model()->dof_armature[0] != 0.9; ++i) {
+		Frames(1);
+	}
+	ASSERT_EQ(model()->dof_armature[0], 0.9) << "the model edit was applied";
+	ASSERT_TRUE(core_.PollModelEditBatch(id).has_value());
+
+	// geom friction is a field mj_copyBack writes from the model, so a stale copyBack would revert it.
+	mjsGeom *link = FindLink();
+	editor().SetActiveElement(link->element);
+	link->friction[0] = 0.35;
+	editor().CommitChanges(link->element);
+	Compile();
+	const int geom = mj_name2id(model(), mjOBJ_GEOM, "link");
+	ASSERT_GE(geom, 0);
+	EXPECT_EQ(model()->geom_friction[3 * geom], 0.35) << "the SpecEditor edit is not reverted by copyBack";
+	EXPECT_EQ(model()->dof_armature[0], 0.9) << "the live model edit survives too";
+}
+
 TEST_F(SpecEditorCompile, SpecEditorCompileFailureKeepsDynamics)
 {
 	SetDynamics(0.7, -0.3, 3.25, 0.4);
@@ -275,6 +300,36 @@ TEST_F(SpecEditorCompile, SpecEditorCompileIncompatibleDofFailsLoud)
 	EXPECT_NE(app_->load_error().find("state size"), std::string::npos) << app_->load_error();
 	EXPECT_EQ(data()->qpos[0], 0.7);
 	EXPECT_EQ(data()->time, 3.25);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorCompileSameCountsWrongDofFailsLoud)
+{
+	SetDynamics(0.7, -0.3, 3.25, 0.4);
+	mjModel *model_before = model();
+	// Same nq/nv/nu, but the DOF is a slide now: qpos 0.7 rad would silently become 0.7 m.
+	mjsJoint *joint = mjs_asJoint(mjs_findElement(editor().GetActiveSpec(), mjOBJ_JOINT, "hinge"));
+	ASSERT_NE(joint, nullptr);
+	editor().SetActiveElement(joint->element);
+	joint->type = mjJNT_SLIDE;
+	editor().CommitChanges(joint->element);
+
+	Compile();
+	EXPECT_EQ(model(), model_before) << "no wrong-DOF restore";
+	EXPECT_NE(app_->load_error().find("cannot be carried over"), std::string::npos) << app_->load_error();
+	EXPECT_EQ(data()->qpos[0], 0.7);
+}
+
+TEST_F(SpecEditorCompile, SpecEditorRejectedCompileKeepsReferenceSpec)
+{
+	// The editor's reference spec (its "modified" markers) only moves when the compile is accepted.
+	mjsJoint *joint = mjs_asJoint(mjs_findElement(editor().GetActiveSpec(), mjOBJ_JOINT, "hinge"));
+	editor().SetActiveElement(joint->element);
+	joint->type = mjJNT_SLIDE;
+	editor().CommitChanges(joint->element);
+	Compile();
+	const mjsElement *ref = editor().GetRefElement();
+	ASSERT_NE(ref, nullptr);
+	EXPECT_EQ(mjs_asJoint(const_cast<mjsElement *>(ref))->type, mjJNT_HINGE) << "reference stays the live model's spec";
 }
 
 TEST_F(SpecEditorCompile, SpecEditorCompileRebindsPluginsOnce)

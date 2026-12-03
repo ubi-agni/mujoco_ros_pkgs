@@ -66,14 +66,14 @@ void SpecEditor::Reset(const mjSpec &spec)
 	cursor_ = 0;
 }
 
-std::unique_ptr<ModelHolder> SpecEditor::Compile(mjVFS *vfs)
+std::unique_ptr<ModelHolder> SpecEditor::Compile(mjVFS *vfs, const std::function<bool(ModelHolder &)> &accept)
 {
 	if (!active_spec_) {
 		return nullptr;
 	}
 
 	auto holder = ModelHolder::FromSpec(mj_copySpec(active_spec_.get()), vfs);
-	if (holder->ok()) {
+	if (holder->ok() && (!accept || accept(*holder))) {
 		ref_spec_ = Copy(active_spec_.get());
 		ref_map_  = active_map_;
 		UpdateReferenceElement();
