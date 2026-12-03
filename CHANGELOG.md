@@ -11,6 +11,7 @@
 * [minor] Opt-in web viewer: the Studio host serves the stock MuJoCo Studio browser client (`web_viewer.enable`, default off; `bind_address` default `127.0.0.1`, `port` default `8080`, `dist_dir` and `assets_dir` overrides). Launch args `web_viewer` / `web_viewer_port` map to enable and port. Once bound, the server logs `Web viewer ready: open <url> in a browser to watch the simulation` (wildcard binds use the machine hostname). It needs pip `mujoco-studio==4.0.1` and `mujoco-studio-wasm==4.0.1` and fails startup on another host MuJoCo version. Browsers are always Passive; one browser holds the UI slot, the others view only. WebSocket upgrades from another origin get HTTP 403, and HTTP responses carry no CORS grant. Builds need Boost (Beast) and zlib (feat/mujoco-4)
 
 ### Changed
+* [minor] Studio SpecEditor compile (**Compile and Reload**) keeps `qpos`, `qvel`, `time`, `ctrl`, and `act` across the new model, re-applies the full last Runtime Options snapshot (a conflicting SpecEditor `<option>` edit loses), and no longer auto-pauses on compile warnings. A compile that changes the joint or actuator counts (`nq`, `nv`, `nu`, `na`) or fails the state-map check (joint type, DOF address, or name; actuator transmission, dynamics type, or name) fails loud and keeps the prior model; use **Reload** for those edits (feat/mujoco-4)
 * [major] Passive viewers, native included, can no longer unload the model, quit, change threads, write the keyframe index, open file dialogs, save the Studio config, or single-step while paused; pause, resume and speed stay available (feat/mujoco-4)
 * [major] Bump MuJoCo dependency pin to `4.0.1` across CMake, Docker, CI, and docs (feat/mujoco-4)
 * [major] Python `MujocoEnv` attaches in-process to a Studio-owned host (`BUILD_PYTHON_BINDINGS=ON` requires Python >= 3.11 / MuJoCo 4.0.1; Studio builds across every `mujoco_ros` CI leg with pre-seeded Filament) (feat/mujoco-4)
@@ -22,6 +23,7 @@
 * [major] Remove owner-only Python `MujocoEnv` APIs (`load_*`, `reset()`, `env.model`/`env.data`, `mujoco_ros.viewer.launch*`, `attach_viewer()`, `mujoco_ros.rendering`, `render_backpressure_policy`, `python_reload_service`) and the manual `install_studio_library.sh` / `WITH_STUDIO=OFF` build path (feat/mujoco-4)
 
 ### Fixed
+* [patch] A failed Studio recompile keeps the prior model live and does not bump the model generation (feat/mujoco-4)
 * [patch] Restore Filament main-view RGB by disabling MSAA subpasses (`disable_subpasses = true`) (feat/mujoco-4)
 * [patch] Bound spec element ids (`mjs_getId`) before `mjModel`/`mjData` table indexing, reset `perturb_` state on model load, and keep interactive windows visible on automatic offscreen fallback (feat/mujoco-4)
 * [patch] Reject runtime actuator `gaintype`/`biastype` values outside FIXED/AFFINE and NONE/AFFINE, and reject `ctrllimited=1` when `ctrlrange` is not lo < hi (feat/mujoco-4)

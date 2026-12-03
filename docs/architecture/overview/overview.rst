@@ -88,6 +88,17 @@ When the Active viewer disconnects, the Active slot stays vacant. A Passive view
 
 The viewer roles do not gate the Simulation Control API, plugins, or the ROS and DDS interfaces.
 
+SpecEditor compile
+------------------
+
+A successful SpecEditor compile (**Compile and Reload** in the SpecEditor) swaps in the new model without a reset. ``qpos``, ``qvel``, ``time``, ``ctrl``, and ``act`` carry over to the new ``mjModel`` and ``mjData``. The full last applied Runtime Options snapshot is re-applied, and plugins rebind under a new Plugin Generation. The compile does not call ``ResetPhysics``.
+
+The carry-over needs a matching state layout. If the joint or actuator counts (``nq``, ``nv``, ``nu``, ``na``) change, or the state map mismatches (a joint's type, DOF address, or name, or an actuator's transmission, dynamics type, or name differs from the running model), the compile fails loud and the prior model stays live. Use the **Reload** button for those edits. Reload resets physics to the new model's initial state. File, buffer, and empty-model reloads always take that reset path.
+
+When a live model edit and a SpecEditor edit change the same field of the same entity before the compile, the live model value wins. The SpecEditor value for that field is not kept. Likewise, a SpecEditor ``<option>`` edit that conflicts with the last applied Runtime Options snapshot loses on compile (see :doc:`../runtime_options/runtime_options`).
+
+Any other change that edits ``mjSpec`` and recompiles uses this same recompile path, so it gets the same state carry-over and fail-loud rules.
+
 Failure philosophy
 -------------------
 
