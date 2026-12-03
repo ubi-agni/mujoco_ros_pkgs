@@ -15,6 +15,7 @@
 * [major] Bump MuJoCo dependency pin to `4.0.1` across CMake, Docker, CI, and docs (feat/mujoco-4)
 * [major] Python `MujocoEnv` attaches in-process to a Studio-owned host (`BUILD_PYTHON_BINDINGS=ON` requires Python >= 3.11 / MuJoCo 4.0.1; Studio builds across every `mujoco_ros` CI leg with pre-seeded Filament) (feat/mujoco-4)
 * [minor] Demote legacy C++ `MujocoEnv` to test-only `mujoco_ros_test_env`; run host offscreen submits with one in-flight render turn (feat/mujoco-4)
+* [major] Offscreen cameras render only through the Filament-based `mjrf` backend; the classic `mjr_*` offscreen path is removed, so RGB, depth, and segmentation appearance may differ slightly from earlier releases (feat/mujoco-4)
 * [chore] Document Runtime Model Edit Batches, Studio-hosted runtime, Filament feature tiers, and prune/sort `mujoco_ros/test/` (feat/mujoco-4)
 
 ### Removed
