@@ -1,6 +1,7 @@
 #include <mujoco_ros/middleware/middleware_core.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <tuple>
@@ -13,6 +14,17 @@ namespace mujoco_ros::middleware {
 namespace {
 
 constexpr const char *kLoadingWindowMessage = "Runtime Options unavailable during Loading Window";
+
+template <typename Array>
+bool AllFinite(const Array &values)
+{
+	return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+}
+
+double QuatNorm(const std::array<double, 4> &q)
+{
+	return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+}
 
 /// Empty string when valid, otherwise the first offender. Reads only; the batch is all-or-nothing.
 std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &batch)
@@ -66,6 +78,55 @@ std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &b
 			}
 		}
 	}
+	for (const auto &e : batch.body_edits) {
+		const std::string who = "body '" + e.body + "'";
+		const int body        = mj_name2id(&model, mjOBJ_BODY, e.body.c_str());
+		// Body 0 is the world: it has no inertia of its own.
+		if (body < 1) {
+			return "unknown body '" + e.body + "'";
+		}
+		if (!e.mass && !e.com && !e.inertia && !e.inertia_quat) {
+			return who + " edit sets no field";
+		}
+		if (e.mass && (!std::isfinite(*e.mass) || *e.mass <= 0.0)) {
+			return who + " mass must be finite and positive";
+		}
+		if (e.com && !AllFinite(*e.com)) {
+			return who + " com must be finite";
+		}
+		if (e.inertia && !(AllFinite(*e.inertia) &&
+		                   std::all_of(e.inertia->begin(), e.inertia->end(), [](double v) { return v > 0.0; }))) {
+			return who + " principal inertia must be finite and positive";
+		}
+		if (e.inertia) {
+			// The compiler's physical-inertia check, with its mjMINVAL slack; runtime writes must not be weaker.
+			const double a = (*e.inertia)[0], b = (*e.inertia)[1], c = (*e.inertia)[2];
+			const double slack = 1.0 - mjMINVAL;
+			if (a + b < c * slack || a + c < b * slack || b + c < a * slack) {
+				return who + " principal inertia violates A + B >= C";
+			}
+		}
+		if (e.inertia_quat && !(AllFinite(*e.inertia_quat) && QuatNorm(*e.inertia_quat) > 0.0)) {
+			return who + " inertia quaternion must be finite and non-zero";
+		}
+		// mj_setConst aborts the process when the inertial frame of a simple body changes.
+		if (model.body_simple[body] != 0 && (e.com || e.inertia_quat)) {
+			return who + " is compiled as simple; its inertial frame (com/inertia quat) cannot be changed at runtime "
+			             "(declare it with simple=\"false\" to allow this)";
+		}
+	}
+	for (const auto &e : batch.geom_edits) {
+		if (mj_name2id(&model, mjOBJ_GEOM, e.geom.c_str()) < 0) {
+			return "unknown geom '" + e.geom + "'";
+		}
+		if (!e.friction) {
+			return "geom '" + e.geom + "' edit sets no field";
+		}
+		if (!AllFinite(*e.friction) ||
+		    std::any_of(e.friction->begin(), e.friction->end(), [](double v) { return v < 0.0; })) {
+			return "geom '" + e.geom + "' friction must be finite and non-negative";
+		}
+	}
 	return {};
 }
 
@@ -106,13 +167,41 @@ std::size_t WriteModelEditBatch(mjModel &model, mjData &data, const ModelEditBat
 				break;
 		}
 	}
+	for (const auto &e : batch.body_edits) {
+		const int b = mj_name2id(&model, mjOBJ_BODY, e.body.c_str());
+		if (e.mass) {
+			model.body_mass[b] = *e.mass;
+		}
+		if (e.com) {
+			std::copy(e.com->begin(), e.com->end(), model.body_ipos + 3 * b);
+		}
+		if (e.inertia) {
+			std::copy(e.inertia->begin(), e.inertia->end(), model.body_inertia + 3 * b);
+		}
+		if (e.inertia_quat) {
+			const double n = QuatNorm(*e.inertia_quat);
+			for (int i = 0; i < 4; ++i) {
+				model.body_iquat[4 * b + i] = (*e.inertia_quat)[i] / n;
+			}
+		}
+	}
+	for (const auto &e : batch.geom_edits) {
+		const int g = mj_name2id(&model, mjOBJ_GEOM, e.geom.c_str());
+		std::copy(e.friction->begin(), e.friction->end(), model.geom_friction + 3 * g);
+	}
+	const std::size_t edit_count =
+	    batch.joint_edits.size() + batch.actuator_edits.size() + batch.body_edits.size() + batch.geom_edits.size();
+	// Friction is not an input of any derived constant.
+	if (batch.geom_edits.size() == edit_count) {
+		return edit_count;
+	}
 	// mj_setConst resets data.qpos to qpos0 and nests its own mark/freeStack, so back qpos up off the arena and
 	// restore it; running on the live data also wakes sleeping trees.
 	std::vector<mjtNum> qpos(static_cast<std::size_t>(model.nq));
 	mju_copy(qpos.data(), data.qpos, model.nq);
 	mj_setConst(&model, &data);
 	mju_copy(data.qpos, qpos.data(), model.nq);
-	return batch.joint_edits.size() + batch.actuator_edits.size();
+	return edit_count;
 }
 
 } // namespace
@@ -134,20 +223,35 @@ MiddlewareCore::~MiddlewareCore() = default;
 
 ModelEditBatchId MiddlewareCore::SubmitModelEditBatch(const ModelEditBatch &batch)
 {
-	using Key          = std::tuple<ModelEditEntityKind, std::string, ModelEditField>;
+	// The field is a ModelEditField for joints/actuators; for bodies it is the BodyInertialEdit member index
+	// (mass, com, inertia, inertia_quat) and for geoms 0.
+	using Key          = std::tuple<ModelEditEntityKind, std::string, int>;
 	const auto keys_of = [](const ModelEditBatch &b) {
 		std::vector<Key> keys;
 		for (const auto &e : b.joint_edits) {
-			keys.emplace_back(ModelEditEntityKind::kJoint, e.joint, e.field);
+			keys.emplace_back(ModelEditEntityKind::kJoint, e.joint, static_cast<int>(e.field));
 		}
 		for (const auto &e : b.actuator_edits) {
-			keys.emplace_back(ModelEditEntityKind::kActuator, e.actuator, e.field);
+			keys.emplace_back(ModelEditEntityKind::kActuator, e.actuator, static_cast<int>(e.field));
+		}
+		for (const auto &e : b.body_edits) {
+			const bool present[] = { e.mass.has_value(), e.com.has_value(), e.inertia.has_value(),
+				                      e.inertia_quat.has_value() };
+			for (int field = 0; field < 4; ++field) {
+				if (present[field]) {
+					keys.emplace_back(ModelEditEntityKind::kBody, e.body, field);
+				}
+			}
+		}
+		for (const auto &e : b.geom_edits) {
+			keys.emplace_back(ModelEditEntityKind::kGeom, e.geom, 0);
 		}
 		return keys;
 	};
 	const auto key_text = [](const Key &k) {
-		return std::string(std::get<0>(k) == ModelEditEntityKind::kJoint ? "joint '" : "actuator '") + std::get<1>(k) +
-		       "' field " + std::to_string(static_cast<int>(std::get<2>(k)));
+		static const char *const kKindNames[] = { "joint '", "actuator '", "body '", "geom '" };
+		return std::string(kKindNames[static_cast<int>(std::get<0>(k))]) + std::get<1>(k) + "' field " +
+		       std::to_string(std::get<2>(k));
 	};
 
 	const auto keys = keys_of(batch);

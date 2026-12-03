@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,8 @@ enum class ModelEditEntityKind
 {
 	kJoint,
 	kActuator,
+	kBody,
+	kGeom,
 };
 
 /// Every field belongs to exactly one entity kind.
@@ -49,11 +53,30 @@ struct ActuatorEdit
 	std::vector<double> values;
 };
 
+/// Only the present fields are written; at least one must be present. `com`/`inertia_quat` (the inertial frame) are
+/// refused for bodies MuJoCo compiled as simple, since mj_setConst aborts the process when that frame changes.
+struct BodyInertialEdit
+{
+	std::string body;
+	std::optional<double> mass;
+	std::optional<std::array<double, 3>> com; ///< body_ipos
+	std::optional<std::array<double, 3>> inertia; ///< principal inertia (body_inertia)
+	std::optional<std::array<double, 4>> inertia_quat; ///< body_iquat; normalized on write
+};
+
+struct GeomFrictionEdit
+{
+	std::string geom;
+	std::optional<std::array<double, 3>> friction; ///< slide, spin, roll
+};
+
 /// Applied atomically: either every edit lands or none does.
 struct ModelEditBatch
 {
 	std::vector<JointDofEdit> joint_edits;
 	std::vector<ActuatorEdit> actuator_edits;
+	std::vector<BodyInertialEdit> body_edits;
+	std::vector<GeomFrictionEdit> geom_edits;
 };
 
 using ModelEditBatchId = std::uint64_t;
