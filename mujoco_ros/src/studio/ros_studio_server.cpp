@@ -3,6 +3,8 @@
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/logging.hpp>
 #include <mujoco_ros/offscreen_camera_publisher.hpp>
+#include <mujoco_ros/studio/description_prepare.hpp>
+#include <mujoco_ros/studio/description_source_resolve.hpp>
 #include <mujoco_ros/util.hpp>
 
 #include "web_viewer_params.hpp"
@@ -28,6 +30,7 @@
 #include <climits>
 #include <cstring>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -111,7 +114,7 @@ void LogWebViewerUrl(StudioServerOptions &options)
 	auto next                      = std::move(options.on_ready);
 	options.on_ready               = [bind_address, next = std::move(next)](StudioServerHandle &handle) {
       MJR_INFO("Web viewer ready: open %s in a browser to watch the simulation",
-               WebViewerUrl(bind_address, handle.WebViewerPort()).c_str());
+		                       WebViewerUrl(bind_address, handle.WebViewerPort()).c_str());
       if (next) {
          next(handle);
       }
@@ -161,13 +164,36 @@ private:
 	bool publish_cameras_;
 };
 
+// Reads each source (file or topic) to text, then converts. ResolveInitialLoad cannot do this: it has no ROS context
+// for topic sources.
+InitialLoad ResolveBundleLoad(const std::string &modelfile, const DescriptionBundle &bundle)
+{
+	ResolvedDescriptionTexts texts;
+	texts.urdf_text = ResolveDescriptionSourceToText(bundle.urdf);
+	if (bundle.srdf.has_value()) {
+		texts.srdf_text = ResolveDescriptionSourceToText(*bundle.srdf);
+	}
+	// Relative mesh paths resolve against the URDF's directory; a topic URDF has none, so the temp copies go to the
+	// system temp directory.
+	if (bundle.urdf.kind == DescriptionSource::Kind::kFile) {
+		const std::filesystem::path urdf_dir = std::filesystem::path(bundle.urdf.path).parent_path();
+		texts.base_dir                       = urdf_dir.empty() ? "." : urdf_dir.string();
+	}
+	return ConvertResolvedDescription(modelfile, texts, bundle);
+}
+
 StudioServerOptions ToServerOptions(const ServerParams &params, const std::string &admin_hash)
 {
 	StudioServerOptions options;
 	// Studio still needs a display in its headless mode; it only hides the window.
-	options.gfx_mode              = params.headless || params.no_render ? "opengl_headless" : "";
-	options.modelfile             = params.modelfile;
-	options.bundle                = TryParseDescriptionBundleFromMap(params.bundle);
+	options.gfx_mode  = params.headless || params.no_render ? "opengl_headless" : "";
+	options.modelfile = params.modelfile;
+	options.bundle    = TryParseDescriptionBundleFromMap(params.bundle);
+	if (options.bundle.has_value()) {
+		options.resolve_initial_load = [modelfile = params.modelfile, bundle = *options.bundle] {
+			return ResolveBundleLoad(modelfile, bundle);
+		};
+	}
 	options.start_paused          = !params.unpause;
 	options.eval_mode             = params.eval_mode;
 	options.admin_hash            = admin_hash;

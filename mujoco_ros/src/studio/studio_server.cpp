@@ -91,7 +91,8 @@ int RunStudioServer(const StudioServerOptions &options)
 
 	InitialLoad load;
 	try {
-		load = ResolveInitialLoad(options.modelfile, options.bundle);
+		load = options.resolve_initial_load ? options.resolve_initial_load() :
+		                                      ResolveInitialLoad(options.modelfile, options.bundle);
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "%s initial load failed: %s\n", prefix, e.what());
 		return 1;

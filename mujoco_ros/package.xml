@@ -41,6 +41,7 @@
   <depend>image_transport</depend>
   <depend>camera_info_manager</depend>
   <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
   <depend>std_srvs</depend>
   <depend version_gte="1.13.2">urdf</depend>
   <depend>tinyxml2</depend>

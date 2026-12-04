@@ -46,6 +46,7 @@ if (ROS_VERSION EQUAL "1")
       image_transport
       camera_info_manager
       sensor_msgs
+      std_msgs
       rosgraph_msgs
       dynamic_reconfigure
       mujoco_studio
@@ -101,6 +102,7 @@ else()
   find_package(rosgraph_msgs REQUIRED)
   find_package(lifecycle_msgs REQUIRED)
   find_package(sensor_msgs REQUIRED)
+  find_package(std_msgs REQUIRED)
   find_package(std_srvs REQUIRED)
   find_package(tinyxml2 REQUIRED)
   find_package(mujoco_studio REQUIRED)
@@ -220,6 +222,7 @@ if (ROS_VERSION EQUAL "1")
       image_transport
       camera_info_manager
       sensor_msgs
+      std_msgs
       rosgraph_msgs
       dynamic_reconfigure
     INCLUDE_DIRS
@@ -408,6 +411,7 @@ else()
     rosgraph_msgs
     lifecycle_msgs
     sensor_msgs
+    std_msgs
     std_srvs
     mujoco
   )

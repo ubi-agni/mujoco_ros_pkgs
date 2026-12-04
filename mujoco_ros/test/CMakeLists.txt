@@ -414,12 +414,15 @@ else()
   set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
   set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
 endif()
-set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool)
+set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool topic_urdf_never_published)
 set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
 set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
 set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
 set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
 set(MJR_REJECT_sim_time_rewind_not_bool "${MJR_NOT_A_BOOL_ERROR}" "sim_time_rewind:=maybe")
+# A topic URDF reaches the ROS description resolver (the file-only initial load would name a different reason).
+set(MJR_REJECT_topic_urdf_never_published "timed out waiting for a message on topic" "urdf/source:=topic"
+  "urdf/topic:=/mjr_test_never_published")
 foreach(CASE ${MJR_REJECT_CASES})
   set(CASE_ARGS ${MJR_REJECT_${CASE}})
   if(NOT CASE STREQUAL "missing_model")
@@ -693,6 +696,17 @@ if(TARGET description_prepare_test)
     TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   )
   target_link_libraries(description_prepare_test ${PROJECT_NAME} project_option)
+endif()
+
+# Topic sources need a ROS 2 graph; the ROS 1 twin has no test here because rostest needs a master.
+if(ROS_VERSION EQUAL 2)
+  ament_add_gtest(description_source_resolve_test studio/description_source_resolve_test.cpp TIMEOUT 60)
+  target_sources(description_source_resolve_test PRIVATE ../src/studio/description_prepare.cpp)
+  target_include_directories(description_source_resolve_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
+  target_compile_definitions(description_source_resolve_test PRIVATE
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+  )
+  target_link_libraries(description_source_resolve_test ${PROJECT_NAME} project_option)
 endif()
 
 if(ROS_VERSION EQUAL 1)

@@ -58,6 +58,7 @@ if(ROS_VERSION EQUAL "1")
     ros_one/plugin_utils.cpp
     ros_one/server_context.cpp
     ros_one/camera_stream_sink.cpp
+    ros_one/description_source_resolve.cpp
     runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
@@ -76,6 +77,7 @@ else()
     ros_two/plugin_utils.cpp
     ros_two/server_context.cpp
     ros_two/camera_stream_sink.cpp
+    ros_two/description_source_resolve.cpp
     runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
@@ -156,6 +158,7 @@ else()
       tf2_geometry_msgs
       sensor_msgs
       std_srvs
+      std_msgs
   )
 endif()
 

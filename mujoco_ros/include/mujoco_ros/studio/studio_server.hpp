@@ -5,6 +5,7 @@
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
 #include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_ros/studio/initial_load.hpp>
 #include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 
 #include <functional>
@@ -59,9 +60,12 @@ struct StudioServerOptions
 {
 	/// Studio graphics mode; empty selects Studio's default.
 	std::string gfx_mode;
-	/// Initial load inputs, resolved by ResolveInitialLoad.
+	/// Initial load inputs, resolved by ResolveInitialLoad unless `resolve_initial_load` is set.
 	std::string modelfile;
 	std::optional<DescriptionBundle> bundle;
+	/// Replaces ResolveInitialLoad, which reads file sources only. A flavor sets it to read topic sources too; it
+	/// runs on the RunStudioServer thread before Studio starts, and a throw fails the initial load like any other.
+	std::function<InitialLoad()> resolve_initial_load;
 	/// Pause state applied before Studio's first step; unset keeps Studio's own choice.
 	std::optional<bool> start_paused;
 	bool eval_mode = false;
