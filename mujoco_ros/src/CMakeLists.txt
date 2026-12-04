@@ -64,6 +64,7 @@ if(ROS_VERSION EQUAL "1")
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
     extended_params.cpp
+    description_text_inject.cpp
     description_converter.cpp
     description_bundle.cpp
     mesh_uri_prep.cpp
@@ -81,6 +82,7 @@ else()
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
     extended_params.cpp
+    description_text_inject.cpp
     description_converter.cpp
     description_bundle.cpp
     mesh_uri_prep.cpp
