@@ -2260,6 +2260,14 @@ void App::SpecExplorerGui(ViewerUiContext &ctx)
 
 void App::SpecEditorGui(ViewerUiContext &ctx)
 {
+	// Host loads often arrive as .mjb (no mjSpec). SpecExplorer already bails; SpecEditor
+	// must too — expanding Body Tree called mjs_firstElement(nullptr) and SIGSEGV'd.
+	if (spec_editor_.GetActiveSpec() == nullptr) {
+		ImGui::Text("No mjSpec loaded.");
+		ImGui::TextWrapped("SpecEditor needs a model loaded from MJCF/URDF with a live Spec, not a compiled .mjb.");
+		return;
+	}
+
 	if (ImGui::BeginChild("SpecEditor", ImVec2(-1, 36))) {
 		if (ImGui::BeginTable("##SpecEditorHeader", 3)) {
 			ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 50.0f);

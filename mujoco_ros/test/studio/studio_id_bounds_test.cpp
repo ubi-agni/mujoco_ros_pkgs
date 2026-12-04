@@ -72,6 +72,28 @@ TEST(StudioIdBounds, BodyInfoFieldReadableViaMjsGetString)
 	mj_deleteSpec(spec);
 }
 
+// SpecEditorGui must mirror SpecExplorerGui: bail when there is no active Spec.
+// Host description loads arrive as .mjb → Reset() leaves GetActiveSpec() null;
+// expanding Body Tree then called mjs_firstElement(nullptr) (gdb: SIGSEGV).
+TEST(StudioIdBounds, SpecEditorGuiGuardsNullActiveSpec)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	const auto editor_fn  = src.find("void App::SpecEditorGui");
+	ASSERT_NE(editor_fn, std::string::npos);
+	const auto editor_end   = src.find("\nvoid App::", editor_fn + 1);
+	const auto editor_limit = editor_end == std::string::npos ? src.size() : editor_end;
+	const auto editor_guard = src.find("GetActiveSpec() == nullptr", editor_fn);
+	ASSERT_NE(editor_guard, std::string::npos);
+	EXPECT_LT(editor_guard, editor_limit) << "null-Spec guard must be inside SpecEditorGui";
+	const auto no_spec_msg = src.find("No mjSpec loaded.", editor_fn);
+	ASSERT_NE(no_spec_msg, std::string::npos);
+	EXPECT_LT(no_spec_msg, editor_limit);
+}
+
 TEST(StudioIdBounds, SpecOnlyElementIsNotInModel)
 {
 	mjSpec *spec = ParseSpec(kOneBody);

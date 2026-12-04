@@ -237,6 +237,11 @@ static void BodyTreeGuiRecursive(mjsElement **element, mjsBody *body, SpecEditor
 
 void SpecTreeGui(mjsElement **element, mjSpec *spec, SpecEditor *editor)
 {
+	if (spec == nullptr) {
+		ImGui::Text("No mjSpec loaded.");
+		return;
+	}
+
 	const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_Framed;
 
 	ScopedStyle style;
