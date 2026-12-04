@@ -14,6 +14,7 @@ Simulation Control
 
 ``reload`` (``mujoco_ros_msgs/Reload``)
   Reloads the current model or loads a replacement model string/path from the request.
+  On the Studio host the stock reload is not supported yet. To pick up a world file edit with the robot kept, use **Reload world** in the Studio **Simulation** menu or the Control API. There is no ROS service for Reload world in this release.
 
 ``shutdown`` (``std_srvs/Empty``)
   Requests server shutdown.

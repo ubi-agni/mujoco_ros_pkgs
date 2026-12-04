@@ -52,7 +52,9 @@ Runtime Arguments
   **With a description bundle** (``urdf_source`` set): ``modelfile`` is the
   world MJCF to compose the URDF robot into. An empty value uses the built-in
   ``default_world.xml`` (checker ground plane, light, spawn frame). SRDF and
-  Extended Params launch args remain optional.
+  Extended Params launch args remain optional. Studio **Reload world** re-reads
+  this file on each use; the robot is not converted again (see
+  :doc:`../../concepts/robot_description/robot_description`).
 
 ``wait_for_xml``
   Waits for model XML on the parameter server instead of immediately loading a file path. Defaults to ``false``.
@@ -145,14 +147,23 @@ extension here):
 5. **Write temps** — post-inject text is written to temporary ``.urdf`` /
    ``.srdf`` paths. The convert cache key hashes those contents, so inject
    rewrites participate in the cache.
-6. **Convert** — ``SaveDescriptionToTempMjb`` / description convert on the
-   temp paths (ROS-free convert still sees file paths only).
+6. **Convert** — the robot is converted from the temp paths only on a cache
+   miss. The robot cache key covers the URDF, SRDF, mesh, and conversion
+   inputs, not the world. On a hit the cached robot is loaded instead. Either
+   way the world from ``modelfile`` is parsed and the robot is composed into
+   it (ROS-free convert still sees file paths only).
 7. **Hook 2: tag conversion** — during convert, Extended Params custom tags
    dispatch through the global registry
    (``RegisterExtendedParamsHandler``). Unregistered custom tags are warned
    and skipped (they do not throw). Built-in tags stay core-owned; see
    :doc:`../../concepts/robot_description/robot_description`.
 8. **Launch Studio** — then PluginHost ``CreateAdapters`` + ``Load(model)``.
+
+After launch, Studio **Reload world** (Active viewer only) runs only the world
+part of this flow again: it re-reads ``modelfile``, composes the already
+converted robot, and loads the result. It does not re-resolve the URDF or SRDF
+sources or re-run inject handlers. A failed
+reload keeps the prior model running. See :doc:`../../architecture/overview/overview`.
 
 Public APIs speak only of URDF/SRDF text inject and Extended Params custom
 tags. Downstream packages own any vendor-specific rewrite or tag schema.

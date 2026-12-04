@@ -99,6 +99,43 @@ When a live model edit and a SpecEditor edit change the same field of the same e
 
 Any other change that edits ``mjSpec`` and recompiles uses this same recompile path, so it gets the same state carry-over and fail-loud rules.
 
+Reload world
+------------
+
+**Reload world** is a separate Active-only action. It re-reads the world file
+named by ``modelfile``, composes the robot that the session already converted,
+and compiles the result. It then swaps the model in with the same state
+carry-over as SpecEditor compile: ``qpos``, ``qvel``, ``time``, ``ctrl``, and
+``act`` are kept, and the compile does not call ``ResetPhysics``. Use it to
+pick up world file edits such as added or moved fixtures without restarting
+the server or re-converting the robot.
+
+Reload world refuses, and the prior model stays live, when:
+
+* the world file fails to parse or compose, or the compile fails;
+* the new layout changes the joint or actuator state (``nq``, ``nv``, ``nu``,
+  ``na``) or fails the state-map check;
+* a live model edit that has not yet been copied into the spec is pending.
+
+Reload world needs a session started from a description bundle (``urdf_source``
+set) and the cached robot entry under the temp directory. It does not convert
+the robot again, so it fails loud, keeping the prior model, when that entry is
+gone. A failure of the Studio menu action is shown in the load-error banner and
+logged.
+
+Reload world rebuilds only the world and the session robot. SpecEditor
+additions, plugin-added attachments, mocap poses, and ``userdata`` are not
+carried over. Joints and
+actuators of the robot keep their names across a successful reload. A stock
+reload after a successful Reload world loads the reloaded world.
+
+The stock **Reload** action is unchanged. It still resets physics to the new
+model's initial state. On Studio, the stock reload request is not supported.
+Use Reload world from the Studio **Simulation** menu, or from the Control API,
+to swap in a world edit. The Control API path is not gated on the viewer role.
+
+Passive viewers, including Web viewers, see Reload world disabled.
+
 Failure philosophy
 -------------------
 

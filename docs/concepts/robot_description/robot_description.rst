@@ -211,3 +211,53 @@ on the follower. It throws if that native equality is missing or ambiguous.
 ``description.attach_prefix``) defaults to an empty string, not a hardcoded value -- a
 single-robot bundle produces unprefixed names by default. Multi-robot callers needing distinct
 namespacing pass an explicit prefix (e.g. ``"r0_"``/``"r1_"``).
+
+Model cache and Reload world
+----------------------------
+
+The converted robot is cached on disk by its own inputs only: the URDF, SRDF,
+mesh files, and conversion options. The world MJCF named by ``modelfile`` is
+not part of that key. A world edit therefore never forces the robot to be
+converted again.
+
+Startup and **Reload world** share one compose path. At startup, a cache miss
+converts the robot and writes it to the cache; a hit loads the cached robot.
+**Reload world** never converts: it needs the cached robot entry (under the
+temp directory) to still exist and fails loud when it does not. Either way the
+world is parsed fresh, the robot is attached into it, and the result is
+compiled. Failure at any step keeps the prior model running.
+
+Launches without a caller-supplied world still use a compiled default-world
+model cached next to the robot entry, so an unchanged load skips compiling.
+Reload world is only available for a session started from a description bundle
+(``urdf_source`` set).
+
+.. code-block:: text
+
+   flowchart TD
+     subgraph startup [Initial load]
+       U[URDF/SRDF resolve + inject] --> C{Robot cache hit?}
+       C -->|yes| R[Load robot mjSpec from cache]
+       C -->|no| V[ConvertDescription]
+       V --> W[Write robot-only cache]
+       W --> R
+       R --> P[Parse world modelfile]
+       P --> A[ComposeIntoWorld]
+       A --> M[Compile + load Studio]
+     end
+
+     subgraph reload [Reload world Active-only]
+       RW[UI / ControlRequestReloadWorld] --> P2[Re-parse world]
+       P2 --> A2[ComposeIntoWorld with cached robot]
+       A2 --> S[Compile + SpecEditor-style migrate]
+       S -->|ok| Swap[Install new model]
+       S -->|fail| Keep[Keep prior model + error]
+     end
+
+The diagram is the Mermaid flowchart source. Sphinx here has no Mermaid
+extension, so it is shown as a literal block.
+
+Reload world re-reads only the world file. It does not re-resolve the URDF or
+SRDF topics and does not re-run inject handlers. It reuses the robot that the
+session already converted at startup, so a topic-sourced robot description is
+not fetched again.
