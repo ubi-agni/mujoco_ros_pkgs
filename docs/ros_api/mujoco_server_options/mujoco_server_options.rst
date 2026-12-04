@@ -118,6 +118,45 @@ Example (ASCII STL convert on)::
      urdf_source:=file urdf_path:=/path/to/robot.urdf \\
      convert_ascii_stl:=true
 
+Studio description load flow
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+On the Studio host, a description bundle is prepared before PluginHost runs.
+URDF and SRDF sources are independent: each may be ``file`` or ``topic``, and
+mixed combinations are allowed. SRDF may be absent.
+
+Ordered steps (normative twin of the design diagram; Sphinx has no Mermaid
+extension here):
+
+1. **Process start / shared-library load** — a linked downstream ``.so`` may
+   register URDF inject handlers, SRDF inject handlers, and Extended Params
+   custom-tag handlers at dlopen (static init / ``Register*``), before any
+   convert.
+2. **Read params** — ``urdf.*`` / ``srdf.*`` (and related bundle args).
+3. **Resolve sources** — for URDF (required when the bundle is active) and
+   optional SRDF: read a file path, or wait for a latched ``std_msgs/String``
+   (ROS 2: ``transient_local`` + reliable; ROS 1: latch) on the configured
+   topic. Topic timeout or IO error **aborts** the initial load; there is no
+   silent fallback to an empty or default description.
+4. **Hook 1: text inject** — run the URDF inject chain on the resolved URDF
+   text, then the SRDF inject chain when SRDF is present. Handlers run in
+   registration order. An empty registry leaves the text unchanged. A throwing
+   handler **aborts** the load before convert.
+5. **Write temps** — post-inject text is written to temporary ``.urdf`` /
+   ``.srdf`` paths. The convert cache key hashes those contents, so inject
+   rewrites participate in the cache.
+6. **Convert** — ``SaveDescriptionToTempMjb`` / description convert on the
+   temp paths (ROS-free convert still sees file paths only).
+7. **Hook 2: tag conversion** — during convert, Extended Params custom tags
+   dispatch through the global registry
+   (``RegisterExtendedParamsHandler``). Unregistered custom tags are warned
+   and skipped (they do not throw). Built-in tags stay core-owned; see
+   :doc:`../../concepts/robot_description/robot_description`.
+8. **Launch Studio** — then PluginHost ``CreateAdapters`` + ``Load(model)``.
+
+Public APIs speak only of URDF/SRDF text inject and Extended Params custom
+tags. Downstream packages own any vendor-specific rewrite or tag schema.
+
 ``realtime``
   Desired real-time factor. Values in ``(0, 1]`` cap the simulation speed; ``-1`` runs as fast as possible. If unset, the model's MuJoCo realtime value is used. The server reapplies this mapping on every completed model load (including reloads), not only on the first queued init.
 
