@@ -265,7 +265,6 @@ private:
 
 		// Native window only.
 		bool picture_in_picture = false;
-		bool filament_editor    = false;
 
 		int key_idx = -1;
 
@@ -347,7 +346,7 @@ private:
 	// The UI build shared by the native window and Web viewers. The physics lock
 	// must be held.
 	void BuildUi(ViewerUiContext &ctx);
-	// Native-only UI: the Filament scene editor and GuiPlugin windows.
+	// Native-only UI: GuiPlugin windows (menu items live in MainMenuGui).
 	void HostOnlyGui();
 
 	void HandleWindowEvents();

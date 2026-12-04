@@ -580,8 +580,8 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	r.clock_decreases_at_reset        = sim_clock.decreases;
 	r.in_step_time_decreases_at_reset = plugin_counters.in_step_time_decreases;
 
-	r.generation_before_bad = core.plugin_generation().value();
-	r.models_before_bad     = studio.models_loaded;
+	r.generation_before_bad          = core.plugin_generation().value();
+	r.models_before_bad              = studio.models_loaded;
 	studio.break_spec_then_recompile = true;
 	r.failed_recompile_attempted     = WaitFor([] { return !studio.break_spec_then_recompile.load(); });
 	steps_mark                       = studio.steps;
@@ -1335,6 +1335,30 @@ TEST(ViewerMutationGate, AppDrawsHostWindowsForTheNativeViewerOnly)
 	EXPECT_EQ(count("SpecEditorGui(ctx);"), 1) << "one site draws the SpecEditor window";
 	EXPECT_EQ(count("if (native && ctx.editor_panel) {"), 1) << "the SpecEditor's guard is the native viewer's";
 	EXPECT_EQ(count("Console::Get().WindowGui(/*host_controls=*/native);"), 1);
+}
+
+// Dear ImGui is private to libmujoco_studio: pin that Plugins items live in MainMenuGui's single
+// menu. HostOnlyGui used to open BeginMainMenuBar per Filament/GuiPlugin (duplicate menus) and also
+// hardcode Filament beside the registered GuiPlugin of the same name.
+TEST(StudioPluginsMenu, SinglePluginsMenuOwnsFilamentAndGuiPlugins)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	auto count            = [&](const std::string &needle) {
+      int n = 0;
+      for (auto pos = src.find(needle); pos != std::string::npos; pos = src.find(needle, pos + 1)) {
+         ++n;
+      }
+      return n;
+	};
+	EXPECT_EQ(count("BeginMainMenuBar()"), 1) << "only MainMenuGui opens the menu bar";
+	EXPECT_EQ(count("BeginMenu(\"Plugins\")"), 1) << "one Plugins menu; HostOnlyGui must not open more";
+	EXPECT_EQ(count("filament_editor"), 0) << "Filament is the GuiPlugin, not a hardcoded App toggle";
+	EXPECT_NE(src.find("if (native && ImGui::BeginMenu(\"Plugins\"))"), std::string::npos);
+	EXPECT_NE(src.find("ForEachPlugin<GuiPlugin>"), std::string::npos);
 }
 
 TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)

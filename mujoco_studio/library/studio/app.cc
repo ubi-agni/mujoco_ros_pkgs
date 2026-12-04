@@ -52,7 +52,6 @@
 #include "webp/types.h"
 #include <mujoco/mjrfilament.h>
 #include <mujoco/mujoco.h>
-#include "render/filament/core/imgui_editor.h"
 #include "render/filament/support/imgui_bridge.h"
 #include "render/filament/support/renderer.h"
 #include "studio/hal/graphics_mode.h"
@@ -1848,43 +1847,17 @@ void App::BuildUi(ViewerUiContext &ctx)
 
 void App::HostOnlyGui()
 {
-	mjrfScene *scene = renderer_->GetScene("studio");
-	if (scene) {
-		if (ImGui::BeginMainMenuBar()) {
-			if (ImGui::BeginMenu("Plugins")) {
-				if (ImGui::MenuItem("Filament", "", tmp_.filament_editor)) {
-					tmp_.filament_editor = !tmp_.filament_editor;
-				}
-				ImGui::EndMenu();
-			}
-			ImGui::EndMainMenuBar();
-		}
-		if (tmp_.filament_editor) {
-			if (ImGui::Begin("Filament", &tmp_.filament_editor)) {
-				DrawSceneEditor(scene);
-			}
-			ImGui::End();
-		}
-	}
+	// Menu items live in MainMenuGui's single Plugins menu. Opening BeginMainMenuBar
+	// here created duplicate top-level Plugins menus (and a second Filament entry
+	// beside the registered GuiPlugin).
 	ForEachPlugin<GuiPlugin>([](auto *plugin) {
-		if (!plugin->update) {
+		if (!plugin->update || !plugin->active) {
 			return;
 		}
-		if (ImGui::BeginMainMenuBar()) {
-			if (ImGui::BeginMenu("Plugins")) {
-				if (ImGui::MenuItem(plugin->name, "", plugin->active)) {
-					plugin->active = !plugin->active;
-				}
-				ImGui::EndMenu();
-			}
-			ImGui::EndMainMenuBar();
+		if (ImGui::Begin(plugin->name, &plugin->active)) {
+			plugin->update(plugin);
 		}
-		if (plugin->active) {
-			if (ImGui::Begin(plugin->name, &plugin->active)) {
-				plugin->update(plugin);
-			}
-			ImGui::End();
-		}
+		ImGui::End();
 	});
 
 	// This frame's windows are submitted, so pending state storage can be
@@ -2740,8 +2713,14 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 		}
 
 		if (native && ImGui::BeginMenu("Plugins")) {
-			// Placeholder menu item that will be populated by plugins later on. We
-			// do this now in so that the menu is present at the right place.
+			ForEachPlugin<GuiPlugin>([](auto *plugin) {
+				if (!plugin->update) {
+					return;
+				}
+				if (ImGui::MenuItem(plugin->name, "", plugin->active)) {
+					plugin->active = !plugin->active;
+				}
+			});
 			ImGui::EndMenu();
 		}
 		if (ImGui::BeginMenu("Help")) {
