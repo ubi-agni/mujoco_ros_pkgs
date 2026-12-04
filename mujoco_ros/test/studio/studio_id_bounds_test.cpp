@@ -54,6 +54,24 @@ TEST(StudioIdBounds, ElementDisplayNameReadsNamedBodyWithoutCrash)
 	mj_deleteSpec(spec);
 }
 
+// SpecEditor Body Tree click opens ElementSpecGui → FIELD(info). Dereferencing
+// that mjString* as std::string segfaults on release libmujoco; mjs_getString
+// is the required read path (same ABI rule as ElementDisplayName).
+TEST(StudioIdBounds, BodyInfoFieldReadableViaMjsGetString)
+{
+	mjSpec *spec = ParseSpec(kOneBody);
+	ASSERT_NE(spec, nullptr);
+	mjsBody *body = mjs_findBody(spec, "a");
+	ASSERT_NE(body, nullptr);
+	ASSERT_NE(body->info, nullptr);
+	const char *info = mjs_getString(body->info);
+	ASSERT_NE(info, nullptr);
+	EXPECT_FALSE(std::string(info).empty());
+	mjs_setString(body->info, "patched");
+	EXPECT_STREQ(mjs_getString(body->info), "patched");
+	mj_deleteSpec(spec);
+}
+
 TEST(StudioIdBounds, SpecOnlyElementIsNotInModel)
 {
 	mjSpec *spec = ParseSpec(kOneBody);

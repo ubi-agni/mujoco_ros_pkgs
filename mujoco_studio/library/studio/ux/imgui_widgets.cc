@@ -312,37 +312,96 @@ void ImGui_SpecElementTable::operator()(const char *label, std::string *ptr, con
                                         const char *tooltip)
 {
 	Label(label, tooltip);
-	Input(*ptr, *ref);
+	// Headers alias mjString to std::string, but release libmujoco keeps an opaque C
+	// layout. ElementSpecGui FIELD(info/childclass/…) used to crash here on Body Tree
+	// click via Input(*ptr). Always go through mjs_getString / mjs_setString.
+	mjString *dest             = reinterpret_cast<mjString *>(ptr);
+	const mjString *ref_string = reinterpret_cast<const mjString *>(ref);
+	const char *cstr           = dest != nullptr ? mjs_getString(dest) : nullptr;
+	const char *rcstr          = ref_string != nullptr ? mjs_getString(ref_string) : nullptr;
+	if (cstr == nullptr) {
+		cstr = "";
+	}
+	if (rcstr == nullptr) {
+		rcstr = "";
+	}
+
+	ScopedStyle style;
+	if (!read_only_ && std::strcmp(cstr, rcstr) != 0) {
+		constexpr ImVec4 kModifiedColor = ImVec4(1.0f, 0.6f, 0.2f, 1.0f);
+		style.Color(ImGuiCol_Text, kModifiedColor);
+	}
+
+	ImGui::PushID(dest != nullptr ? static_cast<const void *>(dest) : static_cast<const void *>(label));
+	ImGui::SetNextItemWidth(-1.0f);
+	if (read_only_) {
+		ImGui::Text("%s", cstr);
+	} else {
+		std::string buf = cstr;
+		if (ImGui::InputText("##", &buf)) {
+			mjs_setString(dest, buf.c_str());
+			modified_ = true;
+		}
+	}
+	if (!read_only_ && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+		mjs_setString(dest, rcstr);
+		modified_ = true;
+	}
+	ImGui::PopID();
 }
 
 void ImGui_SpecElementTable::operator()(const char *label, std::vector<int> *ptr, const std::vector<int> *ref,
                                         const char *tooltip)
 {
+	(void)ptr;
+	(void)ref;
 	Label(label, tooltip);
-	if (ptr == nullptr || ptr->empty()) {
-		ImGui::Text("[empty]");
-	} else {
-		ImGui::Text("[%zu values]", ptr->size());
-	}
+	// mjIntVec is opaque in release libmujoco — never call empty()/size() on it.
+	ImGui::Text("[int vector]");
 }
 
 void ImGui_SpecElementTable::operator()(const char *label, std::vector<double> *ptr, const std::vector<double> *ref,
                                         const char *tooltip)
 {
+	(void)ref;
 	Label(label, tooltip);
-	if (ptr == nullptr || ptr->empty()) {
+	int size             = 0;
+	const double *values = ptr != nullptr ? mjs_getDouble(reinterpret_cast<const mjDoubleVec *>(ptr), &size) : nullptr;
+	if (values == nullptr || size <= 0) {
 		ImGui::Text("[empty]");
 	} else {
-		ImGui::Text("[%zu values]", ptr->size());
+		ImGui::Text("[%d values]", size);
 	}
 }
 
 void ImGui_SpecElementTable::operator()(const char *label, std::vector<std::string> *ptr,
                                         const std::vector<std::string> *ref, const char *tooltip)
 {
-	for (int i = 0; i < ptr->size(); ++i) {
-		Label(label, tooltip, i, ptr->size());
-		Input(ptr->at(i));
+	(void)ref;
+	mjStringVec *vec = reinterpret_cast<mjStringVec *>(ptr);
+	if (vec == nullptr || mjs_getInStringVec(vec, 0) == nullptr) {
+		Label(label, tooltip);
+		ImGui::Text("[empty]");
+		return;
+	}
+	int n = 0;
+	while (mjs_getInStringVec(vec, n) != nullptr) {
+		++n;
+	}
+	for (int i = 0; i < n; ++i) {
+		Label(label, tooltip, i, n);
+		const char *entry = mjs_getInStringVec(vec, i);
+		std::string buf   = entry != nullptr ? entry : "";
+		ScopedStyle style;
+		ImGui::PushID(i);
+		ImGui::SetNextItemWidth(-1.0f);
+		if (read_only_) {
+			ImGui::Text("%s", buf.c_str());
+		} else if (ImGui::InputText("##", &buf)) {
+			mjs_setInStringVec(vec, i, buf.c_str());
+			modified_ = true;
+		}
+		ImGui::PopID();
 	}
 }
 
