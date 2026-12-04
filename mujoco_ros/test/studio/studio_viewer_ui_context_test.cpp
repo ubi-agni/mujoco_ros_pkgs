@@ -758,4 +758,25 @@ TEST(StudioViewerUiContext, WebFrameNeverRunsGuiPlugins)
 	EXPECT_EQ(gui_plugin_updates, after_native);
 }
 
+// Toolbar on + collision geom group 2 hidden (ADR-0012) for both Web-owned and App-native options.
+TEST(StudioDisplayDefaults, ToolbarOnAndCollisionGeomGroupHidden)
+{
+	mjvOption stock;
+	mjv_defaultOption(&stock);
+	ASSERT_NE(stock.geomgroup[2], 0) << "MuJoCo still enables geom group 2 by default";
+
+	Harness h;
+	EXPECT_TRUE(h.web.toolbar);
+	EXPECT_EQ(h.web.vis_options->geomgroup[2], 0);
+	EXPECT_EQ(h.web.vis_options->geomgroup[0], stock.geomgroup[0]);
+	EXPECT_EQ(h.web.vis_options->geomgroup[1], stock.geomgroup[1]);
+
+	h.Start(/*native_active=*/true);
+	ViewerUiContext &native = h.app->native_ui_context();
+	EXPECT_TRUE(native.toolbar);
+	EXPECT_EQ(native.vis_options->geomgroup[2], 0);
+	EXPECT_EQ(native.vis_options->geomgroup[0], stock.geomgroup[0]);
+	EXPECT_EQ(native.vis_options->geomgroup[1], stock.geomgroup[1]);
+}
+
 } // namespace

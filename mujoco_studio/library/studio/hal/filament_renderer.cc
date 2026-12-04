@@ -170,6 +170,8 @@ void FilamentRenderer::Submit(int width, int height, std::span<std::byte> pixels
 	mjrfFrameHandle frame = 0;
 	if (pixels.empty()) {
 		frame = mjrf_render(filament_context_.get(), &render_requests_[0], 2, nullptr, 0);
+		// Onscreen: leave the frame in flight; FilamentContext::Render flushAndWait on the
+		// next Submit serializes before PrepareToRender mutates GPU objects.
 	} else {
 		if (pixels.size() != width * height * 3) {
 			mju_error("Offscreen mode requires a pixel buffer of size %d.", width * height * 3);
@@ -186,9 +188,8 @@ void FilamentRenderer::Submit(int width, int height, std::span<std::byte> pixels
 		read_request.num_bytes = viewport.width * viewport.height * 3;
 
 		frame = mjrf_render(filament_context_.get(), &render_requests_[0], 2, &read_request, 1);
+		mjrf_waitForFrame(filament_context_.get(), frame);
 	}
-
-	mjrf_waitForFrame(filament_context_.get(), frame);
 
 	mjrfFrameStats stats;
 	mjrf_defaultFrameStats(&stats);

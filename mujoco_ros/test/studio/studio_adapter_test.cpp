@@ -1361,6 +1361,25 @@ TEST(StudioPluginsMenu, SinglePluginsMenuOwnsFilamentAndGuiPlugins)
 	EXPECT_NE(src.find("ForEachPlugin<GuiPlugin>"), std::string::npos);
 }
 
+// Pin ADR-0012 collision-group hide and onscreen GPU overlap (WaitForPendingGpuWork before Sync).
+TEST(StudioDisplayDefaults, AppHidesGeomGroup2AndWaitsBeforeSceneSync)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	EXPECT_NE(src.find("vis_options_.geomgroup[2] = 0"), std::string::npos)
+	    << "native App vis options must hide collision group 2 after mjv_defaultOption";
+	EXPECT_NE(src.find("WaitForPendingGpuWork()"), std::string::npos)
+	    << "onscreen frames stay in flight; wait before ModelScene::Sync";
+	const auto wait_pos = src.find("WaitForPendingGpuWork()");
+	const auto sync_pos = src.find("model_scene_->Sync(");
+	ASSERT_NE(wait_pos, std::string::npos);
+	ASSERT_NE(sync_pos, std::string::npos);
+	EXPECT_LT(wait_pos, sync_pos);
+}
+
 TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)
 {
 	char err[200] = "";

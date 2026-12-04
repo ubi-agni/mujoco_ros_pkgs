@@ -44,6 +44,8 @@ struct ViewerUiContext
 		mjv_defaultCamera(&own_camera_);
 		mjv_defaultPerturb(&own_perturb_);
 		mjv_defaultOption(&own_vis_options_);
+		// ADR-0012: group 2 is collision; hide it in interactive viewers by default.
+		own_vis_options_.geomgroup[2] = 0;
 		for (int i = 0; i < mjNRNDFLAG; i++) {
 			own_render_flags_[i] = (mjRNDSTRING[i][1][0] == '1');
 		}
@@ -73,7 +75,7 @@ struct ViewerUiContext
 	bool profiler           = false;
 	bool profiler_show_iter = false;
 	bool options_panel      = true;
-	bool toolbar            = false;
+	bool toolbar            = true;
 	bool view_gizmo         = true;
 	bool status_bar         = true;
 	bool console            = false;

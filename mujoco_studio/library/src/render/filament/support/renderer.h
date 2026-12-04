@@ -123,6 +123,11 @@ public:
 	// Renders the given views.
 	void Render(std::span<const View> views);
 
+	// Completes any onscreen GPU frame left in flight. Call before mutating Filament
+	// scene objects (e.g. ModelScene::Sync) so those updates do not race the prior frame.
+	// Onscreen Render leaves the GPU work pending so Update/BuildGui can overlap it.
+	void WaitForPendingGpuWork();
+
 	float GetGpuFrameMs() const { return gpu_frame_ms_; }
 
 	// Active Filament feature tier (FEATURE_LEVEL_0..3).
@@ -147,9 +152,10 @@ private:
 	std::vector<std::vector<std::byte>> target_pixels_;
 	std::unordered_map<std::string, RenderTargetHandle> render_target_lookup_;
 
-	int window_width_   = 0;
-	int window_height_  = 0;
-	float gpu_frame_ms_ = 0;
+	int window_width_              = 0;
+	int window_height_             = 0;
+	float gpu_frame_ms_            = 0;
+	mjrfFrameHandle pending_frame_ = 0;
 };
 } // namespace mujoco
 

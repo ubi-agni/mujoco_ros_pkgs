@@ -177,6 +177,8 @@ App::App(Config config)
 	mjv_defaultPerturb(&perturb_);
 	mjv_defaultCamera(&camera_);
 	mjv_defaultOption(&vis_options_);
+	// ADR-0012: group 2 is collision; hide it in the interactive Studio view by default.
+	vis_options_.geomgroup[2] = 0;
 	for (int i = 0; i < mjNRNDFLAG; i++) {
 		render_flags_[i] = (mjRNDSTRING[i][1][0] == '1');
 	}
@@ -739,6 +741,8 @@ void App::Render()
 	const mjrRect viewport = { 0, 0, static_cast<int>(width * scale), static_cast<int>(height * scale) };
 
 	if (model_scene_) {
+		// Finish the prior onscreen GPU frame before mutating Filament scene objects.
+		renderer_->WaitForPendingGpuWork();
 		std::unique_lock<std::mutex> lock(physics_mutex_);
 		model_scene_->Sync(model(), data(), viewport, &vis_options_, &perturb_, &camera_,
 		                   { plugin_scene_.geoms, static_cast<size_t>(plugin_scene_.ngeom) });

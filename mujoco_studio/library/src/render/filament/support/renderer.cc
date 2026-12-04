@@ -176,12 +176,28 @@ void Renderer::Render(std::span<const View> views)
 
 	mjrfFrameHandle frame = mjrf_render(ctx_.get(), render_requests.data(), render_requests.size(), read_requests.data(),
 	                                    read_requests.size());
-	mjrf_waitForFrame(ctx_.get(), frame);
+	// Pixel readback needs the frame complete now. Onscreen leaves work in flight so the
+	// UI thread can overlap Update/BuildGui; WaitForPendingGpuWork runs before the next Sync.
+	if (!read_requests.empty()) {
+		mjrf_waitForFrame(ctx_.get(), frame);
+		pending_frame_ = 0;
+	} else {
+		pending_frame_ = frame;
+	}
 
 	mjrfFrameStats stats;
 	mjrf_defaultFrameStats(&stats);
 	mjrf_getFrameStats(ctx_.get(), frame, &stats);
 	gpu_frame_ms_ = stats.frame_rate > 0 ? 1000.0 / stats.frame_rate : 0;
+}
+
+void Renderer::WaitForPendingGpuWork()
+{
+	if (pending_frame_ == 0) {
+		return;
+	}
+	mjrf_waitForFrame(ctx_.get(), pending_frame_);
+	pending_frame_ = 0;
 }
 
 Renderer::RenderTargetHandle Renderer::UpdateRenderRequest(mjrfRenderRequest &request, const View &view)
