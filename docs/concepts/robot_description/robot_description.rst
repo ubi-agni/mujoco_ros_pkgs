@@ -64,6 +64,19 @@ The interactive viewer calls ``ApplyInteractiveViewerGeomDefaults`` after
 description collision hulls while keeping visual meshes visible. Users can
 re-enable group 2 in the viewer UI.
 
+Text inject before convert
+--------------------------
+
+A linked downstream shared library may register URDF and/or SRDF text-rewrite
+handlers at process load (``mujoco_ros::RegisterUrdfInjectHandler`` /
+``RegisterSrdfInjectHandler`` in
+``mujoco_ros/include/mujoco_ros/description_text_inject.hpp``). On the Studio
+host those chains run on the resolved description text **before** convert.
+Handlers run in registration order. An empty registry leaves the text unchanged.
+A throwing handler aborts the load. Topic vs file resolution for each of URDF and
+SRDF is independent; see the Description Bundle section in
+:doc:`../../ros_api/mujoco_server_options/mujoco_server_options`.
+
 Extended Params
 ---------------
 

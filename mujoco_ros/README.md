@@ -15,6 +15,11 @@ Runtime Options, offscreen camera consumers, and the ROS services and actions
 used to control a simulation. The legacy C++ `MujocoEnv` owner lives only in the
 test-only `mujoco_ros_test_env` library.
 
+Initial load can use a description bundle (`urdf_source` / `srdf_source` as
+`file` or `topic`, mixed OK). Downstream libraries may register URDF/SRDF text
+inject handlers before convert. See the Sphinx Description Bundle and Robot
+Description pages.
+
 ROS 1 exposes runtime tuning through dynamic reconfigure. ROS 2 exposes the
 same runtime option names as regular node parameters.
 

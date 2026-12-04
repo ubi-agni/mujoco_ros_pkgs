@@ -152,6 +152,10 @@ The documentation is published at
 The Sphinx sources live under `docs/`.
 The Extended Params schema reference lives at
 `docs/concepts/robot_description/robot_description.rst`.
+Description-bundle `file|topic` sources, load-time URDF/SRDF text inject, and the
+Studio load order are documented in
+`docs/ros_api/mujoco_server_options/mujoco_server_options.rst` and
+`docs/concepts/robot_description/robot_description.rst`.
 
 ## Licensing
 
