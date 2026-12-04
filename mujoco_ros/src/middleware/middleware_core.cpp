@@ -6,6 +6,7 @@
 #include <cmath>
 #include <tuple>
 #include <optional>
+#include <exception>
 #include <stdexcept>
 #include <thread>
 
@@ -508,6 +509,18 @@ bool MiddlewareCore::RequestReload()
 		backend.ControlRequestReload();
 	} catch (const std::logic_error &e) {
 		backend.ControlLogError(std::string("Reload request rejected: ") + e.what());
+		return false;
+	}
+	return true;
+}
+
+bool MiddlewareCore::RequestReloadWorld()
+{
+	auto &backend = Backend();
+	try {
+		backend.ControlRequestReloadWorld();
+	} catch (const std::exception &e) {
+		backend.ControlLogError(std::string("Reload world request rejected: ") + e.what());
 		return false;
 	}
 	return true;

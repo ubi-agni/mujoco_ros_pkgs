@@ -237,8 +237,15 @@ private:
 	struct RecompileFromSpec
 	{};
 
+	// Information needed for replacing the model by a compiled .mjb buffer while keeping the running dynamics.
+	struct SwapModelKeepingState
+	{
+		std::span<const std::byte> buffer;
+	};
+
 	// The different ways in which the model can be built.
-	using BuildModelInfo = std::variant<EmptyModel, FileModel, BufferModel, RecompileModel, RecompileFromSpec>;
+	using BuildModelInfo =
+	    std::variant<EmptyModel, FileModel, BufferModel, RecompileModel, RecompileFromSpec, SwapModelKeepingState>;
 
 	using SpecPropertiesMode = ViewerUiContext::SpecPropertiesMode;
 

@@ -86,6 +86,10 @@ public:
 	/// False, with an error log, when the host does not support the request (its backend throws std::logic_error).
 	bool RequestReset();
 	bool RequestReload();
+	/// Reloads only the world of a description-bundle session, keeping the robot and the running dynamics. Returns
+	/// once the new model is installed. False, with an error log, when the host has no such session, the world cannot
+	/// be composed, or the host refuses the install; the prior model stays.
+	bool RequestReloadWorld();
 	/// Ends the host; the admin hash gate is the same as for pausing. False when rejected.
 	bool RequestShutdown(const std::string &admin_hash = {});
 	bool LoadModelFromString(const std::string &model, char *load_error = nullptr, int error_sz = 0);

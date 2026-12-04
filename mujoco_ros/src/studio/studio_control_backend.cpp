@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -20,6 +21,8 @@ constexpr char kLogPrefix[] = "[mujoco_ros studio]";
 // Long enough for an in-flight physics update to finish; Studio skips physics updates entirely while e.g. a file
 // dialog is open, so waits must be bounded.
 constexpr auto kPhysicsTimeout = std::chrono::seconds(2);
+// Installing a model is longer than a physics update: it loads the model and rebuilds Studio's scene.
+constexpr auto kModelSwapTimeout = std::chrono::seconds(60);
 
 thread_local bool in_physics_callback = false;
 
@@ -29,6 +32,15 @@ thread_local bool in_physics_callback = false;
 }
 
 } // namespace
+
+struct StudioControlBackend::WorldSwap
+{
+	std::vector<std::byte> mjb;
+	// Empty when installed, otherwise why the prior model was kept.
+	std::promise<std::string> outcome;
+	// Whoever flips it first decides: the physics thread installs the swap, or the timed-out caller cancels it.
+	std::atomic<bool> claimed{ false };
+};
 
 StudioControlBackend::StudioControlBackend(bool eval_mode, std::function<void(const std::string &)> log_debug)
     : eval_mode_(eval_mode), log_debug_(std::move(log_debug))
@@ -144,6 +156,20 @@ void StudioControlBackend::Close()
 	}
 	// Destroying unrun requests makes their waiters throw std::future_error (broken promise).
 	abandoned.clear();
+	// A Reload world caller never waits for a Studio that has stopped.
+	std::vector<std::shared_ptr<WorldSwap>> swaps;
+	{
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		swaps.push_back(std::move(pending_world_swap_));
+		swaps.push_back(std::move(in_flight_world_swap_));
+		pending_world_swap_.reset();
+		in_flight_world_swap_.reset();
+	}
+	for (auto &swap : swaps) {
+		if (swap) {
+			swap->outcome.set_value("the Studio host shut down");
+		}
+	}
 	model_.store(nullptr);
 	control_state_.RequestShutdown();
 }
@@ -334,6 +360,111 @@ void StudioControlBackend::ControlRequestReset()
 void StudioControlBackend::ControlRequestReload()
 {
 	ThrowUnsupported("Reload");
+}
+
+void StudioControlBackend::SetWorldReloadSession(WorldReloadSession session)
+{
+	std::lock_guard<std::mutex> lock(world_reload_mutex_);
+	world_reload_session_ = std::move(session);
+}
+
+void StudioControlBackend::ControlRequestReloadWorld()
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Reload world cannot run inside a physics callback: it waits for the physics thread");
+	}
+	std::function<std::string()> compose_world;
+	{
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		if (!world_reload_session_.has_value()) {
+			throw std::logic_error("Reload world needs a description bundle session: nothing to compose into a world");
+		}
+		compose_world = world_reload_session_->compose_world;
+	}
+	{
+		std::lock_guard<std::mutex> lock(queue_mutex_);
+		if (closed_) {
+			throw std::logic_error("Studio host has shut down");
+		}
+	}
+
+	// Heavy (world parse, robot attach, compile): never on Studio's physics thread.
+	const std::string composed = compose_world();
+	const struct RemoveComposed
+	{
+		const std::string &path;
+		~RemoveComposed() { std::remove(path.c_str()); }
+	} remove_composed{ composed };
+
+	auto swap = std::make_shared<WorldSwap>();
+	{
+		std::ifstream in(composed, std::ios::binary | std::ios::ate);
+		const std::streamoff size = in ? static_cast<std::streamoff>(in.tellg()) : 0;
+		swap->mjb.resize(static_cast<std::size_t>(size > 0 ? size : 0));
+		in.seekg(0);
+		if (swap->mjb.empty() || !in.read(reinterpret_cast<char *>(swap->mjb.data()), size)) {
+			throw std::runtime_error("Reload world: cannot read the composed model '" + composed + "'");
+		}
+	}
+	auto outcome = swap->outcome.get_future();
+
+	std::shared_ptr<WorldSwap> superseded;
+	{
+		std::lock_guard<std::mutex> queue_lock(queue_mutex_);
+		if (closed_) {
+			throw std::logic_error("Studio host has shut down");
+		}
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		superseded          = std::move(pending_world_swap_);
+		pending_world_swap_ = swap;
+	}
+	if (superseded) {
+		superseded->outcome.set_value("a newer Reload world request replaced this one before Studio installed it");
+	}
+
+	if (outcome.wait_for(kModelSwapTimeout) != std::future_status::ready && !swap->claimed.exchange(true)) {
+		{
+			std::lock_guard<std::mutex> lock(world_reload_mutex_);
+			if (pending_world_swap_ == swap) {
+				pending_world_swap_.reset();
+			}
+		}
+		throw std::runtime_error("Timed out waiting for the Studio physics thread to install the reloaded world; the "
+		                         "prior model is kept and the swap is cancelled");
+	}
+	const std::string error = outcome.get();
+	if (!error.empty()) {
+		throw std::runtime_error("Reload world refused, prior model kept: " + error);
+	}
+}
+
+bool StudioControlBackend::TakeWorldSwap(std::vector<std::byte> &mjb)
+{
+	std::lock_guard<std::mutex> lock(world_reload_mutex_);
+	if (!pending_world_swap_) {
+		return false;
+	}
+	auto swap = std::move(pending_world_swap_);
+	pending_world_swap_.reset();
+	if (swap->claimed.exchange(true)) {
+		return false; // the caller timed out and cancelled it
+	}
+	mjb                   = std::move(swap->mjb);
+	in_flight_world_swap_ = std::move(swap);
+	return true;
+}
+
+void StudioControlBackend::FinishWorldSwap(const char *error)
+{
+	std::shared_ptr<WorldSwap> swap;
+	{
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		swap = std::move(in_flight_world_swap_);
+		in_flight_world_swap_.reset();
+	}
+	if (swap) {
+		swap->outcome.set_value(error != nullptr ? std::string(error) : std::string());
+	}
 }
 
 void StudioControlBackend::ControlRequestShutdown()

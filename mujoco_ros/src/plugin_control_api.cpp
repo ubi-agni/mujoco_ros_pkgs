@@ -29,6 +29,11 @@ bool PluginControlApi::RequestReload()
 	return core_.RequestReload();
 }
 
+bool PluginControlApi::RequestReloadWorld()
+{
+	return core_.RequestReloadWorld();
+}
+
 bool PluginControlApi::RequestShutdown(const std::string &admin_hash)
 {
 	return core_.RequestShutdown(admin_hash);

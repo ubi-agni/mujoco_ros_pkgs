@@ -82,10 +82,17 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 
 	MeshPrepOptions mesh_options;
 	mesh_options.convert_ascii_stl = options.convert_ascii_stl;
-	std::string composed =
-	    SaveDescriptionToTempMjb(urdf_file.path(), srdf_file ? srdf_file->path() : "", world.get(), mesh_options,
-	                             options.generate_actuators, options.attach_prefix, options.base_mode);
-	return { composed, composed };
+	RobotCacheRef robot_ref;
+	std::string composed = SaveDescriptionToTempMjb(urdf_file.path(), srdf_file ? srdf_file->path() : "", world.get(),
+	                                                mesh_options, options.generate_actuators, options.attach_prefix,
+	                                                options.base_mode, nullptr, &robot_ref);
+	InitialLoad load{ composed, composed, std::nullopt };
+	if (!robot_ref.path.empty()) {
+		load.world_reload = WorldReloadSession{ [modelfile, robot_ref] {
+			return ComposeRobotCacheIntoWorldFile(robot_ref.path, modelfile, robot_ref.compose_options);
+		} };
+	}
+	return load;
 }
 
 } // namespace mujoco_ros::studio

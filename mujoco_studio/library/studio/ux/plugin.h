@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): ModelPlugin post_reset callback.
+// Changed by us (David P. Leins): ModelPlugin post_reset callback; SpecEditorPlugin take_model_swap.
 
 #ifndef MUJOCO_STUDIO_UX_PLUGIN_H_
 #define MUJOCO_STUDIO_UX_PLUGIN_H_
 
+#include <cstddef>
 #include <functional>
+#include <vector>
 
 #include <mujoco/mujoco.h>
 
@@ -159,6 +161,19 @@ struct SpecEditorPlugin final
 	// Called after a successful SpecEditor compile swapped the new model in, whose dynamics were restored from the
 	// prior one (no reset, no post_model_loaded).
 	PostCompileFn post_editor_compile = nullptr;
+
+	// Polled every update. Returns true after moving the bytes of a compiled model (.mjb) into `mjb`: the model then
+	// replaces the live one and takes over its running dynamics like a SpecEditor compile (no reset, no
+	// post_model_loaded), after which `post_editor_compile` is called. The swap is refused, keeping the prior model,
+	// when the running state cannot be mapped onto the new model. Throwing aborts the swap and keeps the prior model.
+	using TakeModelSwapFn           = bool (*)(SpecEditorPlugin *self, std::vector<std::byte> *mjb);
+	TakeModelSwapFn take_model_swap = nullptr;
+
+	// Called once for every swap `take_model_swap` accepted, after Studio decided: `error` is nullptr when the new
+	// model is installed (after `post_editor_compile`), otherwise why the prior model was kept, including a throw
+	// from `take_model_swap`.
+	using ModelSwapDoneFn           = void (*)(SpecEditorPlugin *self, const char *error);
+	ModelSwapDoneFn model_swap_done = nullptr;
 
 	// Optional data pointer.
 	void *data = nullptr;

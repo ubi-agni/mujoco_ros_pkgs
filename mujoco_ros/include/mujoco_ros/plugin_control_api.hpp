@@ -41,6 +41,11 @@ public:
 	bool RequestReset();
 	/// Queues a model reload; false when the host rejects it (always on the Studio host, see above).
 	bool RequestReload();
+	/// Reloads the world file of a Studio description-bundle session, keeping robot and dynamics. Composes on the
+	/// calling thread and waits for the host to install it, so unlike the other requests it must not be called from a
+	/// physics callback (refused with false). False when the host has no such session, the world cannot be composed
+	/// or the install is refused (the prior model stays).
+	bool RequestReloadWorld();
 	/// Requires the admin hash like pausing; false when it is rejected.
 	bool RequestShutdown(const std::string &admin_hash = std::string());
 

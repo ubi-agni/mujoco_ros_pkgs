@@ -79,6 +79,13 @@ public:
 		}
 		++reload_requests;
 	}
+	void ControlRequestReloadWorld() override
+	{
+		if (reject_reset_reload) {
+			throw std::logic_error("Reload world is not supported by this host");
+		}
+		++reload_world_requests;
+	}
 	void ControlRequestShutdown() override { ++shutdown_calls; }
 	int ControlOperationalStatus() override { return 0; }
 	std::size_t ControlMaxModelStringLength() const override { return 10; }
@@ -100,6 +107,7 @@ public:
 	int admitted_steps            = 0;
 	int reset_requests            = 0;
 	int reload_requests           = 0;
+	int reload_world_requests     = 0;
 	int shutdown_calls            = 0;
 	int copy_back_calls           = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.

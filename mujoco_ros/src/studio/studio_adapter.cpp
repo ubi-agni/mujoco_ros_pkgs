@@ -76,6 +76,8 @@ void StudioAdapter::RegisterWithStudio()
 	// The SpecEditor window's Compile shares both ends, so it rebinds exactly once per success.
 	spec_editor.pre_editor_compile  = &StudioAdapter::PreEditorCompile;
 	spec_editor.post_editor_compile = &StudioAdapter::PostCompile;
+	spec_editor.take_model_swap     = &StudioAdapter::TakeModelSwap;
+	spec_editor.model_swap_done     = &StudioAdapter::ModelSwapDone;
 	mujoco::studio::RegisterPlugin(spec_editor);
 }
 
@@ -238,6 +240,26 @@ void StudioAdapter::PrepareSpec(mjSpec *spec)
 		throw;
 	}
 	adapter.backend_.SetRecompileSpec(nullptr);
+}
+
+bool StudioAdapter::TakeModelSwap(SpecEditorPlugin * /*self*/, std::vector<std::byte> *mjb)
+{
+	auto &adapter = Self();
+	if (!adapter.backend_.TakeWorldSwap(*mjb)) {
+		return false;
+	}
+	// A live model edit would be lost with the old model: this throws (keeping the prior model) when one is pending.
+	PrepareSpec(nullptr);
+	return true;
+}
+
+void StudioAdapter::ModelSwapDone(SpecEditorPlugin * /*self*/, const char *error)
+{
+	auto &adapter = Self();
+	if (error != nullptr) {
+		adapter.backend_.ControlLogError(std::string("Reload world refused, prior model kept: ") + error);
+	}
+	adapter.backend_.FinishWorldSwap(error);
 }
 
 bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const mjModel * /*model*/,

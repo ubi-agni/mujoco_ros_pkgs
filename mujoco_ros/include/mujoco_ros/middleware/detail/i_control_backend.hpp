@@ -50,8 +50,15 @@ public:
 	virtual bool ControlCancelManualSteps(ManualStepToken token)                                      = 0;
 	virtual void ControlAcknowledgeManualStep(ManualStepToken token)                                  = 0;
 
-	virtual void ControlRequestReset()                                 = 0;
-	virtual void ControlRequestReload()                                = 0;
+	virtual void ControlRequestReset()  = 0;
+	virtual void ControlRequestReload() = 0;
+	/// Re-parses the session's world file, composes its robot into it and installs the result while keeping the
+	/// running dynamics, returning only once the host decided. Rebuilds exactly world + session robot: plugin
+	/// attachments, SpecEditor additions, mocap poses and userdata are not carried over. Throws std::logic_error when
+	/// the host has no world+robot session to reload (or cannot wait for the install here), and std::runtime_error
+	/// when the world cannot be parsed, composed or compiled, or the host refuses the install (state that cannot be
+	/// carried over, a pending live model edit). The prior model then stays.
+	virtual void ControlRequestReloadWorld()                           = 0;
 	virtual void ControlRequestShutdown()                              = 0;
 	virtual int ControlOperationalStatus()                             = 0;
 	virtual std::size_t ControlMaxModelStringLength() const            = 0;

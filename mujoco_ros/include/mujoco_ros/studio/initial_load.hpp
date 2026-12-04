@@ -2,10 +2,21 @@
 
 #include <mujoco_ros/description_bundle.hpp>
 
+#include <functional>
 #include <optional>
 #include <string>
 
 namespace mujoco_ros::studio {
+
+/// What Reload world needs to rebuild the model without reconverting the robot.
+struct WorldReloadSession
+{
+	/// Re-parses the session's world file (empty: the built-in default_world), composes the robot as it was
+	/// converted at startup (after description inject, not a fresh source fetch) into it, compiles, and returns the
+	/// path of a new temp .mjb that the caller removes. Throws std::runtime_error on any world, compose or compile
+	/// failure; nothing else is touched.
+	std::function<std::string()> compose_world;
+};
 
 /// What Studio loads at startup.
 struct InitialLoad
@@ -14,6 +25,9 @@ struct InitialLoad
 	std::string model_file;
 	/// Converted description written for Studio to load; the caller removes it once Studio has loaded it.
 	std::string temp_file;
+	/// Set when a description bundle was converted and its robot cache entry is usable; unset otherwise (no
+	/// description, or a cache-less conversion), where Reload world is unavailable.
+	std::optional<WorldReloadSession> world_reload;
 };
 
 /**

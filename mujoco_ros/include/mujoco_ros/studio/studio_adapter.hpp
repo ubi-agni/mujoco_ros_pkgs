@@ -1,7 +1,9 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
+#include <vector>
 
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
@@ -45,6 +47,10 @@ class WebStatePublisher;
  * reload, which already ends in post_model_loaded. Only a recompile requested via RequestRecompile() runs
  * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
  * MiddlewareCore::AfterRecompile.
+ * Reload world uses the same preserve contract for a model composed outside Studio: the plugin's take_model_swap hook
+ * polls StudioControlBackend::TakeWorldSwap and Studio installs the compiled model with the running dynamics, then
+ * runs post_compile (new Model Generation, rebind). A swap that Studio refuses leaves the old model and generation;
+ * model_swap_done reports either outcome to the waiting Reload world caller.
  *
  * Studio plugins are registered process-wide and cannot be unregistered, so they are registered once and dispatch to
  * the one adapter that exists at a time; sequential adapters (sequential servers) are fine.
@@ -89,6 +95,8 @@ private:
 	                       const mjData *data, const mjvCamera *camera);
 	static void PreEditorCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec);
 	static void PrepareSpec(mjSpec *spec);
+	static bool TakeModelSwap(mujoco::studio::SpecEditorPlugin *self, std::vector<std::byte> *mjb);
+	static void ModelSwapDone(mujoco::studio::SpecEditorPlugin *self, const char *error);
 	static void PostCompile(mujoco::studio::SpecEditorPlugin *self, const mjSpec *spec, const mjModel *model,
 	                        mjData *data);
 	static void PostModelLoaded(mujoco::studio::ModelPlugin *self, const mjModel *model, const char *model_path);

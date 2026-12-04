@@ -208,6 +208,14 @@ mjSpec *LoadDefaultWorldSpec();
 std::string ComposeRobotCacheIntoWorldFile(const std::string &robot_cache_path, const std::string &world_mjcf_path,
                                            const ComposeOptions &options);
 
+// Where the robot of a SaveDescriptionToTempMjb call was cached and how it was composed, so a later
+// ComposeRobotCacheIntoWorldFile reproduces the same robot placement against an edited world.
+struct RobotCacheRef
+{
+	std::string path;
+	ComposeOptions compose_options;
+};
+
 // Implementation-detail helper shared by load_model_from_description and
 // MujocoEnv::from_description (mujoco_env.cpp) -- not one of this module's
 // two public interfaces. Converts, composes into a copy of world_spec (or
@@ -238,6 +246,13 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
                                      const MeshPrepOptions &mesh_options, bool generate_actuators,
                                      const std::string &attach_prefix, BaseMode base_mode,
                                      ConverterExtensionContext *extension_context = nullptr);
+// Same, additionally filling `robot_cache_ref` with the usable robot cache entry and the compose options (left empty
+// without a cache). Asking for it skips the compiled default-world fast path when the robot entry itself is missing,
+// so the entry exists afterwards.
+std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
+                                     const MeshPrepOptions &mesh_options, bool generate_actuators,
+                                     const std::string &attach_prefix, BaseMode base_mode,
+                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref);
 
 // Convert -> Compose into a copy of world_spec (or LoadDefaultWorldSpec() when
 // world_spec is nullptr, so nullptr means the built-in default world) ->

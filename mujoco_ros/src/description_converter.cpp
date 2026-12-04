@@ -1536,6 +1536,15 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
                                      const std::string &attach_prefix, BaseMode base_mode,
                                      ConverterExtensionContext *extension_context)
 {
+	return SaveDescriptionToTempMjb(urdf_path, srdf_path, world_spec, mesh_options, generate_actuators, attach_prefix,
+	                                base_mode, extension_context, nullptr);
+}
+
+std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
+                                     const MeshPrepOptions &mesh_options, bool generate_actuators,
+                                     const std::string &attach_prefix, BaseMode base_mode,
+                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref)
+{
 	ComposeOptions compose_options;
 	compose_options.prefix    = attach_prefix;
 	compose_options.base_mode = ResolveBaseMode(base_mode, ReadUrdfText(urdf_path));
@@ -1552,25 +1561,34 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 	const std::filesystem::path cache_dir(kModelCacheDir);
 	const auto robot_cache_path = cache_dir / (*robot_key + ".xml");
 
+	// A usable entry needs its MJCF plus a sidecar whose mesh files all still
+	// exist. Anything else is a cache miss: reconvert and overwrite. A corrupt
+	// MJCF is not treated as a miss; it fails loud in ComposeCachedRobot.
+	std::string stale_reason;
+	std::optional<bool> robot_cache_usable_memo;
+	const auto robot_cache_usable = [&] {
+		if (!robot_cache_usable_memo.has_value())
+			robot_cache_usable_memo = std::filesystem::exists(robot_cache_path) &&
+			                          ReadRobotCacheMeshDirs(robot_cache_path.string(), stale_reason).has_value();
+		return *robot_cache_usable_memo;
+	};
+
 	std::string default_world_key;
 	std::filesystem::path model_cache_path;
 	if (world_spec == nullptr) {
 		default_world_key = ComputeDefaultWorldModelCacheKey(*robot_key, attach_prefix, base_mode);
 		model_cache_path  = cache_dir / (default_world_key + ".mjb");
-		if (std::filesystem::exists(model_cache_path)) {
+		// A caller that wants the robot entry cannot be served by the compiled model alone.
+		if (std::filesystem::exists(model_cache_path) && (robot_cache_ref == nullptr || robot_cache_usable())) {
 			std::string tmp_path = UniqueCacheHitTempPath(default_world_key);
 			std::filesystem::copy_file(model_cache_path, tmp_path, std::filesystem::copy_options::overwrite_existing);
+			if (robot_cache_ref != nullptr)
+				*robot_cache_ref = { robot_cache_path.string(), compose_options };
 			return tmp_path;
 		}
 	}
 
-	// A usable entry needs its MJCF plus a sidecar whose mesh files all still
-	// exist. Anything else is a cache miss: reconvert and overwrite. A corrupt
-	// MJCF is not treated as a miss; it fails loud in ComposeCachedRobot.
-	std::string stale_reason;
-	const bool robot_cache_usable = std::filesystem::exists(robot_cache_path) &&
-	                                ReadRobotCacheMeshDirs(robot_cache_path.string(), stale_reason).has_value();
-	if (!robot_cache_usable) {
+	if (!robot_cache_usable()) {
 		if (!stale_reason.empty())
 			MJR_WARN_STREAM("[Robot Description Converter][model-cache] reconverting robot, stale entry '"
 			                << robot_cache_path.string() << "': " << stale_reason);
@@ -1580,6 +1598,8 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 		WriteRobotCache(robot_spec.get(), robot.basename_to_dir, robot_cache_path);
 	}
 	std::string tmp_path = ComposeCachedRobot(robot_cache_path.string(), world_spec, compose_options);
+	if (robot_cache_ref != nullptr)
+		*robot_cache_ref = { robot_cache_path.string(), compose_options };
 
 	if (world_spec == nullptr) {
 		// Best-effort: a failure here (disk full, a concurrent writer racing

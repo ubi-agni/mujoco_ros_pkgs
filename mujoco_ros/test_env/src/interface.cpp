@@ -1420,6 +1420,11 @@ void EnvControlBackend::ControlRequestReload()
 	env_.PublishLoadRequest(3, []() {});
 }
 
+void EnvControlBackend::ControlRequestReloadWorld()
+{
+	throw std::logic_error("Reload world is not supported by MujocoEnv");
+}
+
 void EnvControlBackend::ControlRequestShutdown()
 {
 	// Plugin-requested shutdown is Studio-only; MujocoEnv keeps its own shutdown path.

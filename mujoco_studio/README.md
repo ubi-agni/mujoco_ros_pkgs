@@ -96,6 +96,16 @@ Maintainer / author: David P. Leins.
    version script also exports their `mujoco::studio::netui` symbols; those are
    not API.
 
+11. `SpecEditorPlugin::take_model_swap` is polled every update; a plugin that
+   hands over a compiled `.mjb` replaces the live model, which takes over the
+   running qpos/qvel/ctrl/act/time under the same safety check as a SpecEditor
+   compile (`StateMapMismatch`). Nothing is reset, `post_model_loaded` is not
+   called and `post_editor_compile` follows. Embedders use it to swap in a
+   model they composed and compiled outside Studio (Reload world); a throw or
+   an unmappable state keeps the prior model and records a load error;
+   `model_swap_done` reports each decision to the embedder. A swap that
+   installed also becomes what a later Studio reload loads.
+
 ## Install
 
 There is nothing to install by hand. `include(ConfigureStudio)` runs at

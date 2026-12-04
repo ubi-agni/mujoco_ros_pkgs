@@ -100,6 +100,9 @@ int RunStudioServer(const StudioServerOptions &options)
 	const TempFile temp_file{ load.temp_file };
 
 	StudioControlBackend backend(options.eval_mode, options.log_debug);
+	if (load.world_reload.has_value()) {
+		backend.SetWorldReloadSession(*load.world_reload);
+	}
 	// Plugins hold offscreen cameras and come from the factory, so both outlive the Core that owns the plugins.
 	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
 	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());

@@ -206,6 +206,30 @@ TEST(MiddlewareCore, RebindPluginsBumpsPluginGenerationAndDropsCrossGenerationSt
 	EXPECT_EQ(core.ReadyPluginCount(), 0u);
 }
 
+TEST(MiddlewareCore, RequestReloadWorldForwardsToBackend)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+
+	EXPECT_TRUE(core.RequestReloadWorld());
+	EXPECT_EQ(backend.reload_world_requests, 1);
+	EXPECT_EQ(backend.reload_requests, 0) << "stock Reload is a different action";
+	EXPECT_EQ(backend.reset_requests, 0);
+}
+
+TEST(MiddlewareCore, RequestReloadWorldRefusalIsLoggedNotThrown)
+{
+	FakeControlBackend backend;
+	backend.reject_reset_reload = true;
+	MiddlewareCore core(backend);
+
+	bool accepted = true;
+	EXPECT_NO_THROW(accepted = core.RequestReloadWorld());
+	EXPECT_FALSE(accepted);
+	ASSERT_EQ(backend.errors.size(), 1u);
+	EXPECT_NE(backend.errors[0].find("Reload world"), std::string::npos) << backend.errors[0];
+}
+
 TEST(MiddlewareCore, AfterRecompileRebindsPluginsAndReappliesRuntimeOptions)
 {
 	FakeControlBackend backend;

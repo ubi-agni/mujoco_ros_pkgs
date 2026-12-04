@@ -1672,6 +1672,38 @@ TEST_F(DescriptionModelCache, ComposeFailureThroughHelperLeavesRobotEntryUntouch
 	mj_deleteModel(ok);
 }
 
+TEST_F(DescriptionModelCache, RobotCacheRefNamesUsableEntryEvenWhenDefaultWorldModelIsCached)
+{
+	const std::string urdf = WriteChainUrdf("robot_ref");
+
+	// Default world: the compiled model is cached next to the robot entry.
+	LoadAndRemoveMjb(mujoco_ros::SaveDescriptionToTempMjb(urdf, "", nullptr, {}, false, "p_"));
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+	fs::remove(*entry);
+	fs::remove(SidecarOf(*entry));
+
+	// Without a ref the compiled default-world model still serves the load.
+	LoadAndRemoveMjb(mujoco_ros::SaveDescriptionToTempMjb(urdf, "", nullptr, {}, false, "p_"));
+	EXPECT_FALSE(fs::exists(*entry)) << "a fast-path hit does not need the robot entry";
+
+	// A caller that will recompose later needs the robot entry itself.
+	mujoco_ros::RobotCacheRef ref;
+	mjModel *model = LoadAndRemoveMjb(mujoco_ros::SaveDescriptionToTempMjb(urdf, "", nullptr, {}, false, "p_",
+	                                                                       mujoco_ros::BaseMode::kFixed, nullptr, &ref));
+	ASSERT_NE(model, nullptr);
+	EXPECT_EQ(ref.path, entry->string());
+	EXPECT_TRUE(fs::exists(ref.path)) << "the entry is rewritten when the fast path would have hidden its absence";
+	EXPECT_EQ(ref.compose_options.prefix, "p_");
+
+	mjModel *again = LoadAndRemoveMjb(mujoco_ros::ComposeRobotCacheIntoWorldFile(ref.path, "", ref.compose_options));
+	ASSERT_NE(again, nullptr);
+	EXPECT_EQ(again->nbody, model->nbody);
+	EXPECT_NE(mj_name2id(again, mjOBJ_BODY, "p_link_1"), -1);
+	mj_deleteModel(again);
+	mj_deleteModel(model);
+}
+
 TEST_F(DescriptionModelCache, ComposeHelperAttachesCachedRobotIntoWorldFileOrDefaultWorld)
 {
 	const std::string urdf = WriteChainUrdf("compose_helper");

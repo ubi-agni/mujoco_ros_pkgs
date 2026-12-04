@@ -874,6 +874,17 @@ static std::string StateMapMismatch(const mjModel &prev, const mjModel &next)
 	return {};
 }
 
+// Carries the running dynamics onto `next_data`, whose model passed StateMapMismatch against the one it replaces.
+static void CopyRunningState(const mjModel &next_model, const mjData &old_data, mjData &next_data)
+{
+	next_data.time = old_data.time;
+	mju_copy(next_data.qpos, old_data.qpos, next_model.nq);
+	mju_copy(next_data.qvel, old_data.qvel, next_model.nv);
+	mju_copy(next_data.ctrl, old_data.ctrl, next_model.nu);
+	mju_copy(next_data.act, old_data.act, next_model.na);
+	mj_forward(&next_model, &next_data);
+}
+
 bool App::BuildModel(const BuildModelInfo &info)
 {
 	if (std::holds_alternative<RecompileFromSpec>(info)) {
@@ -910,20 +921,50 @@ bool App::BuildModel(const BuildModelInfo &info)
 			return false;
 		}
 		if (has_model() && has_data()) {
-			const mjModel *new_m = tmp_holder->model();
-			const mjData *old_d  = data();
-			mjData *new_d        = tmp_holder->data();
-			new_d->time          = old_d->time;
-			mju_copy(new_d->qpos, old_d->qpos, new_m->nq);
-			mju_copy(new_d->qvel, old_d->qvel, new_m->nv);
-			mju_copy(new_d->ctrl, old_d->ctrl, new_m->nu);
-			mju_copy(new_d->act, old_d->act, new_m->na);
-			mj_forward(tmp_holder->model(), new_d);
+			CopyRunningState(*tmp_holder->model(), *data(), *tmp_holder->data());
 		}
 		model_holder_ = std::move(tmp_holder);
 		// Warnings are shown but do not pause (unlike a load): an in-place compile must not stop a running sim.
 		load_error_ = model_holder_->warning();
 		RefreshAfterModelSwap(saved_key);
+		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+			if (plugin->post_editor_compile) {
+				plugin->post_editor_compile(plugin, spec(), model(), data());
+			}
+		});
+	} else if (std::holds_alternative<SwapModelKeepingState>(info)) {
+		// Same contract as the SpecEditor compile, for a model compiled outside of Studio (Reload world).
+		if (!has_model() || !has_data()) {
+			RecordLoadError("Model swap: no running state to carry over; prior model kept");
+			return false;
+		}
+		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
+		auto tmp_holder =
+		    ModelHolder::FromBuffer(std::get<SwapModelKeepingState>(info).buffer, "application/mjb", "", &vfs_);
+		if (!tmp_holder->ok()) {
+			RecordLoadError("Model swap: the new model did not load (" + std::string(tmp_holder->error()) +
+			                "); prior model kept");
+			return false;
+		}
+		const std::string mismatch = StateMapMismatch(*model(), *tmp_holder->model());
+		if (!mismatch.empty()) {
+			RecordLoadError("Model swap: the running state cannot be carried over (" + mismatch + "); prior model kept.");
+			return false;
+		}
+		CopyRunningState(*tmp_holder->model(), *data(), *tmp_holder->data());
+		model_holder_ = std::move(tmp_holder);
+		load_error_   = model_holder_->warning();
+		RefreshAfterModelSwap(saved_key);
+		// A later Studio reload loads what is running now, not the model the session started with.
+		const auto &swapped = std::get<SwapModelKeepingState>(info).buffer;
+		last_buffer_.assign(swapped.begin(), swapped.end());
+		last_content_type_ = "application/mjb";
+		// The swapped model has no spec to edit, like a model loaded from .mjb.
+		if (spec()) {
+			spec_editor_.Reset(*spec());
+		} else {
+			spec_editor_.Reset();
+		}
 		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 			if (plugin->post_editor_compile) {
 				plugin->post_editor_compile(plugin, spec(), model(), data());
@@ -1122,6 +1163,32 @@ void App::ProcessPendingLoads()
 	if (TakeIfAllowed(may_mutate_, recompile_spec_)) {
 		BuildModel(RecompileFromSpec{});
 	}
+
+	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+		if (!plugin->take_model_swap) {
+			return;
+		}
+		const auto done = [&](const char *error) {
+			if (plugin->model_swap_done) {
+				plugin->model_swap_done(plugin, error);
+			}
+		};
+		std::vector<std::byte> mjb;
+		try {
+			if (!plugin->take_model_swap(plugin, &mjb)) {
+				return;
+			}
+		} catch (const std::exception &e) {
+			RecordLoadError(std::string("Model swap aborted, prior model kept: ") + e.what());
+			done(load_error_.c_str());
+			return;
+		}
+		if (BuildModel(SwapModelKeepingState{ mjb })) {
+			done(nullptr);
+		} else {
+			done(load_error_.c_str());
+		}
+	});
 
 	// Allow plugins to edit the spec as well.
 	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {

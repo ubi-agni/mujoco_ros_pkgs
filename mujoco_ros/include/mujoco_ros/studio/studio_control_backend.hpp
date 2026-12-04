@@ -2,14 +2,17 @@
 
 #include <mujoco_ros/middleware/detail/i_control_backend.hpp>
 #include <mujoco_ros/simulation_control_state.hpp>
+#include <mujoco_ros/studio/initial_load.hpp>
 
 #include <atomic>
 #include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace mujoco::studio {
 class SimControl;
@@ -27,6 +30,11 @@ namespace mujoco_ros::studio {
  * runs no physics update in time (the abandoned work is never run later).
  *
  * Model reset, reload and string loads are not available on the Studio host yet and throw std::logic_error.
+ * Reload world is: it composes the session's cached robot into the re-parsed world on the calling thread (a failure
+ * throws there and nothing changes), hands the compiled model to the physics thread, which installs it while keeping
+ * the running dynamics (TakeWorldSwap / FinishWorldSwap, driven by the adapter), and returns only once Studio decided.
+ * A refusal throws std::runtime_error with the prior model kept. It rebuilds exactly world + session robot: plugin
+ * attachments and SpecEditor additions are not carried, nor mocap poses or userdata.
  */
 class StudioControlBackend : public middleware::IControlBackend
 {
@@ -52,6 +60,14 @@ public:
 	void SetRecompileSpec(mjSpec *spec);
 	/// After LaunchStudio returned: fails queued and future requests loudly.
 	void Close();
+	/// Before Studio starts: the world and robot Reload world rebuilds from.
+	void SetWorldReloadSession(WorldReloadSession session);
+	/// Physics lock held: moves the compiled model a Reload world composed into `mjb`; false when none is waiting.
+	/// The swap then counts as in flight until FinishWorldSwap.
+	bool TakeWorldSwap(std::vector<std::byte> &mjb);
+	/// Physics lock held: Studio decided the swap taken last; `error` is nullptr when the model is installed,
+	/// otherwise why the prior model was kept. Wakes the Reload world caller.
+	void FinishWorldSwap(const char *error);
 
 	// --- Embedding process side (StudioServerHandle) ---
 	/// Off-thread: Studio speed as a fraction of real time, snapped to Studio's GUI presets. Throws
@@ -97,6 +113,7 @@ public:
 
 	void ControlRequestReset() override;
 	void ControlRequestReload() override;
+	void ControlRequestReloadWorld() override;
 	void ControlRequestShutdown() override;
 	/// True once Core asked for shutdown; the Studio host polls it as a quit request.
 	bool ShutdownRequested() const { return control_state_.IsShutdownRequested(); }
@@ -135,6 +152,13 @@ private:
 	std::mutex queue_mutex_;
 	std::deque<Request> queue_;
 	bool closed_ = false;
+
+	std::mutex world_reload_mutex_;
+	std::optional<WorldReloadSession> world_reload_session_;
+	struct WorldSwap;
+	// Staged by the caller, taken by the physics thread; both guarded by world_reload_mutex_.
+	std::shared_ptr<WorldSwap> pending_world_swap_;
+	std::shared_ptr<WorldSwap> in_flight_world_swap_;
 
 	// Physics lock held.
 	std::optional<bool> port_paused_;

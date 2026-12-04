@@ -36,7 +36,7 @@ std::string FilePath(const DescriptionSource &source, const char *what)
 InitialLoad ResolveInitialLoad(const std::string &modelfile, const std::optional<DescriptionBundle> &bundle)
 {
 	if (!bundle.has_value()) {
-		return { modelfile, "" };
+		return { modelfile, "", std::nullopt };
 	}
 
 	const std::string urdf = FilePath(bundle->urdf, "URDF");
