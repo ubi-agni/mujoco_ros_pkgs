@@ -672,12 +672,27 @@ elseif(ROS_VERSION EQUAL 2)
   ament_add_gtest(initial_load_test studio/initial_load_test.cpp TIMEOUT 60)
 endif()
 if(TARGET initial_load_test)
-  target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp)
+  target_sources(initial_load_test PRIVATE ../src/studio/initial_load.cpp ../src/studio/description_prepare.cpp)
   target_include_directories(initial_load_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
   target_compile_definitions(initial_load_test PRIVATE
     TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   )
   target_link_libraries(initial_load_test ${PROJECT_NAME} project_option)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(description_prepare_test studio/description_prepare_test.cpp TIMEOUT 60)
+  target_link_libraries(description_prepare_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(description_prepare_test studio/description_prepare_test.cpp TIMEOUT 60)
+endif()
+if(TARGET description_prepare_test)
+  target_sources(description_prepare_test PRIVATE ../src/studio/initial_load.cpp ../src/studio/description_prepare.cpp)
+  target_include_directories(description_prepare_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
+  target_compile_definitions(description_prepare_test PRIVATE
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+  )
+  target_link_libraries(description_prepare_test ${PROJECT_NAME} project_option)
 endif()
 
 if(ROS_VERSION EQUAL 1)

@@ -164,6 +164,7 @@ add_library(mujoco_ros_studio_adapter OBJECT
   studio/studio_adapter.cpp
   studio/studio_control_backend.cpp
   studio/initial_load.cpp
+  studio/description_prepare.cpp
   studio/studio_server.cpp
   studio/viewer_registry.cpp
   studio/web/asset_probe.cpp

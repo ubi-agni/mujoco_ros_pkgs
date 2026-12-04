@@ -1,19 +1,26 @@
 #include <mujoco_ros/studio/initial_load.hpp>
 
-#include <mujoco/mujoco.h>
-#include <mujoco_ros/description_converter.hpp>
+#include <mujoco_ros/studio/description_prepare.hpp>
 
-#include <memory>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 namespace mujoco_ros::studio {
 
 namespace {
 
-struct SpecDeleter
+std::string ReadFile(const std::string &path, const char *what)
 {
-	void operator()(mjSpec *spec) const { mj_deleteSpec(spec); }
-};
+	std::ifstream in(path, std::ios::binary);
+	if (!in) {
+		throw std::runtime_error(std::string("Initial load: failed to read ") + what + " '" + path + "'");
+	}
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
 
 std::string FilePath(const DescriptionSource &source, const char *what)
 {
@@ -35,21 +42,14 @@ InitialLoad ResolveInitialLoad(const std::string &modelfile, const std::optional
 	const std::string urdf = FilePath(bundle->urdf, "URDF");
 	const std::string srdf = bundle->srdf.has_value() ? FilePath(*bundle->srdf, "SRDF") : "";
 
-	// nullptr world selects the built-in default_world inside the converter.
-	std::unique_ptr<mjSpec, SpecDeleter> world;
-	if (!modelfile.empty()) {
-		char error[1000] = { 0 };
-		world.reset(mj_parseXML(modelfile.c_str(), nullptr, error, sizeof(error)));
-		if (!world) {
-			throw std::runtime_error("Initial load: failed to parse world '" + modelfile + "': " + error);
-		}
+	ResolvedDescriptionTexts texts;
+	texts.urdf_text = ReadFile(urdf, "URDF");
+	if (!srdf.empty()) {
+		texts.srdf_text = ReadFile(srdf, "SRDF");
 	}
-
-	MeshPrepOptions mesh_options;
-	mesh_options.convert_ascii_stl = bundle->convert_ascii_stl;
-	std::string composed = SaveDescriptionToTempMjb(urdf, srdf, world.get(), mesh_options, bundle->generate_actuators,
-	                                                bundle->attach_prefix, bundle->base_mode);
-	return { composed, composed };
+	const std::filesystem::path urdf_dir = std::filesystem::path(urdf).parent_path();
+	texts.base_dir                       = urdf_dir.empty() ? "." : urdf_dir.string();
+	return ConvertResolvedDescription(modelfile, texts, *bundle);
 }
 
 } // namespace mujoco_ros::studio
