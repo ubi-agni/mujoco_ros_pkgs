@@ -10,6 +10,7 @@
 
 namespace {
 
+using mujoco::studio::ElementDisplayName;
 using mujoco::studio::InitPerturb;
 using mujoco::studio::IsElementInModel;
 using mujoco::studio::IsPerturbSelectionValid;
@@ -35,6 +36,22 @@ mjSpec *ParseSpec(const char *xml)
 		ADD_FAILURE() << err;
 	}
 	return spec;
+}
+
+// Repro: Studio Body Tree used `std::string label = *mjs_getName(el)`, which
+// interprets libmujoco's opaque mjString as std::string and segfaults on named
+// bodies (Explorer click / tree paint).
+TEST(StudioIdBounds, ElementDisplayNameReadsNamedBodyWithoutCrash)
+{
+	mjSpec *spec = ParseSpec(kOneBody);
+	ASSERT_NE(spec, nullptr);
+	mjsElement *named = mjs_findBody(spec, "a")->element;
+	ASSERT_NE(named, nullptr);
+	EXPECT_EQ(ElementDisplayName(named), "a");
+	mjsElement *world = mjs_findBody(spec, "world")->element;
+	ASSERT_NE(world, nullptr);
+	EXPECT_EQ(ElementDisplayName(world), "world");
+	mj_deleteSpec(spec);
 }
 
 TEST(StudioIdBounds, SpecOnlyElementIsNotInModel)

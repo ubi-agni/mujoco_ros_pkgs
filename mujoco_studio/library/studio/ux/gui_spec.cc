@@ -67,19 +67,32 @@ static int GetElementIndexInSpec(mjsElement *element)
 // Returns a name for the element; either the element has a name, or we
 // construct a unique name from the element's id (using mjs_getId) or index
 // (using GetElementIndexInSpec).
-static std::string GetElementName(mjsElement *element)
+//
+// Must use mjs_getString: release libmujoco's mjString is not a C++ std::string
+// at the ABI boundary. `std::string label = *mjs_getName(el)` segfaults on
+// named bodies (Explorer Body Tree click / paint).
+std::string ElementDisplayName(mjsElement *element)
 {
+	if (element == nullptr) {
+		return {};
+	}
 	const mjString *name = mjs_getName(element);
-	std::string label    = *name;
+	const char *cstr     = name != nullptr ? mjs_getString(name) : nullptr;
+	std::string label    = cstr != nullptr ? cstr : "";
 	if (label.empty()) {
 		int id = mjs_getId(element);
 		if (id == -1) {
 			id = GetElementIndexInSpec(element);
 		}
 		const char *type_name = mju_type2Str(element->elemtype);
-		label                 = "(" + std::string(type_name) + " " + std::to_string(id) + ")";
+		label = "(" + std::string(type_name != nullptr ? type_name : "?") + " " + std::to_string(id) + ")";
 	}
 	return label;
+}
+
+static std::string GetElementName(mjsElement *element)
+{
+	return ElementDisplayName(element);
 }
 
 static void AddEditorButtons(mjsElement *element, mjsElement **selected_element, SpecEditor &editor)
@@ -174,6 +187,9 @@ static void ElementListGui(const char *heading, mjtObj type, mjsElement **elemen
 
 static void BodyTreeGuiRecursive(mjsElement **element, mjsBody *body, SpecEditor *editor)
 {
+	if (body == nullptr || body->element == nullptr) {
+		return;
+	}
 	const std::string label = GetElementName(body->element);
 
 	ImGui::PushID(label.c_str());

@@ -15,6 +15,8 @@
 #ifndef MUJOCO_STUDIO_UX_GUI_SPEC_H_
 #define MUJOCO_STUDIO_UX_GUI_SPEC_H_
 
+#include <string>
+
 #include <mujoco/mujoco.h>
 #include "studio/ux/spec_editor.h"
 
@@ -32,6 +34,10 @@ void SpecTreeGui(mjsElement **element, mjSpec *spec, SpecEditor *editor = nullpt
 // updating the editor of any changes on the assumption that `element` was
 // obtained from the editor.
 void ElementSpecGui(mjsElement *element, SpecEditor *editor = nullptr);
+
+// Label for Spec/Explorer tree rows. Uses mjs_getString — never dereference
+// mjString as std::string (release libmujoco keeps an opaque C layout).
+std::string ElementDisplayName(mjsElement *element);
 
 // Returns true when the element has a runtime id that indexes into the arrays
 // of `model`. Spec-only elements (not yet compiled) and elements compiled into
