@@ -198,6 +198,16 @@ mjsElement *ComposeIntoWorld(mjSpec *world_spec, mjSpec *robot_spec, const std::
 // Throws std::runtime_error if the share path or XML parse fails.
 mjSpec *LoadDefaultWorldSpec();
 
+// Loads a robot-only cache entry written by SaveDescriptionToTempMjb (a robot
+// converted from URDF/SRDF, independent of any world), parses `world_mjcf_path`
+// (empty means LoadDefaultWorldSpec()), attaches the robot with
+// ComposeIntoWorld(options), compiles, and saves the result to a new temp .mjb.
+// Caller owns the returned path and must remove it. Throws std::runtime_error
+// on a missing/unreadable cache entry or any world, compose, or compile failure.
+// Never touches the cache entry or any previously compiled model.
+std::string ComposeRobotCacheIntoWorldFile(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                                           const ComposeOptions &options);
+
 // Implementation-detail helper shared by load_model_from_description and
 // MujocoEnv::from_description (mujoco_env.cpp) -- not one of this module's
 // two public interfaces. Converts, composes into a copy of world_spec (or
@@ -206,6 +216,18 @@ mjSpec *LoadDefaultWorldSpec();
 // returned path and is responsible for removing it once done (e.g. via
 // std::remove) -- this function does not clean up after itself. Throws
 // std::runtime_error on any conversion, compose, or compile failure.
+//
+// Model cache: unless `extension_context` is set, the converted robot is
+// cached under /tmp/mujoco_ros_model_cache keyed on URDF/SRDF/mesh content and
+// conversion options only -- never on the world, attach prefix, or base mode.
+// An unchanged robot is therefore not reconverted when only the world changes;
+// every call (cache hit or miss) loads the robot from that entry and composes
+// it into the world through ComposeRobotCacheIntoWorldFile's code path. With
+// no `world_spec`, the compiled default-world model is cached as well. An
+// entry whose mesh list is missing or whose mesh files no longer exist is a
+// miss and is rewritten; a corrupt MJCF throws and is left in place. A
+// non-null `extension_context` disables the cache because handlers write state
+// into it during conversion.
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
                                      const MeshPrepOptions &mesh_options = {});
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,

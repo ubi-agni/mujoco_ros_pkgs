@@ -43,7 +43,12 @@
 #include <fstream>
 #include <algorithm>
 #include <filesystem>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <set>
 #include <sstream>
+#include <vector>
 
 namespace mju = mujoco_ros;
 namespace fs  = std::filesystem;
@@ -641,8 +646,7 @@ TEST_F(DescriptionConverterTest, LoadsNcfgShapedComplianceTagWithoutThrowing)
 	{
 		std::ofstream srdf(srdf_path);
 		srdf << "<robot name=\"two_link_robot\"><extended_params name=\"joint_1\">"
-		     << "<compliance offset=\"0 0 0\" compliance=\"0 0 0 0 0 0\"/>"
-		     << "</extended_params></robot>";
+		     << "<compliance offset=\"0 0 0\" compliance=\"0 0 0 0 0 0\"/>" << "</extended_params></robot>";
 	}
 	mju::ConversionResult result{};
 	ASSERT_NO_THROW(result = mju::ConvertDescription(Resource("two_link_robot.urdf"), srdf_path.string()));
@@ -1102,11 +1106,10 @@ TEST(ModelCache, ChangedUrdfContentAtSamePathProducesUpdatedModel)
 #endif
 
 #ifndef DESCRIPTION_CONVERTER_INTEGRATION_TESTS
-TEST_F(DescriptionConverterTest, CustomWorldSpecRepeatedLoadStillSucceedsWithoutCaching)
+TEST_F(DescriptionConverterTest, CustomWorldSpecRepeatedLoadStillSucceeds)
 {
-	// world_spec != nullptr carries state a content hash can't see -- the cache
-	// must stay disabled for this path (fall back to always recompiling) rather
-	// than risk serving a wrong cached model.
+	// A caller-supplied world_spec is never cached (only the robot is), so every
+	// load must recompose into the world it is given.
 	auto [model1, data1] = LoadWithBaseMode(Resource("two_link_robot.urdf"), mju::BaseMode::kFixed);
 	ASSERT_NE(model1, nullptr);
 	const int nbody1 = model1->nbody;
@@ -1189,6 +1192,538 @@ TEST(ModelCache, RepeatedLoadIsMeaningfullyFasterThanARealMiss)
 	const auto hit_ms  = std::chrono::duration<double, std::milli>(t3 - t2).count();
 	EXPECT_LT(hit_ms, miss_ms * 0.5) << "cache hit (" << hit_ms << " ms) should be well under half of a real miss ("
 	                                 << miss_ms << " ms)";
+}
+
+namespace {
+const fs::path kRobotCacheDir = "/tmp/mujoco_ros_model_cache";
+
+std::string ReadWholeFile(const fs::path &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	std::ostringstream contents;
+	contents << in.rdbuf();
+	return contents.str();
+}
+
+// The cache directory is shared with other test binaries that may run in
+// parallel, so tests never assert on its overall contents. Each test's robot
+// carries a unique model name; its cache entry is the .xml that names it.
+std::optional<fs::path> FindRobotCacheEntry(const std::string &model_name)
+{
+	if (!fs::exists(kRobotCacheDir))
+		return std::nullopt;
+	const std::string marker = "model=\"" + model_name + "\"";
+	for (const auto &entry : fs::directory_iterator(kRobotCacheDir))
+		if (entry.path().extension() == ".xml" && ReadWholeFile(entry.path()).find(marker) != std::string::npos)
+			return entry.path();
+	return std::nullopt;
+}
+
+fs::path SidecarOf(const fs::path &robot_cache_entry)
+{
+	return robot_cache_entry.string() + ".meshes";
+}
+
+mjSpec *ParseWorldWithGeom(const std::string &geom_name)
+{
+	const std::string xml = "<mujoco><worldbody><frame name=\"spawn_frame\"/>"
+	                        "<geom name=\"" +
+	                        geom_name + "\" type=\"sphere\" size=\"0.1\" pos=\"2 0 0\"/></worldbody></mujoco>";
+	char error[1000] = { 0 };
+	mjSpec *world    = mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error));
+	if (world == nullptr)
+		throw std::runtime_error(error);
+	return world;
+}
+
+mjModel *LoadAndRemoveMjb(const std::string &path)
+{
+	mjModel *model = mj_loadModel(path.c_str(), nullptr);
+	fs::remove(path);
+	return model;
+}
+
+// Goes through SaveDescriptionToTempMjb (the production load path) with a
+// caller-supplied world, so the robot-only cache is exercised.
+mjModel *LoadCached(const std::string &urdf, const std::string &geom_name = "geom_a", const std::string &srdf = "",
+                    const mujoco_ros::MeshPrepOptions &mesh_options = {}, bool generate_actuators = false,
+                    const std::string &attach_prefix = "",
+                    mujoco_ros::BaseMode base_mode   = mujoco_ros::BaseMode::kFixed)
+{
+	mjSpec *world = ParseWorldWithGeom(geom_name);
+	std::string path;
+	try {
+		path = mujoco_ros::SaveDescriptionToTempMjb(urdf, srdf, world, mesh_options, generate_actuators, attach_prefix,
+		                                            base_mode, nullptr);
+	} catch (...) {
+		mj_deleteSpec(world);
+		throw;
+	}
+	mj_deleteSpec(world);
+	return LoadAndRemoveMjb(path);
+}
+
+int CountFreeJoints(const mjModel *model, const std::string &body_name)
+{
+	const int body_id = mj_name2id(model, mjOBJ_BODY, body_name.c_str());
+	int count         = 0;
+	for (int j = 0; j < model->njnt; ++j)
+		if (model->jnt_bodyid[j] == body_id && model->jnt_type[j] == mjJNT_FREE)
+			++count;
+	return count;
+}
+
+template <typename T>
+void ExpectArraysNear(const char *what, const T *expected, const T *actual, int count, double tolerance)
+{
+	for (int i = 0; i < count; ++i)
+		EXPECT_NEAR(static_cast<double>(expected[i]), static_cast<double>(actual[i]), tolerance)
+		    << what << "[" << i << "]";
+}
+} // namespace
+
+class DescriptionModelCache : public ::testing::Test
+{
+protected:
+	// Unique per run and per call, so a robot's content (and cache key) is
+	// always new and its entry can be found by name.
+	std::string UniqueName(const std::string &stem)
+	{
+		static int counter = 0;
+		const auto salt    = std::chrono::system_clock::now().time_since_epoch().count();
+		std::string name   = stem + "_" + std::to_string(salt) + "_" + std::to_string(counter++);
+		names_.push_back(name);
+		return name;
+	}
+
+	fs::path Dir()
+	{
+		const auto dir = fs::temp_directory_path() / "description_model_cache_test";
+		fs::create_directories(dir);
+		return dir;
+	}
+
+	std::string WriteUrdf(const std::string &name, const std::string &content)
+	{
+		const auto path = Dir() / (name + ".urdf");
+		std::ofstream(path) << content;
+		return path.string();
+	}
+
+	std::string WriteChainUrdf(const std::string &stem)
+	{
+		const std::string name = UniqueName(stem);
+		return WriteUrdf(name, BuildChainUrdf(name, 2, 10.0));
+	}
+
+	// Copies the mesh_robot fixture tree to `dest` under a unique robot name.
+	std::string CopyMeshRobot(const fs::path &dest, const std::string &name)
+	{
+		fs::remove_all(dest);
+		fs::copy(fs::path(TEST_RESOURCES_DIR) / "mesh_robot", dest, fs::copy_options::recursive);
+		std::string urdf       = ReadWholeFile(dest / "mesh_robot.urdf");
+		const std::string from = "name=\"mesh_robot\"";
+		urdf.replace(urdf.find(from), from.size(), "name=\"" + name + "\"");
+		std::ofstream(dest / "mesh_robot.urdf") << urdf;
+		return (dest / "mesh_robot.urdf").string();
+	}
+
+	void TearDown() override
+	{
+		for (const auto &name : names_) {
+			if (const auto entry = FindRobotCacheEntry(name)) {
+				std::error_code ec;
+				fs::remove(*entry, ec);
+				fs::remove(SidecarOf(*entry), ec);
+			}
+		}
+	}
+
+	std::vector<std::string> names_;
+};
+
+TEST_F(DescriptionModelCache, KeyExistsWhenWorldSpecProvidedWithoutExtensionContext)
+{
+	const std::string urdf = WriteChainUrdf("key_with_world");
+	mjModel *model         = LoadCached(urdf);
+	ASSERT_NE(model, nullptr);
+	mj_deleteModel(model);
+
+	EXPECT_TRUE(FindRobotCacheEntry(names_.back())) << "a caller-supplied world must not disable the robot cache";
+}
+
+TEST_F(DescriptionModelCache, HitSkipsConvertWhenWorldChangesButRobotInputsUnchanged)
+{
+	const std::string urdf = WriteChainUrdf("hit_new_world");
+
+	mjSpec *world_a  = ParseWorldWithGeom("geom_a");
+	mjModel *model_a = LoadAndRemoveMjb(mujoco_ros::SaveDescriptionToTempMjb(urdf, "", world_a, {}, false, "", nullptr));
+	// The caller's world must be composed into a copy, never mutated.
+	mjModel *world_a_model = mj_compile(world_a, nullptr);
+	EXPECT_NE(world_a_model, nullptr) << "caller world must stay compilable after a load";
+	EXPECT_EQ(mjs_findBody(world_a, "link_0"), nullptr);
+	mj_deleteModel(world_a_model);
+	mj_deleteSpec(world_a);
+	ASSERT_NE(model_a, nullptr);
+
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+	const auto mtime = fs::last_write_time(*entry);
+
+	mjModel *model_b = LoadCached(urdf, "geom_b");
+	ASSERT_NE(model_b, nullptr);
+
+	// A convert on the second load would rewrite the robot cache entry.
+	EXPECT_EQ(fs::last_write_time(*entry), mtime) << "robot was reconverted although only the world changed";
+
+	EXPECT_NE(mj_name2id(model_a, mjOBJ_GEOM, "geom_a"), -1);
+	EXPECT_EQ(mj_name2id(model_a, mjOBJ_GEOM, "geom_b"), -1);
+	EXPECT_NE(mj_name2id(model_b, mjOBJ_GEOM, "geom_b"), -1);
+	EXPECT_EQ(mj_name2id(model_b, mjOBJ_GEOM, "geom_a"), -1);
+	EXPECT_NE(mj_name2id(model_a, mjOBJ_BODY, "link_1"), -1);
+	EXPECT_EQ(model_b->nbody, model_a->nbody) << "robot must be identical regardless of the world it was attached to";
+	EXPECT_EQ(model_b->njnt, model_a->njnt);
+
+	mj_deleteModel(model_a);
+	mj_deleteModel(model_b);
+}
+
+TEST_F(DescriptionModelCache, ExtensionContextStillDisablesCache)
+{
+	const std::string urdf = WriteChainUrdf("ext_context");
+
+	mjSpec *world = ParseWorldWithGeom("geom_a");
+	mujoco_ros::ConverterExtensionContext context;
+	mjModel *model = LoadAndRemoveMjb(mujoco_ros::SaveDescriptionToTempMjb(urdf, "", world, {}, false, "", &context));
+	mj_deleteSpec(world);
+	ASSERT_NE(model, nullptr);
+	mj_deleteModel(model);
+
+	EXPECT_FALSE(FindRobotCacheEntry(names_.back()));
+}
+
+TEST_F(DescriptionModelCache, AttachPrefixAndBaseModeReuseTheSameRobotEntry)
+{
+	// The fixture's root link has mass, which a free base joint requires.
+	const std::string name = UniqueName("prefix_and_base_mode");
+	std::string text       = ReadWholeFile(fs::path(TEST_RESOURCES_DIR) / "unanchored_root_robot.urdf");
+	const std::string from = "name=\"unanchored_root_robot\"";
+	text.replace(text.find(from), from.size(), "name=\"" + name + "\"");
+	const std::string urdf = WriteUrdf(name, text);
+
+	mjModel *first = LoadCached(urdf, "geom_a", "", {}, false, "a_", mujoco_ros::BaseMode::kFixed);
+	ASSERT_NE(first, nullptr);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+	const auto mtime = fs::last_write_time(*entry);
+
+	mjModel *second = LoadCached(urdf, "geom_a", "", {}, false, "b_", mujoco_ros::BaseMode::kFixed);
+	mjModel *third  = LoadCached(urdf, "geom_a", "", {}, false, "c_", mujoco_ros::BaseMode::kFree);
+	ASSERT_NE(second, nullptr);
+	ASSERT_NE(third, nullptr);
+
+	EXPECT_EQ(fs::last_write_time(*entry), mtime) << "prefix/base mode must not force a reconvert";
+
+	EXPECT_NE(mj_name2id(first, mjOBJ_BODY, "a_base_link"), -1);
+	EXPECT_EQ(mj_name2id(first, mjOBJ_BODY, "b_base_link"), -1);
+	EXPECT_NE(mj_name2id(second, mjOBJ_BODY, "b_base_link"), -1);
+	EXPECT_EQ(mj_name2id(second, mjOBJ_BODY, "a_base_link"), -1);
+	EXPECT_EQ(CountFreeJoints(first, "a_base_link"), 0);
+	EXPECT_EQ(CountFreeJoints(second, "b_base_link"), 0);
+	EXPECT_EQ(CountFreeJoints(third, "c_base_link"), 1);
+
+	mj_deleteModel(first);
+	mj_deleteModel(second);
+	mj_deleteModel(third);
+}
+
+TEST_F(DescriptionModelCache, CachedRobotKeepsMeshesTexturesAndMaterialsOfDirectConversion)
+{
+	const fs::path root = fs::temp_directory_path() / "description_model_cache_glb";
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "textured_tri.glb",
+	              root / "meshes" / "visual" / "textured_tri.glb", fs::copy_options::overwrite_existing);
+	const fs::path glb_urdf = root / "textured_glb_robot.urdf";
+	std::ofstream(glb_urdf)
+	    << R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/textured_tri.glb"/></geometry></visual></link></robot>)";
+
+	for (const std::string &urdf :
+	     { std::string(TEST_RESOURCES_DIR) + "/mesh_robot/mesh_robot.urdf", glb_urdf.string() }) {
+		auto direct       = mujoco_ros::ConvertDescription(urdf, "");
+		mjModel *expected = mujoco_ros::CompileWithMeshVfs(direct.spec, direct.basename_to_dir);
+		ASSERT_NE(expected, nullptr) << mjs_getError(direct.spec);
+
+		mjModel *cached = LoadCached(urdf);
+		ASSERT_NE(cached, nullptr) << urdf;
+
+		EXPECT_EQ(cached->nmesh, expected->nmesh) << urdf;
+		EXPECT_EQ(cached->ntex, expected->ntex) << urdf;
+		EXPECT_EQ(cached->nmat, expected->nmat) << urdf;
+		EXPECT_EQ(cached->njnt, expected->njnt) << urdf;
+		EXPECT_EQ(cached->ngeom, expected->ngeom + 1) << urdf << " (+1 for the world's own geom)";
+
+		mj_deleteModel(cached);
+		mj_deleteModel(expected);
+		mj_deleteSpec(direct.spec);
+	}
+}
+
+TEST_F(DescriptionModelCache, CachedRobotKeepsDynamicsAndActuatorsOfDirectConversion)
+{
+	const std::string name = UniqueName("dynamics_fidelity");
+	// Values with many significant digits so a lossy MJCF round-trip shows up.
+	const std::string urdf = WriteUrdf(name, "<robot name=\"" + name + R"(">
+  <link name="base_link"/>
+  <link name="link_1">
+    <inertial>
+      <origin xyz="0.0123456789 0.0234567891 0.0345678912"/>
+      <mass value="1.2345678901234"/>
+      <inertia ixx="0.0123456789" ixy="0.0011223344" ixz="0.0007665544" iyy="0.0234567891" iyz="0.0003445566" izz="0.0345678912"/>
+    </inertial>
+  </link>
+  <joint name="joint_1" type="revolute">
+    <parent link="base_link"/><child link="link_1"/><axis xyz="0 0 1"/>
+    <limit lower="-1.2345678901" upper="0.7654321098" effort="12.5" velocity="2.5"/>
+    <dynamics damping="0.3217654321" friction="0.0456789012"/>
+  </joint>
+  <ros2_control name="s" type="system">
+    <joint name="joint_1"><command_interface name="position"/></joint>
+  </ros2_control>
+</robot>)");
+	const std::string srdf = std::string(TEST_RESOURCES_DIR) + "/srdf_extended_params_actuator_override.srdf";
+
+	auto direct       = mujoco_ros::ConvertDescription(urdf, srdf, {}, true);
+	mjModel *expected = mujoco_ros::CompileWithMeshVfs(direct.spec, direct.basename_to_dir);
+	ASSERT_NE(expected, nullptr) << mjs_getError(direct.spec);
+	mjModel *cached = LoadCached(urdf, "geom_a", srdf, {}, true);
+	ASSERT_NE(cached, nullptr);
+
+	// The minimal world adds no bodies/joints/dofs/actuators, so indices line up.
+	ASSERT_EQ(cached->nbody, expected->nbody);
+	ASSERT_EQ(cached->njnt, expected->njnt);
+	ASSERT_EQ(cached->nv, expected->nv);
+	ASSERT_EQ(cached->nu, expected->nu);
+	ASSERT_GE(expected->nu, 1) << "generate_actuators=true must produce an actuator, or this test proves nothing";
+
+	constexpr double kTol = 1e-12;
+	ExpectArraysNear("body_mass", expected->body_mass, cached->body_mass, expected->nbody, kTol);
+	ExpectArraysNear("body_inertia", expected->body_inertia, cached->body_inertia, 3 * expected->nbody, kTol);
+	ExpectArraysNear("body_ipos", expected->body_ipos, cached->body_ipos, 3 * expected->nbody, kTol);
+	ExpectArraysNear("jnt_range", expected->jnt_range, cached->jnt_range, 2 * expected->njnt, kTol);
+	EXPECT_EQ(0, std::memcmp(expected->jnt_limited, cached->jnt_limited, expected->njnt));
+	ExpectArraysNear("dof_damping", expected->dof_damping, cached->dof_damping, expected->nv, kTol);
+	ExpectArraysNear("dof_frictionloss", expected->dof_frictionloss, cached->dof_frictionloss, expected->nv, kTol);
+	ExpectArraysNear("dof_armature", expected->dof_armature, cached->dof_armature, expected->nv, kTol);
+	ExpectArraysNear("actuator_gainprm", expected->actuator_gainprm, cached->actuator_gainprm, mjNGAIN * expected->nu,
+	                 kTol);
+	ExpectArraysNear("actuator_biasprm", expected->actuator_biasprm, cached->actuator_biasprm, mjNBIAS * expected->nu,
+	                 kTol);
+	ExpectArraysNear("actuator_gear", expected->actuator_gear, cached->actuator_gear, 6 * expected->nu, kTol);
+	ExpectArraysNear("actuator_ctrlrange", expected->actuator_ctrlrange, cached->actuator_ctrlrange, 2 * expected->nu,
+	                 kTol);
+	ExpectArraysNear("actuator_forcerange", expected->actuator_forcerange, cached->actuator_forcerange, 2 * expected->nu,
+	                 kTol);
+	EXPECT_EQ(0, std::memcmp(expected->actuator_ctrllimited, cached->actuator_ctrllimited, expected->nu));
+	EXPECT_EQ(0, std::memcmp(expected->actuator_forcelimited, cached->actuator_forcelimited, expected->nu));
+	EXPECT_EQ(0, std::memcmp(expected->actuator_trnid, cached->actuator_trnid, 2 * expected->nu * sizeof(int)));
+
+	mj_deleteModel(cached);
+	mj_deleteModel(expected);
+	mj_deleteSpec(direct.spec);
+}
+
+TEST_F(DescriptionModelCache, MissingSidecarIsTreatedAsMissAndRewritten)
+{
+	const std::string urdf = WriteChainUrdf("missing_sidecar");
+	mjModel *first         = LoadCached(urdf);
+	ASSERT_NE(first, nullptr);
+	mj_deleteModel(first);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+
+	fs::remove(SidecarOf(*entry));
+	mjModel *healed = LoadCached(urdf);
+	ASSERT_NE(healed, nullptr) << "a lost sidecar must reconvert, not fail forever";
+	mj_deleteModel(healed);
+	EXPECT_TRUE(fs::exists(SidecarOf(*entry))) << "the entry must be rewritten";
+
+	const auto mtime = fs::last_write_time(*entry);
+	mjModel *hit     = LoadCached(urdf);
+	ASSERT_NE(hit, nullptr);
+	mj_deleteModel(hit);
+	EXPECT_EQ(fs::last_write_time(*entry), mtime) << "the healed entry must serve the next load as a hit";
+}
+
+TEST_F(DescriptionModelCache, DanglingMeshDirectoryIsTreatedAsMissAndRewritten)
+{
+	const std::string name   = UniqueName("moved_checkout");
+	const fs::path dir_a     = Dir() / "checkout_a";
+	const fs::path dir_b     = Dir() / "checkout_b";
+	const std::string urdf_a = CopyMeshRobot(dir_a, name);
+	const std::string urdf_b = CopyMeshRobot(dir_b, name);
+
+	mjModel *first = LoadCached(urdf_a);
+	ASSERT_NE(first, nullptr);
+	mj_deleteModel(first);
+	const auto entry = FindRobotCacheEntry(name);
+	ASSERT_TRUE(entry);
+	ASSERT_NE(ReadWholeFile(SidecarOf(*entry)).find(dir_a.string()), std::string::npos)
+	    << "entry should point at the first checkout";
+
+	// Same robot content from another location: same key, but the entry's mesh
+	// directories are about to disappear.
+	fs::remove_all(dir_a);
+	mjModel *second = LoadCached(urdf_b);
+	ASSERT_NE(second, nullptr) << "a dangling mesh directory must reconvert, not fail forever";
+	EXPECT_GE(second->nmesh, 2);
+	mj_deleteModel(second);
+
+	const std::string sidecar = ReadWholeFile(SidecarOf(*entry));
+	EXPECT_NE(sidecar.find(dir_b.string()), std::string::npos);
+	EXPECT_EQ(sidecar.find(dir_a.string()), std::string::npos);
+	fs::remove_all(dir_b);
+}
+
+TEST_F(DescriptionModelCache, AsciiStlConvertedMeshesSurviveACacheHit)
+{
+	const std::string name = UniqueName("ascii_stl");
+	const fs::path dir     = Dir() / "ascii_stl_robot";
+	fs::remove_all(dir);
+	fs::create_directories(dir / "meshes" / "visual");
+	// A closed tetrahedron so MuJoCo accepts it as a mesh.
+	std::ofstream(dir / "meshes" / "visual" / "tetra.stl")
+	    << "solid t\n"
+	       "facet normal 0 0 -1\nouter loop\nvertex 0 0 0\nvertex 0 1 0\nvertex 1 0 0\nendloop\nendfacet\n"
+	       "facet normal 0 -1 0\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 0 1\nendloop\nendfacet\n"
+	       "facet normal -1 0 0\nouter loop\nvertex 0 0 0\nvertex 0 0 1\nvertex 0 1 0\nendloop\nendfacet\n"
+	       "facet normal 1 1 1\nouter loop\nvertex 1 0 0\nvertex 0 1 0\nvertex 0 0 1\nendloop\nendfacet\n"
+	       "endsolid t\n";
+	const std::string urdf = WriteUrdf(
+	    name,
+	    "<robot name=\"" + name +
+	        R"("><link name="base_link"><inertial><mass value="1"/><inertia ixx=".01" ixy="0" ixz="0" iyy=".01" iyz="0" izz=".01"/></inertial><visual><geometry><mesh filename=")" +
+	        (dir / "meshes" / "visual" / "tetra.stl").string() + R"("/></geometry></visual></link></robot>)");
+
+	mujoco_ros::MeshPrepOptions options;
+	options.convert_ascii_stl = true;
+
+	mjModel *miss = LoadCached(urdf, "geom_a", "", options);
+	ASSERT_NE(miss, nullptr);
+	const auto entry = FindRobotCacheEntry(name);
+	ASSERT_TRUE(entry);
+	const auto mtime = fs::last_write_time(*entry);
+
+	mjModel *hit = LoadCached(urdf, "geom_a", "", options);
+	ASSERT_NE(hit, nullptr);
+	EXPECT_EQ(fs::last_write_time(*entry), mtime) << "second load should have been a cache hit";
+	EXPECT_EQ(hit->nmesh, miss->nmesh);
+	EXPECT_GE(hit->nmesh, 1);
+
+	mj_deleteModel(miss);
+	mj_deleteModel(hit);
+	fs::remove_all(dir);
+}
+
+TEST_F(DescriptionModelCache, CorruptRobotMjcfFailsLoudAndIsNotRewritten)
+{
+	const std::string urdf = WriteChainUrdf("corrupt_xml");
+	mjModel *first         = LoadCached(urdf);
+	ASSERT_NE(first, nullptr);
+	mj_deleteModel(first);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+
+	std::ofstream(*entry, std::ios::trunc) << "<mujoco model=\"" << names_.back() << "\"><worldbody><body name=";
+	const std::string corrupt = ReadWholeFile(*entry);
+
+	EXPECT_THROW(LoadCached(urdf), std::runtime_error);
+	EXPECT_EQ(ReadWholeFile(*entry), corrupt) << "a corrupt entry must not be silently replaced";
+}
+
+TEST_F(DescriptionModelCache, ComposeFailureThroughHelperLeavesRobotEntryUntouched)
+{
+	const std::string urdf = WriteChainUrdf("compose_failure");
+	mjModel *first         = LoadCached(urdf);
+	ASSERT_NE(first, nullptr);
+	mj_deleteModel(first);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+	const auto mtime   = fs::last_write_time(*entry);
+	const auto content = ReadWholeFile(*entry);
+
+	// The world already owns the robot's root body name, so an unprefixed attach collides.
+	const auto world_file = Dir() / "world_collision.xml";
+	std::ofstream(world_file) << "<mujoco><worldbody><frame name=\"spawn_frame\"/>"
+	                             "<body name=\"link_0\"><geom type=\"sphere\" "
+	                             "size=\"0.1\"/></body></worldbody></mujoco>";
+
+	EXPECT_THROW(mujoco_ros::ComposeRobotCacheIntoWorldFile(entry->string(), world_file.string(), {}),
+	             std::runtime_error);
+	EXPECT_EQ(fs::last_write_time(*entry), mtime);
+	EXPECT_EQ(ReadWholeFile(*entry), content);
+
+	// The entry still composes fine into a world without the collision.
+	mju::ComposeOptions prefixed;
+	prefixed.prefix = "p_";
+	mjModel *ok =
+	    LoadAndRemoveMjb(mujoco_ros::ComposeRobotCacheIntoWorldFile(entry->string(), world_file.string(), prefixed));
+	ASSERT_NE(ok, nullptr);
+	EXPECT_NE(mj_name2id(ok, mjOBJ_BODY, "p_link_1"), -1);
+	mj_deleteModel(ok);
+}
+
+TEST_F(DescriptionModelCache, ComposeHelperAttachesCachedRobotIntoWorldFileOrDefaultWorld)
+{
+	const std::string urdf = WriteChainUrdf("compose_helper");
+	mjModel *seed          = LoadCached(urdf);
+	ASSERT_NE(seed, nullptr);
+	mj_deleteModel(seed);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry) << "expected one robot-only MJCF cache entry";
+
+	const auto world_file = Dir() / "world_c.xml";
+	std::ofstream(world_file) << "<mujoco><worldbody><frame name=\"spawn_frame\"/>"
+	                             "<geom name=\"geom_c\" type=\"sphere\" size=\"0.1\"/></worldbody></mujoco>";
+
+	mjModel *with_world =
+	    LoadAndRemoveMjb(mujoco_ros::ComposeRobotCacheIntoWorldFile(entry->string(), world_file.string(), {}));
+	ASSERT_NE(with_world, nullptr);
+	EXPECT_NE(mj_name2id(with_world, mjOBJ_GEOM, "geom_c"), -1);
+	EXPECT_NE(mj_name2id(with_world, mjOBJ_BODY, "link_1"), -1);
+	mj_deleteModel(with_world);
+
+	mjModel *with_default = LoadAndRemoveMjb(mujoco_ros::ComposeRobotCacheIntoWorldFile(entry->string(), "", {}));
+	ASSERT_NE(with_default, nullptr);
+	EXPECT_NE(mj_name2id(with_default, mjOBJ_GEOM, "ground_plane"), -1);
+	EXPECT_NE(mj_name2id(with_default, mjOBJ_BODY, "link_1"), -1);
+	mj_deleteModel(with_default);
+
+	EXPECT_THROW(mujoco_ros::ComposeRobotCacheIntoWorldFile((entry->parent_path() / "missing.xml").string(),
+	                                                        world_file.string(), {}),
+	             std::runtime_error);
+}
+
+TEST_F(DescriptionModelCache, RepeatedComposesWhileHoldingFirstPathNeverShareATempFile)
+{
+	const std::string urdf = WriteChainUrdf("compose_unique_path");
+	mjModel *seed          = LoadCached(urdf);
+	ASSERT_NE(seed, nullptr);
+	mj_deleteModel(seed);
+	const auto entry = FindRobotCacheEntry(names_.back());
+	ASSERT_TRUE(entry);
+
+	// A compiled model freed between composes may be reallocated at the same address,
+	// so the temp name must not be derived from it.
+	std::set<std::string> paths;
+	constexpr int kComposes = 8;
+	for (int i = 0; i < kComposes; ++i) {
+		const std::string path = mujoco_ros::ComposeRobotCacheIntoWorldFile(entry->string(), "", {});
+		EXPECT_TRUE(paths.insert(path).second) << "temp path reused while an earlier one is still held: " << path;
+	}
+	for (const auto &path : paths) {
+		EXPECT_TRUE(fs::exists(path));
+		fs::remove(path);
+	}
 }
 #endif
 

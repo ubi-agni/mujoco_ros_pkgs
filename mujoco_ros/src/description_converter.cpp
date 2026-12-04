@@ -45,6 +45,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <set>
@@ -55,6 +56,7 @@
 #include <mujoco_ros/mesh_uri_prep.hpp>
 #include <mujoco_ros/ros_version.hpp>
 #include <tinyxml2.h>
+#include <unistd.h>
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/package.h>
 #else
@@ -1252,23 +1254,25 @@ std::string HashFileBytesForModelCache(const std::filesystem::path &path)
 	return std::to_string(std::hash<std::string>{}(bytes));
 }
 
-// A compiled model is a deterministic function of the URDF/SRDF text, every
-// referenced mesh file's actual content, the default world file (when no
-// caller-supplied world_spec is used), and every option that steers
-// ConvertDescription/ComposeIntoWorld. Content is hashed, not mtime/size --
+// The cache stores the converted robot alone, not the composed model: a
+// world edit must not force a robot reconversion (the expensive part for a
+// robot with hundreds of meshes). The key is a deterministic function of the
+// URDF/SRDF text, every referenced mesh file's actual content, and the
+// options that steer ConvertDescription. Content is hashed, not mtime/size --
 // these mesh assets are Git LFS tracked and LFS's smudge filter rewrites
 // mtime on every checkout even when content is unchanged.
 //
-// Returns nullopt when a caller-supplied world_spec or extension_context is
-// present: both carry state a content hash can't see, so caching would risk
-// serving a stale model for a different world/extension. The caller must
-// skip the cache entirely in that case.
+// Attach prefix and base mode are not part of the key: ComposeIntoWorld
+// applies both after the robot is loaded back from the cache.
+//
+// Returns nullopt when extension_context is present: handlers write state
+// into it during conversion that a content hash can't see, so serving a
+// cached robot would skip them. The caller must skip the cache entirely.
 std::optional<std::string> ComputeModelCacheKey(const std::string &urdf_path, const std::string &srdf_path,
-                                                const mjSpec *world_spec, const MeshPrepOptions &mesh_options,
-                                                bool generate_actuators, const std::string &attach_prefix,
-                                                BaseMode base_mode, const ConverterExtensionContext *extension_context)
+                                                const MeshPrepOptions &mesh_options, bool generate_actuators,
+                                                const ConverterExtensionContext *extension_context)
 {
-	if (world_spec != nullptr || extension_context != nullptr)
+	if (extension_context != nullptr)
 		return std::nullopt;
 
 	const std::string urdf_text = ReadUrdfText(urdf_path);
@@ -1279,29 +1283,239 @@ std::optional<std::string> ComputeModelCacheKey(const std::string &urdf_path, co
 	key << ready_xml << '\0';
 	for (const auto &[basename, dir] : prep.basename_to_dir)
 		key << basename << '\0' << HashFileBytesForModelCache(dir + basename) << '\0';
-	key << mesh_options.convert_ascii_stl << '\0' << generate_actuators << '\0' << attach_prefix << '\0'
-	    << static_cast<int>(base_mode) << '\0';
-	key << (srdf_path.empty() ? std::string() : HashFileBytesForModelCache(srdf_path)) << '\0';
-	key << HashFileBytesForModelCache(MujocoRosSharePath() + "/assets/default_world.xml");
+	key << mesh_options.convert_ascii_stl << '\0' << generate_actuators << '\0';
+	key << (srdf_path.empty() ? std::string() : HashFileBytesForModelCache(srdf_path));
 
 	std::ostringstream hex;
 	hex << std::hex << std::hash<std::string>{}(key.str());
 	return hex.str();
 }
 
-// A fresh, unique path each call so concurrent cache hits never race over
-// the same file -- mirrors the model-pointer-derived uniqueness the miss
-// path below already relies on, without needing a compiled model to salt it.
-std::string UniqueCacheHitTempPath(const std::string &cache_key)
+// Compiled default-world model: the robot key plus everything compose and
+// the built-in world add. Only used when the caller supplies no world, so
+// the common launch keeps skipping mj_compile() entirely on an unchanged load.
+std::string ComputeDefaultWorldModelCacheKey(const std::string &robot_key, const std::string &attach_prefix,
+                                             BaseMode base_mode)
+{
+	std::ostringstream key;
+	key << robot_key << '\0' << attach_prefix << '\0' << static_cast<int>(base_mode) << '\0'
+	    << HashFileBytesForModelCache(MujocoRosSharePath() + "/assets/default_world.xml");
+	std::ostringstream hex;
+	hex << std::hex << std::hash<std::string>{}(key.str());
+	return hex.str();
+}
+
+std::string UniqueFileSuffix()
 {
 	static std::atomic<uint64_t> counter{ 0 };
 	const auto salt = reinterpret_cast<std::uintptr_t>(&counter) ^ counter.fetch_add(1);
+	return std::to_string(::getpid()) + "_" + std::to_string(salt);
+}
+
+// A fresh, unique path each call so concurrent loads and repeated composes in
+// one process never share a file. Not derived from a model pointer: a freed
+// model's address can be reused while an earlier path is still in use.
+std::string UniqueCacheHitTempPath(const std::string &cache_key)
+{
 	return (std::filesystem::temp_directory_path() /
-	        ("mujoco_ros_description_" + cache_key + "_" + std::to_string(salt) + ".mjb"))
+	        ("mujoco_ros_description_" + cache_key + "_" + UniqueFileSuffix() + ".mjb"))
 	    .string();
 }
 
+using SpecPtr = std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)>;
+
+// The MJCF refers to meshes and textures by basename only (strippath), so the
+// basename -> directory map that ConvertDescription resolved is persisted next
+// to it. Without it a cached robot could not be compiled.
+std::filesystem::path RobotCacheMeshDirsPath(const std::filesystem::path &robot_cache_path)
+{
+	return robot_cache_path.string() + ".meshes";
+}
+
+struct CachedRobot
+{
+	SpecPtr spec{ nullptr, &mj_deleteSpec };
+	std::map<std::string, std::string> basename_to_dir;
+};
+
+void DiscardTempFiles(const std::vector<std::filesystem::path> &paths)
+{
+	std::error_code ignored;
+	for (const auto &path : paths)
+		std::filesystem::remove(path, ignored);
+}
+
+// Both files are written to unique temp names and renamed into place (MJCF
+// last) so a concurrent reader never sees a partial entry. Fails loud: a
+// robot that cannot be persisted cannot be composed.
+void WriteRobotCache(mjSpec *robot_spec, const std::map<std::string, std::string> &basename_to_dir,
+                     const std::filesystem::path &robot_cache_path)
+{
+	const auto fail = [&](const std::string &what) {
+		throw std::runtime_error("Robot Description Converter: failed to write robot cache '" +
+		                         robot_cache_path.string() + "': " + what);
+	};
+	std::error_code ec;
+	std::filesystem::create_directories(robot_cache_path.parent_path(), ec);
+	if (ec)
+		fail(ec.message());
+
+	const auto mesh_dirs_path = RobotCacheMeshDirsPath(robot_cache_path);
+	const std::string suffix  = "." + UniqueFileSuffix() + ".tmp";
+	const auto tmp_xml        = std::filesystem::path(robot_cache_path.string() + suffix);
+	const auto tmp_mesh_dirs  = std::filesystem::path(mesh_dirs_path.string() + suffix);
+	const auto discard_temps  = [&] { DiscardTempFiles({ tmp_xml, tmp_mesh_dirs }); };
+
+	{
+		std::ofstream out(tmp_mesh_dirs);
+		for (const auto &[base, dir] : basename_to_dir) {
+			if (base.find_first_of("\t\n") != std::string::npos || dir.find('\n') != std::string::npos) {
+				discard_temps();
+				fail("mesh path '" + dir + base + "' contains a tab or newline");
+			}
+			out << base << '\t' << dir << '\n';
+		}
+		out.close();
+		if (!out) {
+			discard_temps();
+			fail("could not write '" + tmp_mesh_dirs.string() + "'");
+		}
+	}
+
+	// Save the spec as written so re-parsing it compiles to the same model as
+	// the original; the default (compiled values) would need a standalone compile first.
+	robot_spec->compiler.savecompiled = 0;
+	char error[1000]                  = { 0 };
+	if (mj_saveXML(robot_spec, tmp_xml.c_str(), error, sizeof(error)) != 0) {
+		discard_temps();
+		fail(error);
+	}
+
+	std::filesystem::rename(tmp_mesh_dirs, mesh_dirs_path, ec);
+	if (!ec)
+		std::filesystem::rename(tmp_xml, robot_cache_path, ec);
+	if (ec) {
+		discard_temps();
+		fail(ec.message());
+	}
+}
+
+// Reads the sidecar and checks every listed mesh file still exists. Returns
+// nullopt (with the reason in `problem`) when the entry cannot be compiled as
+// it stands: the sidecar is missing or malformed, or the checkout the meshes
+// came from has moved or been deleted. The key hashes mesh content, not
+// location, so an entry can outlive the directories it points at.
+std::optional<std::map<std::string, std::string>> ReadRobotCacheMeshDirs(const std::string &robot_cache_path,
+                                                                         std::string &problem)
+{
+	const auto mesh_dirs_path = RobotCacheMeshDirsPath(robot_cache_path);
+	std::ifstream in(mesh_dirs_path);
+	if (!in) {
+		problem = "no readable mesh directory list '" + mesh_dirs_path.string() + "'";
+		return std::nullopt;
+	}
+	std::map<std::string, std::string> basename_to_dir;
+	for (std::string line; std::getline(in, line);) {
+		const auto tab = line.find('\t');
+		if (tab == std::string::npos) {
+			problem = "malformed line in '" + mesh_dirs_path.string() + "'";
+			return std::nullopt;
+		}
+		const std::string base = line.substr(0, tab);
+		const std::string dir  = line.substr(tab + 1);
+		if (!std::filesystem::is_regular_file(dir + base)) {
+			problem = "mesh file '" + dir + base + "' no longer exists";
+			return std::nullopt;
+		}
+		basename_to_dir.emplace(base, dir);
+	}
+	return basename_to_dir;
+}
+
+CachedRobot LoadRobotCache(const std::string &robot_cache_path)
+{
+	CachedRobot robot;
+	std::string problem;
+	auto mesh_dirs = ReadRobotCacheMeshDirs(robot_cache_path, problem);
+	if (!mesh_dirs.has_value())
+		throw std::runtime_error("Robot Description Converter: robot cache '" + robot_cache_path +
+		                         "' is unusable: " + problem);
+	robot.basename_to_dir = std::move(*mesh_dirs);
+
+	// Parsing only reads the MJCF: mesh and texture files are opened at compile
+	// time, which is given the mesh VFS (CompileWithMeshVfs).
+	char error[1000] = { 0 };
+	robot.spec.reset(mj_parseXML(robot_cache_path.c_str(), nullptr, error, sizeof(error)));
+	if (robot.spec == nullptr)
+		throw std::runtime_error("Robot Description Converter: failed to load robot cache '" + robot_cache_path +
+		                         "': " + error);
+	return robot;
+}
+
+// Single place where a robot meets a world: composes into a fresh copy of
+// world_spec (LoadDefaultWorldSpec() when null), compiles, and saves a temp
+// .mjb. Never mutates world_spec. Does not own robot_spec.
+std::string ComposeToTempMjb(const mjSpec *world_spec, mjSpec *robot_spec,
+                             const std::map<std::string, std::string> &basename_to_dir, const ComposeOptions &options)
+{
+	SpecPtr owned_default(nullptr, &mj_deleteSpec);
+	if (world_spec == nullptr) {
+		owned_default.reset(LoadDefaultWorldSpec());
+		world_spec = owned_default.get();
+	}
+
+	mjSpec *compose_target = mj_copySpec(world_spec);
+	if (compose_target == nullptr)
+		throw std::runtime_error("Robot Description Converter: failed to copy the world spec before composing");
+	try {
+		ComposeIntoWorld(compose_target, robot_spec, options);
+	} catch (const ComposePreflightError &) {
+		// Prefix collision is checked before mjs_attach, so this copy remains safe to delete.
+		mj_deleteSpec(compose_target);
+		throw;
+	}
+	// A rejected mjs_attach may poison compose_target, so any other exception leaves it undeleted.
+
+	LogSpecActuatorInventory("compile-before", compose_target);
+	mjModel *model = CompileWithMeshVfs(compose_target, basename_to_dir);
+	if (model == nullptr) {
+		std::string err = mjs_getError(compose_target);
+		mj_deleteSpec(compose_target);
+		throw std::runtime_error("Robot Description Converter: mj_compile failed: " + err);
+	}
+
+	LogModelActuatorInventory("compile-after", model);
+	std::string tmp_path =
+	    (std::filesystem::temp_directory_path() / ("mujoco_ros_description_" + UniqueFileSuffix() + ".mjb")).string();
+	mj_saveModel(model, tmp_path.c_str(), nullptr, 0);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(compose_target);
+	return tmp_path;
+}
+
+std::string ComposeCachedRobot(const std::string &robot_cache_path, const mjSpec *world_spec,
+                               const ComposeOptions &options)
+{
+	CachedRobot robot = LoadRobotCache(robot_cache_path);
+	return ComposeToTempMjb(world_spec, robot.spec.get(), robot.basename_to_dir, options);
+}
+
 } // namespace
+
+std::string ComposeRobotCacheIntoWorldFile(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                                           const ComposeOptions &options)
+{
+	if (world_mjcf_path.empty())
+		return ComposeCachedRobot(robot_cache_path, nullptr, options);
+
+	char error[1000] = { 0 };
+	SpecPtr world(mj_parseXML(world_mjcf_path.c_str(), nullptr, error, sizeof(error)), &mj_deleteSpec);
+	if (world == nullptr)
+		throw std::runtime_error("Robot Description Converter: failed to parse world '" + world_mjcf_path +
+		                         "': " + error);
+	return ComposeCachedRobot(robot_cache_path, world.get(), options);
+}
 
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
                                      const MeshPrepOptions &mesh_options)
@@ -1322,88 +1536,61 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
                                      const std::string &attach_prefix, BaseMode base_mode,
                                      ConverterExtensionContext *extension_context)
 {
-	const auto cache_key = ComputeModelCacheKey(urdf_path, srdf_path, world_spec, mesh_options, generate_actuators,
-	                                            attach_prefix, base_mode, extension_context);
-	std::filesystem::path cache_path;
-	if (cache_key.has_value()) {
-		cache_path = std::filesystem::path(kModelCacheDir) / (*cache_key + ".mjb");
-		if (std::filesystem::exists(cache_path)) {
-			std::string tmp_path = UniqueCacheHitTempPath(*cache_key);
-			std::filesystem::copy_file(cache_path, tmp_path, std::filesystem::copy_options::overwrite_existing);
+	ComposeOptions compose_options;
+	compose_options.prefix    = attach_prefix;
+	compose_options.base_mode = ResolveBaseMode(base_mode, ReadUrdfText(urdf_path));
+
+	const auto robot_key =
+	    ComputeModelCacheKey(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
+	if (!robot_key.has_value()) {
+		ConversionResult robot =
+		    ConvertDescription(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
+		const SpecPtr robot_spec(robot.spec, &mj_deleteSpec);
+		return ComposeToTempMjb(world_spec, robot_spec.get(), robot.basename_to_dir, compose_options);
+	}
+
+	const std::filesystem::path cache_dir(kModelCacheDir);
+	const auto robot_cache_path = cache_dir / (*robot_key + ".xml");
+
+	std::string default_world_key;
+	std::filesystem::path model_cache_path;
+	if (world_spec == nullptr) {
+		default_world_key = ComputeDefaultWorldModelCacheKey(*robot_key, attach_prefix, base_mode);
+		model_cache_path  = cache_dir / (default_world_key + ".mjb");
+		if (std::filesystem::exists(model_cache_path)) {
+			std::string tmp_path = UniqueCacheHitTempPath(default_world_key);
+			std::filesystem::copy_file(model_cache_path, tmp_path, std::filesystem::copy_options::overwrite_existing);
 			return tmp_path;
 		}
 	}
 
-	ConversionResult robot =
-	    ConvertDescription(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
-	const BaseMode resolved_base_mode = ResolveBaseMode(base_mode, ReadUrdfText(urdf_path));
-
-	mjSpec *owned_default   = nullptr;
-	mjSpec *effective_world = world_spec;
-	if (effective_world == nullptr) {
-		owned_default   = LoadDefaultWorldSpec();
-		effective_world = owned_default;
+	// A usable entry needs its MJCF plus a sidecar whose mesh files all still
+	// exist. Anything else is a cache miss: reconvert and overwrite. A corrupt
+	// MJCF is not treated as a miss; it fails loud in ComposeCachedRobot.
+	std::string stale_reason;
+	const bool robot_cache_usable = std::filesystem::exists(robot_cache_path) &&
+	                                ReadRobotCacheMeshDirs(robot_cache_path.string(), stale_reason).has_value();
+	if (!robot_cache_usable) {
+		if (!stale_reason.empty())
+			MJR_WARN_STREAM("[Robot Description Converter][model-cache] reconverting robot, stale entry '"
+			                << robot_cache_path.string() << "': " << stale_reason);
+		ConversionResult robot =
+		    ConvertDescription(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
+		const SpecPtr robot_spec(robot.spec, &mj_deleteSpec);
+		WriteRobotCache(robot_spec.get(), robot.basename_to_dir, robot_cache_path);
 	}
+	std::string tmp_path = ComposeCachedRobot(robot_cache_path.string(), world_spec, compose_options);
 
-	mjSpec *compose_target = mj_copySpec(effective_world);
-	try {
-		ComposeOptions compose_options;
-		compose_options.prefix    = attach_prefix;
-		compose_options.base_mode = resolved_base_mode;
-		ComposeIntoWorld(compose_target, robot.spec, compose_options);
-	} catch (const ComposePreflightError &) {
-		// Prefix collision is checked before mjs_attach, so this copy remains safe to delete.
-		mj_deleteSpec(compose_target);
-		mj_deleteSpec(robot.spec);
-		if (owned_default != nullptr)
-			mj_deleteSpec(owned_default);
-		throw;
-	} catch (...) {
-		// A rejected mjs_attach may poison compose_target. Discard only owned inputs here.
-		mj_deleteSpec(robot.spec);
-		if (owned_default != nullptr)
-			mj_deleteSpec(owned_default);
-		throw;
-	}
-
-	LogSpecActuatorInventory("compile-before", compose_target);
-	mjModel *model = CompileWithMeshVfs(compose_target, robot.basename_to_dir);
-	if (model == nullptr) {
-		std::string err = mjs_getError(compose_target);
-		mj_deleteSpec(compose_target);
-		mj_deleteSpec(robot.spec);
-		if (owned_default != nullptr)
-			mj_deleteSpec(owned_default);
-		throw std::runtime_error("Robot Description Converter: mj_compile failed: " + err);
-	}
-
-	LogModelActuatorInventory("compile-after", model);
-	std::string tmp_path =
-	    (std::filesystem::temp_directory_path() /
-	     ("mujoco_ros_description_" + std::to_string(reinterpret_cast<std::uintptr_t>(model)) + ".mjb"))
-	        .string();
-	mj_saveModel(model, tmp_path.c_str(), nullptr, 0);
-
-	if (cache_key.has_value()) {
-		// Best-effort: a cache-population failure (disk full, a concurrent
-		// writer racing the same key) must never fail the load -- the caller
-		// still gets a valid tmp_path either way, just without the speedup
-		// on the next load.
+	if (world_spec == nullptr) {
+		// Best-effort: a failure here (disk full, a concurrent writer racing
+		// the same key) must never fail the load -- the caller still gets a
+		// valid tmp_path, just without the speedup on the next load.
 		std::error_code ec;
-		std::filesystem::create_directories(cache_path.parent_path(), ec);
-		if (!ec)
-			std::filesystem::copy_file(tmp_path, cache_path, std::filesystem::copy_options::overwrite_existing, ec);
+		std::filesystem::copy_file(tmp_path, model_cache_path, std::filesystem::copy_options::overwrite_existing, ec);
 		if (ec)
 			MJR_WARN_STREAM("[Robot Description Converter][model-cache] failed to populate cache entry '"
-			                << cache_path.string() << "': " << ec.message());
+			                << model_cache_path.string() << "': " << ec.message());
 	}
-
-	mj_deleteModel(model);
-	mj_deleteSpec(compose_target);
-	mj_deleteSpec(robot.spec);
-	if (owned_default != nullptr)
-		mj_deleteSpec(owned_default);
-
 	return tmp_path;
 }
 
