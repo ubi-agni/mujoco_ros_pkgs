@@ -110,6 +110,15 @@ struct LauncherConfig
 	ViewerRoleProvider viewer_role;
 	TakeControlRequest take_control;
 
+	// Reload world: re-parse the world file and swap the compiled model in with the running dynamics. Both unset:
+	// the action stays disabled. `reload_world_available` says a session exists; `reload_world` runs on the
+	// LaunchStudio thread under the physics lock and must only hand off, because the swap is installed by this very
+	// thread. The action is enabled for a viewer only while its may_mutate allows.
+	// `report_error` may be called from any thread, also after the call returned: the UI thread shows the text in the
+	// load-error banner, so a failure that never reaches the swap (world parse, compose) is visible on screen.
+	std::function<bool()> reload_world_available;
+	std::function<void(std::function<void(std::string)> report_error)> reload_world;
+
 	WebUiConfig web_ui;
 
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding

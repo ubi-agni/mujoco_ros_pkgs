@@ -92,6 +92,10 @@ public:
 		ViewerRoleProvider viewer_role;
 		TakeControlRequest take_control;
 
+		// See LauncherConfig::reload_world. Both unset: Reload world stays disabled.
+		std::function<bool()> reload_world_available;
+		std::function<void(std::function<void(std::string)>)> reload_world;
+
 		// Optional verbose breadcrumb sink (empty: silent).
 		std::function<void(const std::string &)> log_debug;
 	};
@@ -195,6 +199,10 @@ public:
 	// Loads (dropped file, file dialog) or reloads the model at the next update.
 	bool RequestModelLoad(ViewerUiContext &ctx, std::string model_file);
 	bool RequestModelReload(ViewerUiContext &ctx);
+	// Hands the host's world-only reload off (it blocks until Studio installs the model, so it must not run here).
+	// Refused unless the context's guard allows and the host reports a reload session.
+	bool RequestReloadWorld(ViewerUiContext &ctx);
+	bool ReloadWorldAvailable() const;
 	bool SaveModel(ViewerUiContext &ctx, const std::string &path, ModelFormat format);
 	// Compiles the SpecEditor's spec into the model at the next update.
 	bool RequestRecompile(ViewerUiContext &ctx);
@@ -425,6 +433,15 @@ private:
 	SimulationTimelineState timeline_;
 	// The native viewer's guard. The physics thread applies the native perturb with it.
 	MutationGuard may_mutate_;
+	std::function<bool()> reload_world_available_;
+	std::function<void(std::function<void(std::string)>)> reload_world_;
+	// Errors reported from other threads; shared so a late report after the App is gone stays harmless.
+	struct PostedLoadError
+	{
+		std::mutex mutex;
+		std::optional<std::string> message;
+	};
+	std::shared_ptr<PostedLoadError> posted_load_error_ = std::make_shared<PostedLoadError>();
 	std::function<void(const std::string &)> log_debug_;
 	SpecEditor spec_editor_;
 	// Window state storage (e.g. collapsing header open/closed state), keyed

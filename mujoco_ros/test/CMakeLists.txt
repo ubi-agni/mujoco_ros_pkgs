@@ -489,6 +489,7 @@ if(TARGET studio_viewer_ui_context_test)
   target_compile_definitions(studio_viewer_ui_context_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    TEST_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
   )
   # studio/app.h reaches SDL and Dear ImGui headers; the test uses imgui.h for ImGuiKey values only.
   target_include_directories(studio_viewer_ui_context_test PRIVATE

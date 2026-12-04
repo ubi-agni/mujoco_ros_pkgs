@@ -153,6 +153,8 @@ App::App(Config config)
     , ini_path_(std::move(config.ini_path))
     , hide_window_(config.hide_window)
     , may_mutate_(std::move(config.may_mutate))
+    , reload_world_available_(std::move(config.reload_world_available))
+    , reload_world_(std::move(config.reload_world))
     , log_debug_(std::move(config.log_debug))
     , native_ui_context_(ViewerUiContext::Host::kNative, may_mutate_, std::move(config.viewer_role),
                          std::move(config.take_control))
@@ -289,6 +291,28 @@ bool App::RequestModelReload(ViewerUiContext &ctx)
 		return false;
 	}
 	pending_reload_ = true;
+	return true;
+}
+
+bool App::ReloadWorldAvailable() const
+{
+	return reload_world_available_ && reload_world_ && reload_world_available_();
+}
+
+bool App::RequestReloadWorld(ViewerUiContext &ctx)
+{
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("world reload");
+		return false;
+	}
+	if (!ReloadWorldAvailable()) {
+		WarnMutationDenied("world reload (no description bundle session)");
+		return false;
+	}
+	reload_world_([posted = posted_load_error_](std::string error) {
+		const std::lock_guard<std::mutex> lock(posted->mutex);
+		posted->message = std::move(error);
+	});
 	return true;
 }
 
@@ -1140,6 +1164,16 @@ void App::InitModelScene()
 
 void App::ProcessPendingLoads()
 {
+	std::optional<std::string> posted_error;
+	{
+		const std::lock_guard<std::mutex> lock(posted_load_error_->mutex);
+		posted_error = std::move(posted_load_error_->message);
+		posted_load_error_->message.reset();
+	}
+	if (posted_error) {
+		RecordLoadError(*posted_error);
+	}
+
 	if (TakeIfAllowed(may_mutate_, pending_reload_)) {
 		if (model_kind_ == kModelFromFile || (model_kind_ == kEmptyModel && !model_path_.empty())) {
 			pending_load_            = model_path_;
@@ -2642,6 +2676,11 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 			if (ImGui::MenuItem("Reload", "Ctrl+L")) {
 				RequestModelReload(ctx);
 			}
+			ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate) || !ReloadWorldAvailable());
+			if (ImGui::MenuItem("Reload world")) {
+				RequestReloadWorld(ctx);
+			}
+			ImGui::EndDisabled();
 			if (model()->nkey > 0) {
 				ImGui::Separator();
 				if (ImGui::BeginMenu("Keyframes")) {

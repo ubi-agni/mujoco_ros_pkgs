@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -171,6 +172,9 @@ struct Harness
 	fs::path ini;
 	std::atomic<bool> native_allowed{ false };
 	std::atomic<bool> web_allowed{ false };
+	std::atomic<bool> reload_world_available{ true };
+	std::atomic<int> reload_world_calls{ 0 };
+	std::string reload_world_error;
 	std::unique_ptr<App> app;
 	ViewerUiContext web{ ViewerUiContext::Host::kWeb, [this] { return web_allowed.load(); }, PassiveRole, {} };
 	std::unique_ptr<WebUiPort> port;
@@ -204,7 +208,14 @@ struct Harness
 		config.hide_window = true;
 		config.may_mutate  = [this] { return native_allowed.load(); };
 		config.viewer_role = [this] { return ViewerRoleStatus{ .active = native_allowed.load(), .slot_vacant = false }; };
-		app                = std::make_unique<App>(std::move(config));
+		config.reload_world_available = [this] { return reload_world_available.load(); };
+		config.reload_world           = [this](std::function<void(std::string)> report_error) {
+      ++reload_world_calls;
+      if (!reload_world_error.empty()) {
+         report_error(reload_world_error);
+      }
+		};
+		app                           = std::make_unique<App>(std::move(config));
 		app->LoadModelFromFile(TEST_MODEL_FILE);
 		if (app->load_failed()) {
 			throw std::runtime_error("test model failed to load: " + app->load_error());
@@ -381,6 +392,12 @@ TEST_P(PassiveViewer, PassiveRefusesModelLoad)
 	EXPECT_EQ(AppTestPeer::ModelChange(app()), before);
 }
 
+TEST_P(PassiveViewer, PassiveRefusesReloadWorld)
+{
+	EXPECT_FALSE(h.Locked([&] { return app().RequestReloadWorld(ctx()); }));
+	EXPECT_EQ(h.reload_world_calls.load(), 0) << "a Passive viewer never reaches the host";
+}
+
 TEST_P(PassiveViewer, PassiveRefusesModelSave)
 {
 	const fs::path xml = h.dir / "saved.xml";
@@ -451,6 +468,53 @@ TEST(StudioViewerUiContext, ActiveNativeSingleSteps)
 	const mjtNum after = h.Locked([&] { return AppTestPeer::Time(*h.app); });
 	LetPhysicsRun(h);
 	EXPECT_EQ(h.Locked([&] { return AppTestPeer::Time(*h.app); }), after) << "one step, then paused again";
+}
+
+TEST(StudioViewerUiContext, ActiveNativeReloadWorldHandsOffToTheHost)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	EXPECT_TRUE(h.app->ReloadWorldAvailable());
+	EXPECT_TRUE(h.Locked([&] { return h.app->RequestReloadWorld(h.app->native_ui_context()); }));
+	EXPECT_EQ(h.reload_world_calls.load(), 1);
+}
+
+TEST(StudioViewerUiContext, ReloadWorldHostFailureReachesTheLoadErrorBanner)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.reload_world_error = "world file does not parse";
+	EXPECT_TRUE(h.Locked([&] { return h.app->RequestReloadWorld(h.app->native_ui_context()); }));
+	EXPECT_TRUE(h.app->load_error().empty()) << "shown by the UI thread, not by the reporting thread";
+	h.NativeFrames(2);
+	EXPECT_EQ(h.app->load_error(), h.reload_world_error);
+}
+
+TEST(StudioViewerUiContext, ReloadWorldNeedsADescriptionBundleSession)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.reload_world_available = false;
+	EXPECT_FALSE(h.app->ReloadWorldAvailable());
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestReloadWorld(h.app->native_ui_context()); }));
+	EXPECT_EQ(h.reload_world_calls.load(), 0);
+}
+
+// The menu is one BuildUi for native and Web: the label and its Active gate live in one place in app.cc.
+TEST(StudioViewerUiContext, ReloadWorldMenuItemIsGatedOnActiveAndSession)
+{
+	std::ifstream in(TEST_APP_SOURCE);
+	ASSERT_TRUE(in) << TEST_APP_SOURCE;
+	const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const std::size_t item = src.find("MenuItem(\"Reload world\"");
+	ASSERT_NE(src.find("\"Reload\", \"Ctrl+L\""), std::string::npos);
+	ASSERT_NE(item, std::string::npos) << "Reload world menu item";
+	const std::size_t begin = src.rfind("BeginDisabled(", item);
+	ASSERT_NE(begin, std::string::npos);
+	const std::string gate = src.substr(begin, item - begin);
+	EXPECT_NE(gate.find("MutationAllowed(ctx.may_mutate)"), std::string::npos) << gate;
+	EXPECT_NE(gate.find("ReloadWorldAvailable()"), std::string::npos) << gate;
+	EXPECT_NE(src.find("RequestReloadWorld(ctx)", item), std::string::npos);
 }
 
 // Host files, the host's main loop and the native window are never a Web viewer's, whatever its role: an allowing

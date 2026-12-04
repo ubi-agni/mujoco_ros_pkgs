@@ -12,14 +12,18 @@
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -146,6 +150,20 @@ int RunStudioServer(const StudioServerOptions &options)
 		adapter.AttachWebPublisher(*publisher);
 	}
 
+	// The UI thread installs the reloaded model, so the blocking request runs on a worker; one at a time.
+	// Declared after the core and backend, so it is joined before they go; adapter.Shutdown() releases a waiting one.
+	struct ReloadWorldWorker
+	{
+		std::mutex mutex;
+		std::thread thread;
+		std::atomic<bool> running{ false };
+		~ReloadWorldWorker()
+		{
+			if (thread.joinable()) {
+				thread.join();
+			}
+		}
+	} reload_world_worker;
 	StudioServerHandle handle(core, backend, listener.get());
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
@@ -156,10 +174,40 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.quit_requested = [&backend, &options] {
 		return backend.ShutdownRequested() || (options.quit_requested && options.quit_requested());
 	};
-	config.log_debug      = options.log_debug;
-	config.may_mutate     = adapter.ViewerMutationGuard(adapter.NativeViewerId());
-	config.viewer_role    = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
-	config.take_control   = [&adapter] { return adapter.NativeViewerTakeControl(); };
+	config.log_debug              = options.log_debug;
+	config.may_mutate             = adapter.ViewerMutationGuard(adapter.NativeViewerId());
+	config.viewer_role            = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
+	config.take_control           = [&adapter] { return adapter.NativeViewerTakeControl(); };
+	config.reload_world_available = [&backend] { return backend.HasWorldReloadSession(); };
+	config.reload_world           = [&](std::function<void(std::string)> report_error) {
+      std::lock_guard<std::mutex> lock(reload_world_worker.mutex);
+      if (reload_world_worker.running.exchange(true)) {
+         backend.ControlLogWarn("Reload world already in progress; request ignored");
+         return;
+      }
+      // Calls the backend directly (not core.RequestReloadWorld) to keep the failure text for the load-error banner.
+      const auto fail = [&backend, report_error](const std::string &what) {
+         backend.ControlLogError("Reload world request rejected: " + what);
+         report_error("Reload world failed (prior model kept): " + what);
+      };
+      try {
+         if (reload_world_worker.thread.joinable()) {
+            reload_world_worker.thread.join();
+         }
+         reload_world_worker.thread = std::thread([&, fail] {
+            try {
+               backend.ControlRequestReloadWorld();
+            } catch (const std::exception &e) {
+               fail(e.what());
+            }
+            reload_world_worker.running = false;
+         });
+      } catch (const std::exception &e) {
+         // The worker never started, so nothing else would clear the flag.
+         reload_world_worker.running = false;
+         fail(e.what());
+      }
+	};
 	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
 	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
       // A paused start never steps, so nothing else would announce the loaded model's time.

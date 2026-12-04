@@ -368,6 +368,12 @@ void StudioControlBackend::SetWorldReloadSession(WorldReloadSession session)
 	world_reload_session_ = std::move(session);
 }
 
+bool StudioControlBackend::HasWorldReloadSession() const
+{
+	std::lock_guard<std::mutex> lock(world_reload_mutex_);
+	return world_reload_session_.has_value();
+}
+
 void StudioControlBackend::ControlRequestReloadWorld()
 {
 	if (in_physics_callback) {

@@ -73,16 +73,18 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 
 	// Use config values if they are set (non-default), otherwise use flags.
 	mujoco::studio::App app({
-	    .width        = config.window_width,
-	    .height       = config.window_height,
-	    .ini_path     = ini_path,
-	    .gfx_mode     = gfx_mode,
-	    .hide_window  = hide_window,
-	    .title        = config.title,
-	    .may_mutate   = std::move(config.may_mutate),
-	    .viewer_role  = std::move(config.viewer_role),
-	    .take_control = std::move(config.take_control),
-	    .log_debug    = config.log_debug,
+	    .width                  = config.window_width,
+	    .height                 = config.window_height,
+	    .ini_path               = ini_path,
+	    .gfx_mode               = gfx_mode,
+	    .hide_window            = hide_window,
+	    .title                  = config.title,
+	    .may_mutate             = std::move(config.may_mutate),
+	    .viewer_role            = std::move(config.viewer_role),
+	    .take_control           = std::move(config.take_control),
+	    .reload_world_available = std::move(config.reload_world_available),
+	    .reload_world           = std::move(config.reload_world),
+	    .log_debug              = config.log_debug,
 	});
 
 	if (config.on_app_created) {

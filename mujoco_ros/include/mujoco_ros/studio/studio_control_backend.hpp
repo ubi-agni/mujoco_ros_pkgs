@@ -62,6 +62,8 @@ public:
 	void Close();
 	/// Before Studio starts: the world and robot Reload world rebuilds from.
 	void SetWorldReloadSession(WorldReloadSession session);
+	/// Any thread: whether Reload world has a session to rebuild from.
+	bool HasWorldReloadSession() const;
 	/// Physics lock held: moves the compiled model a Reload world composed into `mjb`; false when none is waiting.
 	/// The swap then counts as in flight until FinishWorldSwap.
 	bool TakeWorldSwap(std::vector<std::byte> &mjb);
@@ -153,7 +155,7 @@ private:
 	std::deque<Request> queue_;
 	bool closed_ = false;
 
-	std::mutex world_reload_mutex_;
+	mutable std::mutex world_reload_mutex_;
 	std::optional<WorldReloadSession> world_reload_session_;
 	struct WorldSwap;
 	// Staged by the caller, taken by the physics thread; both guarded by world_reload_mutex_.
