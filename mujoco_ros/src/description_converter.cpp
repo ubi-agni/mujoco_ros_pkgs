@@ -724,6 +724,11 @@ void ApplyGlbVisualMaterials(mjSpec *robot_spec, const std::vector<GlbVisualBind
 			if (!GlbBindingMatchesGeomMesh(binding, mesh_name)) {
 				continue;
 			}
+			// Color parts can be thin sheets with ~zero enclosed volume. Visual geoms take their
+			// inertia from the URDF, so compute the mesh inertia from the surface instead of
+			// failing compilation with "mesh volume is too small".
+			if (mjsElement *mesh_element = mjs_findElement(robot_spec, mjOBJ_MESH, mesh_name))
+				mjs_asMesh(mesh_element)->inertia = mjMESH_INERTIA_SHELL;
 			if (!binding.texture_basename.empty()) {
 				mjs_setString(geom->material, binding.material_name.c_str());
 			} else if (binding.has_rgba) {

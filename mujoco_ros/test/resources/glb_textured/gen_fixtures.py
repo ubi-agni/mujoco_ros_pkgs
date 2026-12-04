@@ -168,6 +168,40 @@ def write_factor_only(path: Path) -> None:
     write_glb(path, gltf, bin_data)
 
 
+def write_two_colors(path: Path) -> None:
+    """One mesh, two primitives sharing geometry, with distinct base colors (red, blue)."""
+    positions = pack_f32(TETRA_POSITIONS)
+    indices = pack_u16(TETRA_INDICES)
+    bin_data = positions + indices
+
+    pos_len = len(positions)
+    gltf = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(bin_data)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": pos_len},
+            {"buffer": 0, "byteOffset": pos_len, "byteLength": len(indices)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 12, "type": "SCALAR"},
+        ],
+        "materials": [
+            {"pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.0, 0.0, 1.0]}},
+            {"pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 1.0, 1.0]}},
+        ],
+        "meshes": [
+            {
+                "primitives": [
+                    {"attributes": {"POSITION": 0}, "indices": 1, "material": 0},
+                    {"attributes": {"POSITION": 0}, "indices": 1, "material": 1},
+                ]
+            }
+        ],
+    }
+    write_glb(path, gltf, bin_data)
+
+
 def write_no_uv(path: Path) -> None:
     positions = pack_f32(TETRA_POSITIONS)
     indices = pack_u16(TETRA_INDICES)
@@ -230,10 +264,11 @@ def write_minimal_binary_stl(path: Path) -> None:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    stems = ("textured_tri", "factor_only", "no_uv")
+    stems = ("textured_tri", "factor_only", "no_uv", "two_colors")
     write_textured_tri(OUT_DIR / "textured_tri.glb")
     write_factor_only(OUT_DIR / "factor_only.glb")
     write_no_uv(OUT_DIR / "no_uv.glb")
+    write_two_colors(OUT_DIR / "two_colors.glb")
     for stem in stems:
         write_minimal_binary_stl(OUT_DIR / f"{stem}.STL")
     print(f"Wrote fixtures under {OUT_DIR}")

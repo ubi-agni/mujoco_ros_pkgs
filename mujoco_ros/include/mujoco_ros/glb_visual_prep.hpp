@@ -58,14 +58,24 @@ enum class GlbVisualKind
 	StlOnly
 };
 
+// One untextured OBJ holding every primitive that shares a base color. MuJoCo meshes carry
+// a single color per geom, so a multi-material GLB becomes one part per distinct color.
+struct GlbVisualPart
+{
+	std::filesystem::path obj_path;
+	bool has_rgba = false;
+	std::array<float, 4> rgba{ { 1.f, 1.f, 1.f, 1.f } };
+};
+
 struct GlbVisualExtractResult
 {
 	GlbVisualKind kind = GlbVisualKind::StlOnly;
-	std::filesystem::path obj_path;
+	std::filesystem::path obj_path; // TexturedObj: the OBJ; UntexturedObj: parts[0].obj_path
 	std::filesystem::path png_path;
 	std::filesystem::path stl_path; // unused (legacy field)
-	bool has_rgba = false;
+	bool has_rgba = false; // UntexturedObj: mirrors parts[0]
 	std::array<float, 4> rgba{ { 1.f, 1.f, 1.f, 1.f } };
+	std::vector<GlbVisualPart> parts; // UntexturedObj only; one entry per distinct base color
 };
 
 // Attempt textured extraction; on soft failure return StlOnly

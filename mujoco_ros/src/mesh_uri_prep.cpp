@@ -247,12 +247,49 @@ void RegisterBasename(std::map<std::string, std::string> &basename_to_dir, const
 	basename_to_dir[base] = dir;
 }
 
+// A multi-color GLB becomes one <visual> per color part (MuJoCo meshes carry one color per geom).
+// Part 0 reuses the original <visual>; the others are clones inserted right after it.
+void EmitUntexturedGlbParts(tinyxml2::XMLElement *mesh_element, const std::filesystem::path &glb_abs,
+                            const GlbVisualExtractResult &extracted,
+                            std::map<std::string, std::string> &basename_to_dir,
+                            std::vector<GlbVisualBinding> &glb_visual_bindings)
+{
+	tinyxml2::XMLElement *visual = mesh_element->Parent()->Parent()->ToElement();
+	tinyxml2::XMLNode *anchor    = visual;
+	for (size_t i = 0; i < extracted.parts.size(); ++i) {
+		const auto &part             = extracted.parts[i];
+		tinyxml2::XMLElement *target = mesh_element;
+		if (i > 0) {
+			auto *clone = visual->DeepClone(visual->GetDocument())->ToElement();
+			clone->DeleteAttribute("name"); // geom names must stay unique
+			anchor = visual->Parent()->InsertAfterChild(anchor, clone);
+			target = clone->FirstChildElement("geometry")->FirstChildElement("mesh");
+		}
+		if (!std::filesystem::is_regular_file(part.obj_path))
+			throw std::runtime_error("Mesh URI prep: GLB part not found '" + part.obj_path.string() + "'");
+		const auto abs         = EnsureUniqueMeshPath(basename_to_dir, part.obj_path);
+		const std::string base = abs.filename().string();
+		RegisterBasename(basename_to_dir, base, abs.parent_path().string() + "/");
+		target->SetAttribute("filename", base.c_str());
+
+		GlbVisualBinding binding;
+		binding.mesh_basename = base;
+		binding.material_name = "glb_mat_" + glb_abs.stem().string() + "_p" + std::to_string(i);
+		binding.has_rgba      = part.has_rgba;
+		binding.rgba          = part.rgba;
+		glb_visual_bindings.push_back(std::move(binding));
+	}
+}
+
 void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std::filesystem::path> &urdf_file_parent,
                          const MeshPrepOptions &options, std::map<std::string, std::string> &basename_to_dir,
                          std::vector<GlbVisualBinding> &glb_visual_bindings)
 {
-	for (tinyxml2::XMLElement *child = element->FirstChildElement(); child != nullptr;
-	     child                       = child->NextSiblingElement()) {
+	// Snapshot first: emitting GLB parts inserts sibling <visual> clones that must not be revisited.
+	std::vector<tinyxml2::XMLElement *> children;
+	for (auto *c = element->FirstChildElement(); c != nullptr; c = c->NextSiblingElement())
+		children.push_back(c);
+	for (tinyxml2::XMLElement *child : children) {
 		if (std::string(child->Name()) == "mesh") {
 			const char *filename_attr = child->Attribute("filename");
 			if (filename_attr == nullptr)
@@ -279,14 +316,8 @@ void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std:
 					pending.png_abs               = extracted.png_path;
 					pending_binding               = std::move(pending);
 				} else if (extracted.kind == GlbVisualKind::UntexturedObj) {
-					abs = extracted.obj_path;
-					PendingGlbBinding pending;
-					pending.binding.material_name = material_name;
-					if (extracted.has_rgba) {
-						pending.binding.has_rgba = true;
-						pending.binding.rgba     = extracted.rgba;
-					}
-					pending_binding = std::move(pending);
+					EmitUntexturedGlbParts(child, glb_abs, extracted, basename_to_dir, glb_visual_bindings);
+					continue;
 				} else {
 					abs = ResolveStlForGlb(glb_abs);
 				}

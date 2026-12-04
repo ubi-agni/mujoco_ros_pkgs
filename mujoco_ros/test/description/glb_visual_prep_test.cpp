@@ -106,3 +106,38 @@ TEST(GlbVisualPrep, CacheSurvivesMtimeChangeWithSameContent)
 	auto r2 = mujoco_ros::ExtractGlbVisual(glb);
 	EXPECT_EQ(r2.obj_path, r1.obj_path);
 }
+
+TEST(GlbVisualPrep, MultiMaterialGlbSplitsIntoOneObjPerColor)
+{
+	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "two_colors.glb";
+	auto r   = mujoco_ros::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.parts.size(), 2u);
+	EXPECT_NE(r.parts[0].obj_path, r.parts[1].obj_path);
+	for (const auto &part : r.parts) {
+		EXPECT_TRUE(fs::exists(part.obj_path));
+		EXPECT_TRUE(part.has_rgba);
+	}
+	EXPECT_NEAR(r.parts[0].rgba[0], 1.f, 1e-3);
+	EXPECT_NEAR(r.parts[0].rgba[2], 0.f, 1e-3);
+	EXPECT_NEAR(r.parts[1].rgba[0], 0.f, 1e-3);
+	EXPECT_NEAR(r.parts[1].rgba[2], 1.f, 1e-3);
+	// Legacy single-result fields mirror the first part.
+	EXPECT_EQ(r.obj_path, r.parts[0].obj_path);
+}
+
+TEST(GlbVisualPrep, WhiteMaterialStillGetsExplicitRgba)
+{
+	// A default (1,1,1,1) factor used to be skipped, leaving MuJoCo's grey default color.
+	auto tmp_dir = fs::temp_directory_path() / "glb_white_factor";
+	fs::create_directories(tmp_dir);
+	auto glb = tmp_dir / "no_uv_white.glb";
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb", glb,
+	              fs::copy_options::overwrite_existing);
+	auto r = mujoco_ros::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.parts.size(), 1u);
+	EXPECT_TRUE(r.parts[0].has_rgba);
+	EXPECT_NEAR(r.parts[0].rgba[0], 1.f, 1e-3);
+	EXPECT_NEAR(r.parts[0].rgba[3], 1.f, 1e-3);
+}

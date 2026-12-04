@@ -76,7 +76,7 @@ std::string CacheDirName(const std::filesystem::path &path)
 
 	// Salt bumps invalidate stale OBJ caches when extract rules change.
 	std::ostringstream key;
-	key << "uv_vflip1_untex_all1" << '\0' << abs.string() << '\0' << size << '\0' << HashFileContents(path);
+	key << "uv_vflip1_untex_colorparts1" << '\0' << abs.string() << '\0' << size << '\0' << HashFileContents(path);
 	const auto digest = std::hash<std::string>{}(key.str());
 
 	std::ostringstream hex;
@@ -91,16 +91,6 @@ const cgltf_accessor *FindAttribute(const cgltf_primitive &prim, cgltf_attribute
 			return prim.attributes[i].data;
 	}
 	return nullptr;
-}
-
-bool HasNonDefaultBaseColorFactor(const cgltf_material *mat)
-{
-	if (!mat || !mat->has_pbr_metallic_roughness)
-		return false;
-	const auto &f       = mat->pbr_metallic_roughness.base_color_factor;
-	constexpr float eps = 1e-5f;
-	return std::abs(f[0] - 1.f) > eps || std::abs(f[1] - 1.f) > eps || std::abs(f[2] - 1.f) > eps ||
-	       std::abs(f[3] - 1.f) > eps;
 }
 
 const cgltf_image *GetBaseColorImage(const cgltf_material *mat)
@@ -145,9 +135,54 @@ std::vector<uint8_t> ReadImageBytes(const cgltf_image *image)
 	return out;
 }
 
+// World transform of a glTF node (column-major 4x4; identity when null).
+struct NodeXf
+{
+	cgltf_float m[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+	explicit NodeXf(const cgltf_node *node = nullptr)
+	{
+		if (node)
+			cgltf_node_transform_world(node, m);
+	}
+
+	void Point(const cgltf_float *in, cgltf_float *out) const
+	{
+		for (int r = 0; r < 3; ++r)
+			out[r] = m[r] * in[0] + m[4 + r] * in[1] + m[8 + r] * in[2] + m[12 + r];
+	}
+
+	// Normals use the inverse transpose of the upper 3x3 (cofactor matrix, renormalized).
+	void Normal(const cgltf_float *in, cgltf_float *out) const
+	{
+		const cgltf_float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
+		const cgltf_float cof[3][3] = { { e * i - f * h, f * g - d * i, d * h - e * g },
+			                             { c * h - b * i, a * i - c * g, b * g - a * h },
+			                             { b * f - c * e, c * d - a * f, a * e - b * d } };
+		cgltf_float len             = 0;
+		for (int r = 0; r < 3; ++r) {
+			out[r] = cof[r][0] * in[0] + cof[r][1] * in[1] + cof[r][2] * in[2];
+			len += out[r] * out[r];
+		}
+		len = std::sqrt(len);
+		if (len > 0)
+			for (int r = 0; r < 3; ++r)
+				out[r] /= len;
+	}
+
+	// A mirroring transform flips triangle winding.
+	bool Mirrors() const
+	{
+		return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) +
+		           m[8] * (m[1] * m[6] - m[5] * m[2]) <
+		       0;
+	}
+};
+
 // Append one TRIANGLES primitive. vertex_count = # of `v` lines already written.
 // Faces use 1-based OBJ indices. emit_uv writes vt with OpenGL V flip.
-void AppendObjFromPrimitive(const cgltf_primitive &prim, std::ostream &out, int &vertex_count, bool emit_uv)
+void AppendObjFromPrimitive(const cgltf_primitive &prim, const NodeXf &xf, std::ostream &out, int &vertex_count,
+                            bool emit_uv)
 {
 	if (prim.type != cgltf_primitive_type_triangles)
 		throw std::runtime_error("GLB extract: only TRIANGLES primitives are supported");
@@ -170,19 +205,26 @@ void AppendObjFromPrimitive(const cgltf_primitive &prim, std::ostream &out, int 
 		// Emit corners as 0,1,2 then face them. glTF is CCW; MuJoCo/OpenGL expect
 		// that winding for front faces. UV V is flipped: glTF image origin is top-left,
 		// OBJ/OpenGL UV origin is bottom-left.
+		const bool mirrored = xf.Mirrors();
 		for (cgltf_size corner = 0; corner < 3; ++corner) {
-			const cgltf_size idx      = t * 3 + corner;
+			// Mirroring transforms swap corners 1 and 2 to keep CCW front faces.
+			const cgltf_size c_src    = mirrored ? (corner == 0 ? 0 : 3 - corner) : corner;
+			const cgltf_size idx      = t * 3 + c_src;
 			const cgltf_size vert_idx = prim.indices ? cgltf_accessor_read_index(prim.indices, idx) : idx;
 
 			cgltf_float pos[3] = {};
 			if (!cgltf_accessor_read_float(pos_acc, vert_idx, pos, 3))
 				throw std::runtime_error("GLB extract: failed reading position");
-			out << "v " << pos[0] << ' ' << pos[1] << ' ' << pos[2] << '\n';
+			cgltf_float wpos[3] = {};
+			xf.Point(pos, wpos);
+			out << "v " << wpos[0] << ' ' << wpos[1] << ' ' << wpos[2] << '\n';
 
 			if (norm_acc) {
 				cgltf_float n[3] = {};
 				cgltf_accessor_read_float(norm_acc, vert_idx, n, 3);
-				out << "vn " << n[0] << ' ' << n[1] << ' ' << n[2] << '\n';
+				cgltf_float wn[3] = {};
+				xf.Normal(n, wn);
+				out << "vn " << wn[0] << ' ' << wn[1] << ' ' << wn[2] << '\n';
 			}
 
 			if (uv_acc) {
@@ -209,54 +251,109 @@ void AppendObjFromPrimitive(const cgltf_primitive &prim, std::ostream &out, int 
 	vertex_count += static_cast<int>(tri_count * 3);
 }
 
-void WriteObjFromPrimitive(const cgltf_primitive &prim, const std::filesystem::path &obj_path, bool emit_uv)
+void WriteObjFromPrimitive(const cgltf_primitive &prim, const NodeXf &xf, const std::filesystem::path &obj_path,
+                           bool emit_uv)
 {
 	std::filesystem::create_directories(obj_path.parent_path());
 	std::ofstream out(obj_path);
 	if (!out)
 		throw std::runtime_error("GLB extract: cannot write OBJ '" + obj_path.string() + "'");
 	int vertex_count = 0;
-	AppendObjFromPrimitive(prim, out, vertex_count, emit_uv);
+	AppendObjFromPrimitive(prim, xf, out, vertex_count, emit_uv);
 }
 
-bool WriteUntexturedObjFromData(const cgltf_data *data, const std::filesystem::path &obj_path)
+// One placement of a glTF mesh: CAD exports carry unit scale and part placement in the node
+// tree, not in the vertices, so every node instance is emitted at its world transform.
+struct MeshInstance
+{
+	const cgltf_mesh *mesh;
+	NodeXf xf;
+};
+
+std::vector<MeshInstance> CollectMeshInstances(const cgltf_data *data)
+{
+	std::vector<MeshInstance> out;
+	for (cgltf_size ni = 0; ni < data->nodes_count; ++ni)
+		if (data->nodes[ni].mesh)
+			out.push_back({ data->nodes[ni].mesh, NodeXf(&data->nodes[ni]) });
+	if (out.empty())
+		for (cgltf_size mi = 0; mi < data->meshes_count; ++mi)
+			out.push_back({ &data->meshes[mi], NodeXf() });
+	return out;
+}
+
+// glTF default material is opaque white when a primitive has no material or no PBR block.
+std::array<float, 4> PrimitiveBaseColor(const cgltf_primitive &prim)
+{
+	std::array<float, 4> c{ { 1.f, 1.f, 1.f, 1.f } };
+	if (prim.material && prim.material->has_pbr_metallic_roughness) {
+		const auto &f = prim.material->pbr_metallic_roughness.base_color_factor;
+		c             = { { f[0], f[1], f[2], f[3] } };
+	}
+	return c;
+}
+
+// 8-bit quantization: materials that differ below display precision share one part.
+uint32_t QuantizeRgba(const std::array<float, 4> &c)
+{
+	uint32_t key = 0;
+	for (float v : c) {
+		const float clamped = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+		key                 = (key << 8) | static_cast<uint32_t>(std::lround(clamped * 255.f));
+	}
+	return key;
+}
+
+struct ColorGroup
+{
+	std::array<float, 4> rgba;
+	std::vector<std::pair<const cgltf_primitive *, size_t>> members; // primitive, MeshInstance index
+};
+
+// Groups triangle primitives by base color, ordered by first appearance (deterministic).
+std::vector<ColorGroup> GroupPrimitivesByColor(const std::vector<MeshInstance> &instances)
+{
+	std::vector<ColorGroup> groups;
+	std::vector<uint32_t> keys;
+	for (size_t ii = 0; ii < instances.size(); ++ii) {
+		const cgltf_mesh &mesh = *instances[ii].mesh;
+		for (cgltf_size pi = 0; pi < mesh.primitives_count; ++pi) {
+			const cgltf_primitive &prim = mesh.primitives[pi];
+			if (prim.type != cgltf_primitive_type_triangles) {
+				std::cerr << "GLB extract: skipping non-TRIANGLES primitive in untextured merge\n";
+				continue;
+			}
+			if (!FindAttribute(prim, cgltf_attribute_type_position))
+				continue;
+			const auto color   = PrimitiveBaseColor(prim);
+			const uint32_t key = QuantizeRgba(color);
+			size_t group_index = keys.size();
+			for (size_t k = 0; k < keys.size(); ++k)
+				if (keys[k] == key) {
+					group_index = k;
+					break;
+				}
+			if (group_index == keys.size()) {
+				keys.push_back(key);
+				groups.push_back({ color, {} });
+			}
+			groups[group_index].members.emplace_back(&prim, ii);
+		}
+	}
+	return groups;
+}
+
+bool WriteColorGroupObj(const ColorGroup &group, const std::vector<MeshInstance> &instances,
+                        const std::filesystem::path &obj_path)
 {
 	std::filesystem::create_directories(obj_path.parent_path());
 	std::ofstream out(obj_path);
 	if (!out)
 		throw std::runtime_error("GLB extract: cannot write OBJ '" + obj_path.string() + "'");
-
-	int vertex_count  = 0;
-	int prims_written = 0;
-	for (cgltf_size mi = 0; mi < data->meshes_count; ++mi) {
-		const cgltf_mesh &mesh = data->meshes[mi];
-		for (cgltf_size pi = 0; pi < mesh.primitives_count; ++pi) {
-			const cgltf_primitive &prim = mesh.primitives[pi];
-			if (prim.type != cgltf_primitive_type_triangles) {
-				std::cerr << "GLB extract: skipping non-TRIANGLES primitive\n";
-				continue;
-			}
-			if (!FindAttribute(prim, cgltf_attribute_type_position))
-				continue;
-			AppendObjFromPrimitive(prim, out, vertex_count, /*emit_uv=*/false);
-			++prims_written;
-		}
-	}
-	return prims_written > 0 && vertex_count > 0;
-}
-
-bool TryFillRgbaFromMaterials(const cgltf_data *data, GlbVisualExtractResult &result)
-{
-	for (cgltf_size i = 0; i < data->materials_count; ++i) {
-		const cgltf_material *mat = &data->materials[i];
-		if (!HasNonDefaultBaseColorFactor(mat))
-			continue;
-		const auto &f   = mat->pbr_metallic_roughness.base_color_factor;
-		result.has_rgba = true;
-		result.rgba     = { { f[0], f[1], f[2], f[3] } };
-		return true;
-	}
-	return false;
+	int vertex_count = 0;
+	for (const auto &[prim, instance_index] : group.members)
+		AppendObjFromPrimitive(*prim, instances[instance_index].xf, out, vertex_count, /*emit_uv=*/false);
+	return vertex_count > 0;
 }
 
 void WritePng(const std::filesystem::path &png_path, const std::vector<uint8_t> &bytes)
@@ -295,9 +392,11 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 	const std::string unique_stem = glb_abs.stem().string() + "_" + cache_key;
 	const auto obj_path           = cache_dir / (unique_stem + ".obj");
 	const auto png_path           = cache_dir / (unique_stem + ".png");
-	const bool obj_cached         = std::filesystem::exists(obj_path);
+	const auto part_path          = [&](size_t index) {
+      return cache_dir / (unique_stem + "_p" + std::to_string(index) + ".obj");
+	};
 
-	if (obj_cached && std::filesystem::exists(png_path)) {
+	if (std::filesystem::exists(obj_path) && std::filesystem::exists(png_path)) {
 		// Full hit: previously written as a textured OBJ+PNG pair. This kind
 		// carries no rgba override, so no cgltf work is needed at all.
 		result.kind     = GlbVisualKind::TexturedObj;
@@ -314,13 +413,28 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 	}
 	std::unique_ptr<cgltf_data, CgltfDataDeleter> data(raw_data);
 
-	if (obj_cached) {
-		// Partial hit: previously written as an untextured OBJ. Its rgba
-		// override (if any) comes from material structure alone, available
-		// from cgltf_parse_file -- no need to load geometry/image buffers.
-		result.kind     = GlbVisualKind::UntexturedObj;
-		result.obj_path = obj_path;
-		TryFillRgbaFromMaterials(data.get(), result);
+	// Untextured cache hit: one OBJ per base color. The grouping needs only the material
+	// structure from cgltf_parse_file, not the geometry buffers.
+	const auto instances  = CollectMeshInstances(data.get());
+	const auto groups     = GroupPrimitivesByColor(instances);
+	const auto fill_parts = [&](GlbVisualExtractResult &r) {
+		r.kind = GlbVisualKind::UntexturedObj;
+		for (size_t i = 0; i < groups.size(); ++i) {
+			GlbVisualPart part;
+			part.obj_path = part_path(i);
+			part.has_rgba = true;
+			part.rgba     = groups[i].rgba;
+			r.parts.push_back(std::move(part));
+		}
+		r.obj_path = r.parts.front().obj_path;
+		r.has_rgba = true;
+		r.rgba     = r.parts.front().rgba;
+	};
+	bool parts_cached = !groups.empty();
+	for (size_t i = 0; parts_cached && i < groups.size(); ++i)
+		parts_cached = std::filesystem::exists(part_path(i));
+	if (parts_cached) {
+		fill_parts(result);
 		return result;
 	}
 
@@ -359,7 +473,11 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 		const auto png_bytes = ReadImageBytes(image);
 		if (!png_bytes.empty()) {
 			WritePng(png_path, png_bytes);
-			WriteObjFromPrimitive(prim0, obj_path, /*emit_uv=*/true);
+			const cgltf_node *mesh0_node = nullptr;
+			for (cgltf_size ni = 0; ni < data->nodes_count && !mesh0_node; ++ni)
+				if (data->nodes[ni].mesh == &mesh0)
+					mesh0_node = &data->nodes[ni];
+			WriteObjFromPrimitive(prim0, NodeXf(mesh0_node), obj_path, /*emit_uv=*/true);
 
 			result.kind     = GlbVisualKind::TexturedObj;
 			result.obj_path = obj_path;
@@ -369,13 +487,16 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 		// Fall through to untextured geometry.
 	}
 
-	// No usable baseColor texture: merge all triangle prims into one untextured OBJ.
-	if (!WriteUntexturedObjFromData(data.get(), obj_path))
+	// No usable baseColor texture: one untextured OBJ per distinct base color.
+	if (groups.empty())
 		return result;
-
-	result.kind     = GlbVisualKind::UntexturedObj;
-	result.obj_path = obj_path;
-	TryFillRgbaFromMaterials(data.get(), result);
+	for (size_t i = 0; i < groups.size(); ++i) {
+		if (!WriteColorGroupObj(groups[i], instances, part_path(i))) {
+			std::filesystem::remove(part_path(i));
+			return result; // StlOnly fallback; a partial part set must never be cached
+		}
+	}
+	fill_parts(result);
 	return result;
 }
 

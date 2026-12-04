@@ -323,3 +323,30 @@ TEST(MeshUriPrep, FactorOnlyGlbWithoutSiblingStlSucceeds)
 	EXPECT_TRUE(prep.glb_visual_bindings.front().has_rgba);
 	EXPECT_NE(prep.glb_visual_bindings.front().mesh_basename.find(".obj"), std::string::npos);
 }
+
+TEST(MeshUriPrep, MultiMaterialGlbEmitsOneVisualPerColor)
+{
+	const fs::path glb_fixture = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "two_colors.glb";
+	ASSERT_TRUE(fs::exists(glb_fixture)) << "missing glb_textured fixture; run gen_fixtures.py";
+	auto root = fs::temp_directory_path() / "mesh_uri_glb_two_colors";
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(glb_fixture, root / "meshes" / "visual" / "two_colors.glb", fs::copy_options::overwrite_existing);
+	std::string urdf =
+	    R"(<robot name="r"><link name="l"><visual name="v"><origin xyz="0 0 1"/><geometry><mesh filename="meshes/visual/two_colors.glb"/></geometry></visual></link></robot>)";
+	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	ASSERT_EQ(prep.glb_visual_bindings.size(), 2u);
+	EXPECT_NE(prep.glb_visual_bindings[0].mesh_basename, prep.glb_visual_bindings[1].mesh_basename);
+	EXPECT_NE(prep.glb_visual_bindings[0].material_name, prep.glb_visual_bindings[1].material_name);
+	EXPECT_NEAR(prep.glb_visual_bindings[0].rgba[0], 1.f, 1e-3);
+	EXPECT_NEAR(prep.glb_visual_bindings[1].rgba[2], 1.f, 1e-3);
+
+	// Two <visual> elements, each keeping the origin, each pointing at its own part OBJ.
+	size_t visuals = 0;
+	for (size_t pos = prep.working_urdf.find("<visual"); pos != std::string::npos;
+	     pos        = prep.working_urdf.find("<visual", pos + 1))
+      ++visuals;
+	EXPECT_EQ(visuals, 2u);
+	EXPECT_NE(prep.working_urdf.find(prep.glb_visual_bindings[0].mesh_basename), std::string::npos);
+	EXPECT_NE(prep.working_urdf.find(prep.glb_visual_bindings[1].mesh_basename), std::string::npos);
+	EXPECT_EQ(prep.working_urdf.find(".glb"), std::string::npos);
+}
