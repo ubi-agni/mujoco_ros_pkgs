@@ -1459,6 +1459,26 @@ void EnvControlBackend::ControlCopyBackToSpec()
 	// The env host never edits through a SpecEditor spec, so there is no spec to carry model changes into.
 }
 
+std::string EnvControlBackend::ControlAttachFromString(const std::string &, const std::string &)
+{
+	throw std::logic_error("Attach is not supported by MujocoEnv");
+}
+
+std::string EnvControlBackend::ControlAttachFromPath(const std::string &, const std::string &)
+{
+	throw std::logic_error("Attach is not supported by MujocoEnv");
+}
+
+std::string EnvControlBackend::ControlAttachFromSpec(mjSpec *, const std::string &)
+{
+	throw std::logic_error("Attach is not supported by MujocoEnv");
+}
+
+void EnvControlBackend::ControlDetachBody(const std::string &)
+{
+	throw std::logic_error("Detach is not supported by MujocoEnv");
+}
+
 void EnvControlBackend::ControlLogDebug(const std::string &message)
 {
 	MJR_DEBUG("%s", message.c_str());

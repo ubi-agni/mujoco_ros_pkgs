@@ -92,6 +92,26 @@ public:
 	void ControlQueueModelStringLoad(const std::string &) override {}
 	bool ControlLoadResult(char *, int) override { return true; }
 	void ControlCopyBackToSpec() override { ++copy_back_calls; }
+	std::string ControlAttachFromString(const std::string &mjcf, const std::string &parent_name) override
+	{
+		return RecordAttach("string", mjcf, parent_name, nullptr);
+	}
+	std::string ControlAttachFromPath(const std::string &path, const std::string &parent_name) override
+	{
+		return RecordAttach("path", path, parent_name, nullptr);
+	}
+	std::string ControlAttachFromSpec(mjSpec *child, const std::string &parent_name) override
+	{
+		return RecordAttach("spec", "", parent_name, child);
+	}
+	void ControlDetachBody(const std::string &body_name) override
+	{
+		++detach_calls;
+		last_detach_body = body_name;
+		if (throw_on_attach_detach) {
+			throw std::runtime_error("Detach failed");
+		}
+	}
 	void ControlLogDebug(const std::string &) override {}
 	void ControlLogWarn(const std::string &) override {}
 	void ControlLogError(const std::string &message) override { errors.push_back(message); }
@@ -112,8 +132,33 @@ public:
 	int copy_back_calls           = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;
+	// Attach/Detach: last call is recorded; the root name is returned unless throw_on_attach_detach is set.
+	std::string attach_result_name = "sphere";
+	bool throw_on_attach_detach    = false;
+	int attach_calls               = 0;
+	int detach_calls               = 0;
+	std::string last_attach_kind; // "string", "path" or "spec"
+	std::string last_attach_payload;
+	std::string last_attach_parent;
+	mjSpec *last_attach_spec = nullptr;
+	std::string last_detach_body;
 	std::vector<std::string> errors;
 	mjOption option;
+
+private:
+	std::string RecordAttach(const std::string &kind, const std::string &payload, const std::string &parent,
+	                         mjSpec *spec)
+	{
+		++attach_calls;
+		last_attach_kind    = kind;
+		last_attach_payload = payload;
+		last_attach_parent  = parent;
+		last_attach_spec    = spec;
+		if (throw_on_attach_detach) {
+			throw std::runtime_error("Attach failed");
+		}
+		return attach_result_name;
+	}
 };
 
 } // namespace mujoco_ros::middleware::test_support

@@ -132,6 +132,10 @@ public:
 	/// SpecEditor edit lives in the spec only, and mj_copyBack would overwrite it with the stale model value, so an
 	/// unedited model is never copied back. Throws std::runtime_error when an edit is pending but cannot be copied.
 	void ControlCopyBackToSpec() override;
+	std::string ControlAttachFromString(const std::string &mjcf, const std::string &parent_name) override;
+	std::string ControlAttachFromPath(const std::string &path, const std::string &parent_name) override;
+	std::string ControlAttachFromSpec(mjSpec *child, const std::string &parent_name) override;
+	void ControlDetachBody(const std::string &body_name) override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;

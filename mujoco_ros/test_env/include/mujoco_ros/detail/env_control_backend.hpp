@@ -44,6 +44,10 @@ public:
 	bool ControlLoadResult(char *load_error, int error_sz) override;
 
 	void ControlCopyBackToSpec() override;
+	std::string ControlAttachFromString(const std::string &mjcf, const std::string &parent_name) override;
+	std::string ControlAttachFromPath(const std::string &path, const std::string &parent_name) override;
+	std::string ControlAttachFromSpec(mjSpec *child, const std::string &parent_name) override;
+	void ControlDetachBody(const std::string &body_name) override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;

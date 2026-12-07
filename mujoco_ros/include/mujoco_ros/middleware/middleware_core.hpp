@@ -94,6 +94,18 @@ public:
 	bool RequestShutdown(const std::string &admin_hash = {});
 	bool LoadModelFromString(const std::string &model, char *load_error = nullptr, int error_sz = 0);
 
+	// --- Attach / Detach ---
+	// Each verifies the admin hash first (same gate as pausing). A bad hash throws std::runtime_error before the
+	// host is touched; host failures propagate unchanged and leave the prior model in place.
+	/// Attaches an MJCF string under `parent_name` (body, else frame; "world" for the worldbody). Returns the
+	/// attached root body name.
+	std::string AttachFromString(const std::string &mjcf, const std::string &parent_name, const std::string &admin_hash);
+	std::string AttachFromPath(const std::string &path, const std::string &parent_name, const std::string &admin_hash);
+	/// Does not take ownership of `child`.
+	std::string AttachFromSpec(mjSpec *child, const std::string &parent_name, const std::string &admin_hash);
+	/// Removes the body named `body_name` and its subtree; any body name is accepted, including robot bodies.
+	void DetachBody(const std::string &body_name, const std::string &admin_hash);
+
 	// --- Runtime Options ---
 	RuntimeOptionsTransactionResult GetRuntimeOptions();
 	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);

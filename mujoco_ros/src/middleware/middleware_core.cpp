@@ -566,6 +566,51 @@ bool MiddlewareCore::LoadModelFromString(const std::string &model, char *load_er
 	return backend.ControlLoadResult(load_error, error_sz);
 }
 
+namespace {
+
+/// Refuses before any host mutation. Throws so an Attach/Detach caller never mistakes a refusal for success.
+void RequireAdminHash(IControlBackend &backend, const std::string &admin_hash, const char *request)
+{
+	if (backend.ControlVerifyAdminHash(admin_hash)) {
+		return;
+	}
+	const std::string message = std::string("Unauthorized ") + request + " request detected. Ignoring request";
+	backend.ControlLogError(message);
+	throw std::runtime_error(message);
+}
+
+} // namespace
+
+std::string MiddlewareCore::AttachFromString(const std::string &mjcf, const std::string &parent_name,
+                                             const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "attach");
+	return backend.ControlAttachFromString(mjcf, parent_name);
+}
+
+std::string MiddlewareCore::AttachFromPath(const std::string &path, const std::string &parent_name,
+                                           const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "attach");
+	return backend.ControlAttachFromPath(path, parent_name);
+}
+
+std::string MiddlewareCore::AttachFromSpec(mjSpec *child, const std::string &parent_name, const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "attach");
+	return backend.ControlAttachFromSpec(child, parent_name);
+}
+
+void MiddlewareCore::DetachBody(const std::string &body_name, const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "detach");
+	backend.ControlDetachBody(body_name);
+}
+
 RuntimeOptionsTransactionResult MiddlewareCore::GetRuntimeOptions()
 {
 	auto &backend              = Backend();

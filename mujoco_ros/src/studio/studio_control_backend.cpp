@@ -554,6 +554,26 @@ bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_
 	ThrowUnsupported("Model load result");
 }
 
+std::string StudioControlBackend::ControlAttachFromString(const std::string &, const std::string &)
+{
+	throw std::logic_error("Attach is not implemented by the Studio host yet");
+}
+
+std::string StudioControlBackend::ControlAttachFromPath(const std::string &, const std::string &)
+{
+	throw std::logic_error("Attach is not implemented by the Studio host yet");
+}
+
+std::string StudioControlBackend::ControlAttachFromSpec(mjSpec *, const std::string &)
+{
+	throw std::logic_error("Attach is not implemented by the Studio host yet");
+}
+
+void StudioControlBackend::ControlDetachBody(const std::string &)
+{
+	throw std::logic_error("Detach is not implemented by the Studio host yet");
+}
+
 void StudioControlBackend::ControlLogDebug(const std::string &message)
 {
 	if (log_debug_) {

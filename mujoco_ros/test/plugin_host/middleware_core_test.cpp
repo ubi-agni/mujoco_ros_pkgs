@@ -83,6 +83,77 @@ TEST(MiddlewareCore, RequestShutdownRejectsBadHash)
 	EXPECT_EQ(backend.errors.size(), 2u);
 }
 
+TEST(MiddlewareCore, AttachFromStringRequiresAdminHash)
+{
+	FakeControlBackend backend;
+	backend.eval_mode = true;
+	MiddlewareCore core(backend);
+	EXPECT_THROW(core.AttachFromString("<mujoco/>", "world", "wrong"), std::runtime_error);
+	EXPECT_THROW(core.AttachFromPath("/tmp/model.xml", "world", "wrong"), std::runtime_error);
+	mjSpec *child = reinterpret_cast<mjSpec *>(0x1);
+	EXPECT_THROW(core.AttachFromSpec(child, "world", "wrong"), std::runtime_error);
+	EXPECT_THROW(core.DetachBody("sphere", "wrong"), std::runtime_error);
+	EXPECT_EQ(backend.attach_calls, 0);
+	EXPECT_EQ(backend.detach_calls, 0);
+	EXPECT_EQ(backend.errors.size(), 4u);
+}
+
+TEST(MiddlewareCore, AttachFromStringDispatchesToBackend)
+{
+	FakeControlBackend backend;
+	backend.eval_mode = true;
+	MiddlewareCore core(backend);
+	EXPECT_EQ(core.AttachFromString("<mujoco/>", "world", backend.admin_hash), "sphere");
+	EXPECT_EQ(backend.attach_calls, 1);
+	EXPECT_EQ(backend.last_attach_kind, "string");
+	EXPECT_EQ(backend.last_attach_payload, "<mujoco/>");
+	EXPECT_EQ(backend.last_attach_parent, "world");
+}
+
+TEST(MiddlewareCore, AttachFromStringPropagatesBackendFailure)
+{
+	FakeControlBackend backend;
+	backend.throw_on_attach_detach = true;
+	MiddlewareCore core(backend);
+	EXPECT_THROW(core.AttachFromString("<mujoco/>", "world", backend.admin_hash), std::runtime_error);
+	EXPECT_EQ(backend.attach_calls, 1);
+}
+
+TEST(MiddlewareCore, AttachFromPathAndSpecDispatchToBackend)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	EXPECT_EQ(core.AttachFromPath("/tmp/model.xml", "arm", backend.admin_hash), "sphere");
+	EXPECT_EQ(backend.last_attach_kind, "path");
+	EXPECT_EQ(backend.last_attach_payload, "/tmp/model.xml");
+	EXPECT_EQ(backend.last_attach_parent, "arm");
+
+	mjSpec *child = reinterpret_cast<mjSpec *>(0x1); // opaque to the Core and the Fake
+	EXPECT_EQ(core.AttachFromSpec(child, "arm", backend.admin_hash), "sphere");
+	EXPECT_EQ(backend.last_attach_kind, "spec");
+	EXPECT_EQ(backend.last_attach_spec, child);
+	EXPECT_EQ(backend.attach_calls, 2);
+}
+
+TEST(MiddlewareCore, DetachBodyDispatchesToBackend)
+{
+	FakeControlBackend backend;
+	backend.eval_mode = true;
+	MiddlewareCore core(backend);
+	core.DetachBody("sphere", backend.admin_hash);
+	EXPECT_EQ(backend.detach_calls, 1);
+	EXPECT_EQ(backend.last_detach_body, "sphere");
+}
+
+TEST(MiddlewareCore, DetachBodyPropagatesBackendFailure)
+{
+	FakeControlBackend backend;
+	backend.throw_on_attach_detach = true;
+	MiddlewareCore core(backend);
+	EXPECT_THROW(core.DetachBody("sphere", backend.admin_hash), std::runtime_error);
+	EXPECT_EQ(backend.detach_calls, 1);
+}
+
 TEST(MiddlewareCore, ControlApiWithoutBackendFailsLoud)
 {
 	FakeConfigSource config;

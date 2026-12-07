@@ -70,6 +70,18 @@ public:
 	/// recompile compiles from. Must not overwrite spec edits. Throws (after ControlLogError) when it cannot.
 	virtual void ControlCopyBackToSpec() = 0;
 
+	/// Attach/Detach mutate the live model on the host. Core has already verified the admin hash. Each throws
+	/// std::logic_error when the host cannot attach or detach, and std::runtime_error when the request fails, in
+	/// which case the prior model stays.
+	/// Attaches the model described by an MJCF string under `parent_name`; returns the attached root body name.
+	virtual std::string ControlAttachFromString(const std::string &mjcf, const std::string &parent_name) = 0;
+	/// Same as ControlAttachFromString for an MJCF/URDF file at `path`.
+	virtual std::string ControlAttachFromPath(const std::string &path, const std::string &parent_name) = 0;
+	/// Same as ControlAttachFromString for an in-process spec. Does not take ownership of `child`.
+	virtual std::string ControlAttachFromSpec(mjSpec *child, const std::string &parent_name) = 0;
+	/// Removes the body named `body_name` and its subtree.
+	virtual void ControlDetachBody(const std::string &body_name) = 0;
+
 	virtual void ControlLogDebug(const std::string &message) = 0;
 	virtual void ControlLogWarn(const std::string &message)  = 0;
 	virtual void ControlLogError(const std::string &message) = 0;
