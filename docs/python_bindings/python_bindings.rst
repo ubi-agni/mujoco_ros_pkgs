@@ -91,6 +91,14 @@ Control And Runtime Settings
   its state. ``parent_name`` is a body, a frame or ``"world"``; the attach calls return the attached root body
   name. ``attach_from_spec`` takes a ``mujoco.MjSpec`` and attaches a copy. A refused or failed request raises
   ``RuntimeError`` and leaves the model unchanged. In eval mode all four need the admin hash (``admin_hash=``).
+  Unlike ``pause()``, which returns ``False`` when refused, an admin refusal here raises ``RuntimeError``.
+  A relative ``attach_from_path`` path is relative to the process's working directory; meshes and textures are read
+  from the file's own directory. ``detach_body`` removes any body and its subtree, original robot bodies included,
+  which can leave joints, actuators and sensors that depended on them gone, so check what uses a body first.
+  When the model size changes, state is carried over by joint and actuator name, time is kept, and new degrees of
+  freedom start at their defaults. Attached content is objects only; plugins in it are not loaded. Over ROS only
+  ``attach_model`` (MJCF string or file path, no ``mjSpec``) and ``detach_body`` exist; see
+  :doc:`/ros_api/services_and_actions/services_and_actions`.
 * ``sim_info`` reports the model path, validity, pause state, pending manual steps and the real-time factor setting.
 * ``handle_namespace`` is the ROS namespace of the server node (``/mujoco_server``).
 
