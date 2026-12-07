@@ -164,6 +164,7 @@ endif()
 
 # Attaches the Middleware Core to a Studio-owned simulation.
 add_library(mujoco_ros_studio_adapter OBJECT
+  studio/attach_detach_service.cpp
   studio/studio_adapter.cpp
   studio/studio_control_backend.cpp
   studio/initial_load.cpp

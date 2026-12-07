@@ -37,6 +37,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "srv/SetMocapState.srv"
     "srv/GetSimInfo.srv"
     "srv/GetPluginStats.srv"
+    "srv/AttachModel.srv"
+    "srv/DetachBody.srv"
 
     "action/Step.action"
     DEPENDENCIES std_msgs geometry_msgs actionlib_msgs

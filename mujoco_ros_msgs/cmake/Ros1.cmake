@@ -43,6 +43,8 @@ add_service_files(
     SetMocapState.srv
     GetSimInfo.srv
     GetPluginStats.srv
+    AttachModel.srv
+    DetachBody.srv
 )
 
 add_action_files(

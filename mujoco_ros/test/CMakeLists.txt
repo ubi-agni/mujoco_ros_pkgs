@@ -115,6 +115,13 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "middleware_core_test" OR TEST_NAME STREQUAL "model_edit_batch_test" OR TEST_NAME STREQUAL "sim_time_policy_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_middleware> ../src/runtime_options.cpp)
+    elseif(TEST_NAME STREQUAL "attach_detach_service_test")
+      set(MJR_UNIT_LINK_MAIN FALSE)
+      target_sources(${TEST_NAME} PRIVATE
+        $<TARGET_OBJECTS:mujoco_ros_middleware>
+        ../src/runtime_options.cpp
+        ../src/studio/attach_detach_service.cpp
+      )
     elseif(TEST_NAME STREQUAL "viewer_registry_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/studio/viewer_registry.cpp)
@@ -239,6 +246,7 @@ add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host/plugin_host_test.c
 add_mujoco_ros_unit_test(middleware_core_test SOURCES plugin_host/middleware_core_test.cpp)
 add_mujoco_ros_unit_test(model_edit_batch_test SOURCES plugin_host/model_edit_batch_test.cpp)
 add_mujoco_ros_unit_test(sim_time_policy_test SOURCES plugin_host/sim_time_policy_test.cpp)
+add_mujoco_ros_unit_test(attach_detach_service_test SOURCES studio/attach_detach_service_test.cpp)
 add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_test.cpp)
 add_mujoco_ros_unit_test(web_payload_test SOURCES studio/web_payload_test.cpp)
 add_mujoco_ros_unit_test(web_model_store_test SOURCES studio/web_model_store_test.cpp)

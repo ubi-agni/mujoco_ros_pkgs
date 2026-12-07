@@ -2,7 +2,9 @@
 
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/logging.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/offscreen_camera_publisher.hpp>
+#include <mujoco_ros/studio/attach_detach_service.hpp>
 #include <mujoco_ros/studio/description_prepare.hpp>
 #include <mujoco_ros/studio/description_source_resolve.hpp>
 #include <mujoco_ros/util.hpp>
@@ -14,18 +16,24 @@
 #include <mujoco_ros/ros_one/middleware_ports.hpp>
 #include <mujoco_ros/ros_one/plugin_utils.hpp>
 #include <mujoco_ros/ros_one/server_context.hpp>
+#include <mujoco_ros_msgs/AttachModel.h>
+#include <mujoco_ros_msgs/DetachBody.h>
 #include <rosgraph_msgs/Clock.h>
 #else
 #include <mujoco_ros/ros_two/camera_stream_sink.hpp>
 #include <mujoco_ros/ros_two/middleware_ports.hpp>
 #include <mujoco_ros/ros_two/plugin_utils.hpp>
 #include <mujoco_ros/ros_two/server_context.hpp>
+#include <mujoco_ros_msgs/srv/attach_model.hpp>
+#include <mujoco_ros_msgs/srv/detach_body.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #endif
 
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cerrno>
 #include <climits>
 #include <cstring>
@@ -87,11 +95,12 @@ void RejectUnsupported(const ServerParams &params)
 	if (params.realtime.has_value() && *params.realtime != 1.0) {
 		MJR_WARN("realtime=%g is ignored: Studio paces the simulation from its own speed setting", *params.realtime);
 	}
-	MJR_WARN("The Studio host publishes only /clock (plus configured camera streams). It serves none of the "
-	         "simulation ROS services: set_pause, step, reset, reload, shutdown, set/get_body_state, "
-	         "set/get_geom_properties, set/get_gravity, set/get_eq_constraint_parameters, get_sim_info, "
-	         "get_plugin_stats, set_rt_factor, load_initial_joint_states and get_loading_request_state are "
-	         "absent. Calls to them will block or fail; drive the simulation from the Studio UI instead.");
+	MJR_WARN("The Studio host publishes /clock (plus configured camera streams) and serves only the attach_model and "
+	         "detach_body services. The other simulation ROS services are absent: set_pause, step, reset, reload, "
+	         "shutdown, set/get_body_state, set/get_geom_properties, set/get_gravity, "
+	         "set/get_eq_constraint_parameters, get_sim_info, get_plugin_stats, set_rt_factor, "
+	         "load_initial_joint_states and get_loading_request_state. Calls to them will block or fail; drive the "
+	         "simulation from the Studio UI instead.");
 }
 
 constexpr int kMaxPort = 65535;
@@ -218,6 +227,38 @@ void ApplyEmbedding(StudioServerOptions &options, const RosStudioEmbedding &embe
 	}
 }
 
+// How long quitting waits for a service call that is still running on the host.
+constexpr std::chrono::seconds kServiceDrainTimeout(5);
+
+// The services call into the Core, so they exist only between on_ready and on_quitting, while the handle is valid.
+// Quitting first drains the calls already running, since a callback cannot be stopped from outside and would
+// otherwise return through a destroyed Core. Service removal comes after, so it never waits on a blocked callback.
+template <typename Services, typename Make>
+void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &services, Make make)
+{
+	auto next_ready  = std::move(options.on_ready);
+	options.on_ready = [&services, make, next_ready = std::move(next_ready)](StudioServerHandle &handle) {
+		services = make(handle.core());
+		if (next_ready) {
+			next_ready(handle);
+		}
+	};
+	auto next_quitting  = std::move(options.on_quitting);
+	options.on_quitting = [&services, next_quitting = std::move(next_quitting)] {
+		if (services && !services->Drain(kServiceDrainTimeout)) {
+			// Continuing would let the stuck call touch a destroyed Core.
+			MJR_ERROR("An attach/detach service call is still running %lld s after quit was requested; aborting to "
+			          "avoid a use-after-free",
+			          static_cast<long long>(kServiceDrainTimeout.count()));
+			std::abort();
+		}
+		services.reset();
+		if (next_quitting) {
+			next_quitting();
+		}
+	};
+}
+
 #if MJR_ROS_VERSION == ROS_1
 
 class ClockPublisher final : public middleware::ITimePublisher
@@ -234,6 +275,41 @@ public:
 
 private:
 	ros::Publisher pub_;
+};
+
+class AttachDetachServices
+{
+public:
+	AttachDetachServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	    : gate_(std::make_shared<AttachDetachGate>(core))
+	    , attach_(nh.advertiseService("attach_model", &AttachDetachServices::Attach, this))
+	    , detach_(nh.advertiseService("detach_body", &AttachDetachServices::Detach, this))
+	{
+	}
+
+	/// See AttachDetachGate::Close.
+	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
+
+private:
+	bool Attach(mujoco_ros_msgs::AttachModel::Request &req, mujoco_ros_msgs::AttachModel::Response &res)
+	{
+		const auto result      = gate_->AttachModel(req.admin_hash, req.parent_name, req.mjcf, req.model_path);
+		res.success            = result.success;
+		res.status_message     = result.status_message;
+		res.attached_body_name = result.attached_body_name;
+		return true;
+	}
+	bool Detach(mujoco_ros_msgs::DetachBody::Request &req, mujoco_ros_msgs::DetachBody::Response &res)
+	{
+		const auto result  = gate_->DetachBody(req.admin_hash, req.body_name);
+		res.success        = result.success;
+		res.status_message = result.status_message;
+		return true;
+	}
+
+	std::shared_ptr<AttachDetachGate> gate_;
+	ros::ServiceServer attach_;
+	ros::ServiceServer detach_;
 };
 
 // nh.param would keep the default for a mistyped value and hide the configured listener.
@@ -329,6 +405,10 @@ int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
+	std::unique_ptr<AttachDetachServices> services;
+	ServeWhileRunning(options, services, [&nh](middleware::MiddlewareCore &core) {
+		return std::make_unique<AttachDetachServices>(nh, core);
+	});
 	LogWebViewerUrl(options);
 	return RunStudioServer(options);
 }
@@ -353,6 +433,41 @@ public:
 
 private:
 	rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr pub_;
+};
+
+class AttachDetachServices
+{
+public:
+	AttachDetachServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
+	    : gate_(std::make_shared<AttachDetachGate>(core))
+	{
+		using mujoco_ros_msgs::srv::AttachModel;
+		using mujoco_ros_msgs::srv::DetachBody;
+		// The callbacks own the gate, so one still running when the services are removed stays valid.
+		attach_ = node.create_service<AttachModel>(
+		    "~/attach_model",
+		    [gate = gate_](const std::shared_ptr<AttachModel::Request> req, std::shared_ptr<AttachModel::Response> res) {
+			    const auto result       = gate->AttachModel(req->admin_hash, req->parent_name, req->mjcf, req->model_path);
+			    res->success            = result.success;
+			    res->status_message     = result.status_message;
+			    res->attached_body_name = result.attached_body_name;
+		    });
+		detach_ = node.create_service<DetachBody>(
+		    "~/detach_body",
+		    [gate = gate_](const std::shared_ptr<DetachBody::Request> req, std::shared_ptr<DetachBody::Response> res) {
+			    const auto result   = gate->DetachBody(req->admin_hash, req->body_name);
+			    res->success        = result.success;
+			    res->status_message = result.status_message;
+		    });
+	}
+
+	/// See AttachDetachGate::Close.
+	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
+
+private:
+	std::shared_ptr<AttachDetachGate> gate_;
+	rclcpp::Service<mujoco_ros_msgs::srv::AttachModel>::SharedPtr attach_;
+	rclcpp::Service<mujoco_ros_msgs::srv::DetachBody>::SharedPtr detach_;
 };
 
 // Parameters come from launch overrides (automatically declared), so an absent key is simply unset. A key of the
@@ -436,6 +551,10 @@ int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_pt
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
+	std::unique_ptr<AttachDetachServices> services;
+	ServeWhileRunning(options, services, [&node](middleware::MiddlewareCore &core) {
+		return std::make_unique<AttachDetachServices>(*node, core);
+	});
 	LogWebViewerUrl(options);
 	return RunStudioServer(options);
 }
