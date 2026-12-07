@@ -37,7 +37,7 @@ Runtime Model Attach And Detach
 The Studio host can add a body tree to the running model and remove one, keeping the simulation state.
 
 ``attach_model`` (``mujoco_ros_msgs/AttachModel``)
-  Attaches a child model under ``parent_name`` (a body, a frame, or ``world``) and returns ``attached_body_name``.
+  Attaches a child model under ``parent_name`` (a body, a frame, or ``world``) and returns ``attached_body_name``. An empty ``parent_name`` is rejected rather than treated as ``world``.
   Set exactly one of ``mjcf`` (the MJCF text) or ``model_path`` (a file path); setting both or neither is rejected.
   The child's ``worldbody`` must hold exactly one named top-level body. A relative ``model_path`` is relative to the server process's working directory. Meshes and textures the file names are read from the file's own directory, honouring its ``meshdir`` / ``texturedir``. A missing asset fails the request. An in-process ``mjSpec`` cannot cross ROS, so that input exists only in the Python and C++ APIs.
 
@@ -47,7 +47,7 @@ The Studio host can add a body tree to the running model and remove one, keeping
 Both services report failure through ``success`` and ``status_message``. A refused or failed request leaves the running model unchanged.
 They need the matching ``admin_hash`` in eval mode, like the other mutating calls.
 
-When the new model has a different size, the state is carried over by name: joints and actuators that survive keep their ``qpos``, ``qvel``, ``ctrl`` and ``act`` values, matched by joint or actuator name. Simulation time is kept. New degrees of freedom start at their model defaults. If the carry-over cannot be mapped, the request fails and the prior model stays live.
+When the new model has a different size, the state is carried over by name: joints and actuators that survive keep their ``qpos``, ``qvel``, ``ctrl`` and ``act`` values, matched by joint or actuator name (an unnamed joint is matched by its body's name plus its position among that body's joints; a joint on an unnamed body refuses the request). Simulation time is kept. New degrees of freedom start at their model defaults. If the carry-over cannot be mapped, the request fails and the prior model stays live.
 
 Attached content is objects only: bodies, geoms, joints, actuators, sensors and the like. Plugins and plugin configuration in the child are not loaded.
 

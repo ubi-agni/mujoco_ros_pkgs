@@ -13,6 +13,9 @@ AttachModelResult HandleAttachModel(middleware::MiddlewareCore &core, const std:
                                     const std::string &parent_name, const std::string &mjcf,
                                     const std::string &model_path)
 {
+	if (parent_name.empty()) {
+		return { false, "Attach needs a non-empty parent_name: a body, a frame, or \"world\"", "" };
+	}
 	if (mjcf.empty() == model_path.empty()) {
 		return { false, "Attach needs exactly one of mjcf and model_path to be non-empty", "" };
 	}

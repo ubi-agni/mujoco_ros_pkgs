@@ -88,7 +88,7 @@ Control And Runtime Settings
 * ``get_gravity()`` / ``set_gravity([x, y, z])`` read and write the model gravity.
 * ``attach_from_string(mjcf, parent_name)``, ``attach_from_path(path, parent_name)``,
   ``attach_from_spec(spec, parent_name)`` and ``detach_body(body_name)`` edit the running model while keeping
-  its state. ``parent_name`` is a body, a frame or ``"world"``; the attach calls return the attached root body
+  its state. ``parent_name`` is a body, a frame or ``"world"``, and an empty string raises ``RuntimeError``; the attach calls return the attached root body
   name. ``attach_from_spec`` takes a ``mujoco.MjSpec`` and attaches a copy. A refused or failed request raises
   ``RuntimeError`` and leaves the model unchanged. In eval mode all four need the admin hash (``admin_hash=``).
   Unlike ``pause()``, which returns ``False`` when refused, an admin refusal here raises ``RuntimeError``.

@@ -406,6 +406,90 @@ TEST_F(StudioAttach, AttachMissingParentKeepsPrior)
 	EXPECT_EQ(model(), model_before);
 }
 
+// A missing parent must not mean "the world": an object would appear at the origin and the caller would see success.
+TEST_F(StudioAttach, AttachEmptyParentKeepsPrior)
+{
+	SetDistinctDynamics();
+	const Snapshot before = Snap();
+
+	try {
+		Attach(kSphereXml, "");
+		FAIL() << "an empty parent must throw";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("parent"), std::string::npos) << e.what();
+	}
+	EXPECT_THROW(AttachPath(kCubeDir / "cube.xml", ""), std::runtime_error);
+	char error[1000] = "";
+	mjSpec *child    = mj_parseXMLString(kSphereXml, nullptr, error, sizeof(error));
+	ASSERT_NE(child, nullptr) << error;
+	EXPECT_THROW(AttachSpec(child, ""), std::runtime_error);
+	mj_deleteSpec(child);
+
+	ExpectKept(before);
+	EXPECT_LT(Id(mjOBJ_BODY, "sphere"), 0);
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the refusals did not poison the live spec";
+}
+
+// "worldbody" is the MJCF spelling of the world body.
+TEST_F(StudioAttach, AttachUnderWorldbodyAliasSucceeds)
+{
+	SetDistinctDynamics();
+
+	EXPECT_EQ(Attach(kSphereXml, "worldbody"), "sphere");
+
+	ASSERT_GE(Id(mjOBJ_BODY, "sphere"), 0);
+	EXPECT_EQ(model()->body_parentid[Id(mjOBJ_BODY, "sphere")], 0) << "the world body is the parent";
+	ExpectSurvivorDynamics();
+}
+
+// A frame is a valid parent: the attached body takes the frame's pose.
+TEST_F(StudioAttach, AttachUnderFrameSucceeds)
+{
+	LoadLiveModel(R"(<mujoco><worldbody>
+<frame name="mount" pos="1 2 3"><body name="a"><joint name="ja" type="hinge" axis="0 1 0"/>
+<geom type="sphere" size="0.05"/></body></frame></worldbody></mujoco>)");
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+
+	EXPECT_EQ(Attach(kPendulumXml, "mount"), "pendulum");
+
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before);
+	const int pendulum = Id(mjOBJ_BODY, "pendulum");
+	ASSERT_GE(pendulum, 0);
+	EXPECT_EQ(model()->body_pos[3 * pendulum + 0], 1.0);
+	EXPECT_EQ(model()->body_pos[3 * pendulum + 1], 2.0);
+	EXPECT_EQ(model()->body_pos[3 * pendulum + 2], 3.0);
+	EXPECT_EQ(data()->qpos[QposAdr("ja")], 0.7);
+	EXPECT_EQ(data()->time, 3.25);
+}
+
+// The attach returns the child's one top-level body, so a child without exactly one named is refused up front.
+TEST_F(StudioAttach, AttachRefusesChildWithoutOneNamedTopLevelBody)
+{
+	SetDistinctDynamics();
+	const Snapshot before            = Snap();
+	const std::string bad_children[] = {
+		"<mujoco/>",
+		"<mujoco><worldbody/></mujoco>",
+		R"(<mujoco><worldbody><geom type="plane" size="1 1 0.1"/></worldbody></mujoco>)",
+		R"(<mujoco><worldbody><body name="one"><geom type="sphere" size="0.1"/></body>
+<body name="two"><geom type="sphere" size="0.1"/></body></worldbody></mujoco>)",
+		R"(<mujoco><worldbody><body><geom type="sphere" size="0.1"/></body></worldbody></mujoco>)",
+	};
+
+	for (const std::string &child : bad_children) {
+		try {
+			Attach(child, "world");
+			FAIL() << "a child without exactly one named top-level body must throw: " << child;
+		} catch (const std::runtime_error &e) {
+			EXPECT_NE(std::string(e.what()).find("worldbody"), std::string::npos) << e.what();
+		}
+	}
+
+	ExpectKept(before);
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the refusals did not poison the live spec";
+	ExpectSurvivorDynamics();
+}
+
 TEST_F(StudioAttach, AttachCubeFromPathPreservesSurvivorQposTime)
 {
 	SetDistinctDynamics();

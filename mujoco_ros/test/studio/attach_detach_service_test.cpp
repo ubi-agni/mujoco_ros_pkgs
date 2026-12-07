@@ -45,6 +45,19 @@ TEST(AttachDetachService, AttachModelRejectsEmptyPayload)
 	EXPECT_EQ(backend.attach_calls, 0);
 }
 
+TEST(AttachDetachService, AttachModelRejectsEmptyParent)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+
+	const auto result = HandleAttachModel(core, backend.admin_hash, "", "<mujoco/>", "");
+
+	EXPECT_FALSE(result.success);
+	EXPECT_NE(result.status_message.find("parent_name"), std::string::npos) << result.status_message;
+	EXPECT_TRUE(result.attached_body_name.empty());
+	EXPECT_EQ(backend.attach_calls, 0);
+}
+
 TEST(AttachDetachService, AttachModelDispatchesMjcfToHost)
 {
 	FakeControlBackend backend;

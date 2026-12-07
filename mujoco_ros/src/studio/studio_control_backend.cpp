@@ -61,10 +61,14 @@ std::string AttachRootName(const mjSpec &child)
 	return root;
 }
 
-// Parent by body name first (`world` and `worldbody` are the world body), else by frame name.
+// Parent by body name first (`world` and `worldbody` are the world body), else by frame name. An empty name resolves
+// to nothing: a caller that left the parent out must not get the object at the world origin.
 mjsElement *ResolveAttachParent(mjSpec *spec, const std::string &name)
 {
-	const std::string body_name = (name.empty() || name == "worldbody") ? "world" : name;
+	if (name.empty()) {
+		return nullptr;
+	}
+	const std::string body_name = name == "worldbody" ? "world" : name;
 	if (mjsBody *body = mjs_findBody(spec, body_name.c_str())) {
 		return body->element;
 	}
@@ -639,6 +643,11 @@ bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_
 
 std::string StudioControlBackend::AttachChild(SpecPtr child, const std::string &parent_name)
 {
+	if (parent_name.empty()) {
+		const std::string message = "Attach needs a non-empty parent name: a body, a frame, or \"world\"";
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
 	auto request         = std::make_shared<AttachRequest>();
 	request->root_name   = AttachRootName(*child);
 	request->parent_name = parent_name;
