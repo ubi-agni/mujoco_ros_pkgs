@@ -18,6 +18,7 @@
 #include <cstring>
 #include <memory>
 #include <span> // NOLINT
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -180,6 +181,20 @@ void ModelHolder::SetLoadError(std::string_view error)
 {
 	strncpy(error_, error.data(), sizeof(error_) - 1);
 	error_[sizeof(error_) - 1] = 0;
+}
+
+void ModelHolder::AttachSpec(mjSpec *spec)
+{
+	if (spec == nullptr) {
+		throw std::invalid_argument("ModelHolder::AttachSpec: spec is null");
+	}
+	if (spec_ != nullptr) {
+		throw std::logic_error("ModelHolder::AttachSpec: the holder already has a spec");
+	}
+	if (!ok()) {
+		throw std::logic_error("ModelHolder::AttachSpec: the holder has no valid model to attach a spec to");
+	}
+	spec_ = spec;
 }
 
 mjSpec *ModelHolder::ReleaseSpec()

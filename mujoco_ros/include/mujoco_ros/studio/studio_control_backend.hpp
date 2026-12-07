@@ -64,6 +64,10 @@ public:
 	void SetWorldReloadSession(WorldReloadSession session);
 	/// Any thread: whether Reload world has a session to rebuild from.
 	bool HasWorldReloadSession() const;
+	/// Physics lock held: composes the session's inputs into a spec the caller owns (mj_deleteSpec), provided their
+	/// digest still equals the one of the live model. Returns nullptr with the reason in `error` when the inputs
+	/// changed since the load or the compose fails, and nullptr with an empty `error` when there is no session.
+	mjSpec *ComposeLiveSpec(std::string &error);
 	/// Physics lock held: moves the compiled model a Reload world composed into `mjb`; false when none is waiting.
 	/// The swap then counts as in flight until FinishWorldSwap.
 	bool TakeWorldSwap(std::vector<std::byte> &mjb);

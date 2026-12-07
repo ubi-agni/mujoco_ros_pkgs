@@ -96,6 +96,9 @@ public:
 		std::function<bool()> reload_world_available;
 		std::function<void(std::function<void(std::string)>)> reload_world;
 
+		// See LauncherConfig::ensure_live_spec. Unset: a model without a spec keeps none.
+		std::function<mjSpec *(std::string &error)> ensure_live_spec;
+
 		// Optional verbose breadcrumb sink (empty: silent).
 		std::function<void(const std::string &)> log_debug;
 	};
@@ -381,6 +384,12 @@ private:
 	void SpecExplorerGui(ViewerUiContext &ctx);
 	void SpecEditorGui(ViewerUiContext &ctx);
 
+	// Gives a model that was loaded without a spec (e.g. from .mjb) its spec from the host, once: SpecExplorer and
+	// SpecEditor share it. Does nothing while a spec is present, so edits are never overwritten. Only the model the
+	// host installed qualifies (see live_spec_claimed_). A host failure is reported once per model and not retried
+	// until the model changes. Returns whether a spec is present afterwards.
+	bool EnsureLiveSpec();
+
 	mjSpec *spec() { return model_holder_->spec(); }
 	mjModel *model() { return model_holder_->model(); }
 	mjData *data() { return model_holder_->data(); }
@@ -435,6 +444,18 @@ private:
 	MutationGuard may_mutate_;
 	std::function<bool()> reload_world_available_;
 	std::function<void(std::function<void(std::string)>)> reload_world_;
+	std::function<mjSpec *(std::string &error)> ensure_live_spec_;
+	// Whether the host's spec still describes the loaded model; see BuildModel. full_load_seen_ marks the host's own
+	// initial load as consumed.
+	bool live_spec_claimed_ = true;
+	bool full_load_seen_    = false;
+	// model_change_ at which the host could not supply a spec (not asked again until it changes) and why. An empty
+	// reason means the host has none to give, which is shown as the plain "No mjSpec loaded.".
+	std::optional<std::uint64_t> live_spec_failed_change_;
+	std::string live_spec_error_;
+	// model_change_ at which the attached spec was last logged, so the per-frame check logs once per model; starts below
+	// the first model_change_ value.
+	std::uint64_t live_spec_noted_change_ = 0;
 	// Errors reported from other threads; shared so a late report after the App is gone stays harmless.
 	struct PostedLoadError
 	{

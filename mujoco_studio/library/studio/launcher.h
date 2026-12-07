@@ -119,6 +119,14 @@ struct LauncherConfig
 	std::function<bool()> reload_world_available;
 	std::function<void(std::function<void(std::string)> report_error)> reload_world;
 
+	// Spec for a model that was loaded without one (e.g. a composed .mjb): called on the UI thread under the physics
+	// lock when SpecExplorer or SpecEditor first needs a spec while none is attached. Returns a spec describing the
+	// loaded model that Studio then owns (mj_deleteSpec), or nullptr. A reason in `error` is shown as a load error;
+	// nullptr with no reason means there is none to give. Studio does not ask again until the model changes. It asks
+	// only for the model it loaded first and for Reload world swaps; any other model load ends the host's claim.
+	// Unset: such a model stays without a spec.
+	std::function<mjSpec *(std::string &error)> ensure_live_spec;
+
 	WebUiConfig web_ui;
 
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding

@@ -208,8 +208,11 @@ int RunStudioServer(const StudioServerOptions &options)
          fail(e.what());
       }
 	};
-	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
-	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
+	if (load.world_reload.has_value()) {
+		config.ensure_live_spec = [&backend](std::string &error) { return backend.ComposeLiveSpec(error); };
+	}
+	config.on_app_created   = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
+	config.on_app_ready     = [&](mujoco::studio::SimControl &) {
       // A paused start never steps, so nothing else would announce the loaded model's time.
       if (options.start_paused.value_or(false) && !load.model_file.empty()) {
          options.time_publisher->PublishSimTime(0);

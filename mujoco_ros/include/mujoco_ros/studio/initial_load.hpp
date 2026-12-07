@@ -2,6 +2,8 @@
 
 #include <mujoco_ros/description_bundle.hpp>
 
+#include <mujoco/mujoco.h>
+
 #include <functional>
 #include <optional>
 #include <string>
@@ -16,6 +18,17 @@ struct WorldReloadSession
 	/// path of a new temp .mjb that the caller removes. Throws std::runtime_error on any world, compose or compile
 	/// failure; nothing else is touched.
 	std::function<std::string()> compose_world;
+
+	/// Digest of the compose inputs (robot cache, world file, options) as they are on disk now.
+	std::function<std::string()> hash_compose_inputs;
+	/// Same compose as compose_world, returned as an uncompiled spec the caller owns (mj_deleteSpec). Throws
+	/// std::runtime_error on any world or compose failure.
+	std::function<mjSpec *()> compose_spec;
+	/// Robot cache entry and world file (empty: the built-in default world) the digest covers; for diagnostics.
+	std::string robot_cache_path;
+	std::string world_path;
+	/// Digest of the inputs the live model was composed from; set at the initial load and after each Reload world.
+	std::string composed_inputs_hash;
 };
 
 /// What Studio loads at startup.

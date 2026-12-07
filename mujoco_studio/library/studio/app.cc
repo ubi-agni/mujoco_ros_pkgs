@@ -155,6 +155,7 @@ App::App(Config config)
     , may_mutate_(std::move(config.may_mutate))
     , reload_world_available_(std::move(config.reload_world_available))
     , reload_world_(std::move(config.reload_world))
+    , ensure_live_spec_(std::move(config.ensure_live_spec))
     , log_debug_(std::move(config.log_debug))
     , native_ui_context_(ViewerUiContext::Host::kNative, may_mutate_, std::move(config.viewer_role),
                          std::move(config.take_control))
@@ -313,6 +314,53 @@ bool App::RequestReloadWorld(ViewerUiContext &ctx)
 		const std::lock_guard<std::mutex> lock(posted->mutex);
 		posted->message = std::move(error);
 	});
+	return true;
+}
+
+bool App::EnsureLiveSpec()
+{
+	if (has_spec()) {
+		if (log_debug_ && live_spec_noted_change_ != model_change_) {
+			log_debug_("Lazy Spec: spec already attached, not seeding again");
+		}
+		live_spec_noted_change_ = model_change_;
+		return true;
+	}
+	// Without a host spec the model keeps the quiet "No mjSpec loaded." state; nothing is reported.
+	if (!ensure_live_spec_ || !live_spec_claimed_ || !has_model() || live_spec_failed_change_ == model_change_) {
+		return false;
+	}
+
+	const auto fail = [&](const std::string &why) {
+		live_spec_failed_change_ = model_change_;
+		live_spec_error_         = why;
+		RecordLoadError("No spec for this model: " + why);
+		if (log_debug_) {
+			log_debug_("Lazy Spec: not attached: " + why);
+		}
+		return false;
+	};
+
+	std::string error;
+	std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> host_spec(ensure_live_spec_(error), &mj_deleteSpec);
+	if (!host_spec) {
+		// No spec and no reason: the host has none to give, which is not a failure.
+		if (error.empty()) {
+			live_spec_failed_change_ = model_change_;
+			live_spec_error_.clear();
+			if (log_debug_) {
+				log_debug_("Lazy Spec: the host has no spec for this model");
+			}
+			return false;
+		}
+		return fail(error);
+	}
+	model_holder_->AttachSpec(host_spec.release());
+	spec_editor_.Reset(*spec());
+	live_spec_noted_change_ = model_change_;
+	if (log_debug_) {
+		log_debug_("Lazy Spec: attached, SpecEditor seeded");
+	}
 	return true;
 }
 
@@ -911,6 +959,13 @@ static void CopyRunningState(const mjModel &next_model, const mjData &old_data, 
 
 bool App::BuildModel(const BuildModelInfo &info)
 {
+	// The host's spec describes the model the host installed: the first full load (its own initial load) and later
+	// Reload world swaps. Any other full load, including a stock reload, replaces that model, so the claim ends.
+	if (std::holds_alternative<FileModel>(info) || std::holds_alternative<BufferModel>(info) ||
+	    std::holds_alternative<EmptyModel>(info)) {
+		live_spec_claimed_ = live_spec_claimed_ && !full_load_seen_;
+		full_load_seen_    = true;
+	}
 	if (std::holds_alternative<RecompileFromSpec>(info)) {
 		// SpecEditor compile keeps the running dynamics: no OnModelLoaded, no ResetPhysics (ADR 2026-12-03-5d6f).
 		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
@@ -978,6 +1033,8 @@ bool App::BuildModel(const BuildModelInfo &info)
 		CopyRunningState(*tmp_holder->model(), *data(), *tmp_holder->data());
 		model_holder_ = std::move(tmp_holder);
 		load_error_   = model_holder_->warning();
+		// The host composed this model from its session, so its spec describes it again.
+		live_spec_claimed_ = true;
 		RefreshAfterModelSwap(saved_key);
 		// A later Studio reload loads what is running now, not the model the session started with.
 		const auto &swapped = std::get<SwapModelKeepingState>(info).buffer;
@@ -2183,8 +2240,11 @@ void App::DataInspectorGui(ViewerUiContext &ctx)
 
 void App::SpecExplorerGui(ViewerUiContext &ctx)
 {
-	if (!has_spec()) {
+	if (!EnsureLiveSpec()) {
 		ImGui::Text("No mjSpec loaded.");
+		if (live_spec_failed_change_ == model_change_ && !live_spec_error_.empty()) {
+			ImGui::TextWrapped("%s", live_spec_error_.c_str());
+		}
 		return;
 	}
 
@@ -2260,11 +2320,16 @@ void App::SpecExplorerGui(ViewerUiContext &ctx)
 
 void App::SpecEditorGui(ViewerUiContext &ctx)
 {
-	// Host loads often arrive as .mjb (no mjSpec). SpecExplorer already bails; SpecEditor
-	// must too — expanding Body Tree called mjs_firstElement(nullptr) and SIGSEGV'd.
+	// Host loads often arrive as .mjb (no mjSpec); the host may supply one. Without it the editor must bail:
+	// expanding Body Tree called mjs_firstElement(nullptr) and SIGSEGV'd.
+	EnsureLiveSpec();
 	if (spec_editor_.GetActiveSpec() == nullptr) {
 		ImGui::Text("No mjSpec loaded.");
-		ImGui::TextWrapped("SpecEditor needs a model loaded from MJCF/URDF with a live Spec, not a compiled .mjb.");
+		if (live_spec_failed_change_ == model_change_ && !live_spec_error_.empty()) {
+			ImGui::TextWrapped("%s", live_spec_error_.c_str());
+		} else {
+			ImGui::TextWrapped("SpecEditor needs a model loaded from MJCF/URDF with a live Spec, not a compiled .mjb.");
+		}
 		return;
 	}
 

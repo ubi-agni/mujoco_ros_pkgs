@@ -36,6 +36,8 @@ thread_local bool in_physics_callback = false;
 struct StudioControlBackend::WorldSwap
 {
 	std::vector<std::byte> mjb;
+	// Digest of the compose inputs this model is built from; becomes the session's once the swap is installed.
+	std::string inputs_hash;
 	// Empty when installed, otherwise why the prior model was kept.
 	std::promise<std::string> outcome;
 	// Whoever flips it first decides: the physics thread installs the swap, or the timed-out caller cancels it.
@@ -364,6 +366,8 @@ void StudioControlBackend::ControlRequestReload()
 
 void StudioControlBackend::SetWorldReloadSession(WorldReloadSession session)
 {
+	ControlLogDebug("Lazy Spec: session compose inputs hash=" + session.composed_inputs_hash + ", robot cache '" +
+	                session.robot_cache_path + "', world '" + session.world_path + "'");
 	std::lock_guard<std::mutex> lock(world_reload_mutex_);
 	world_reload_session_ = std::move(session);
 }
@@ -374,18 +378,62 @@ bool StudioControlBackend::HasWorldReloadSession() const
 	return world_reload_session_.has_value();
 }
 
+mjSpec *StudioControlBackend::ComposeLiveSpec(std::string &error)
+{
+	std::function<std::string()> hash_inputs;
+	std::function<mjSpec *()> compose_spec;
+	std::string expected_hash;
+	{
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		if (world_reload_session_.has_value()) {
+			hash_inputs   = world_reload_session_->hash_compose_inputs;
+			compose_spec  = world_reload_session_->compose_spec;
+			expected_hash = world_reload_session_->composed_inputs_hash;
+		}
+	}
+	if (!hash_inputs || !compose_spec) {
+		// Not an error: a model without a session simply has no spec to give.
+		ControlLogDebug("Lazy Spec: no description bundle session, nothing to rebuild the spec from");
+		return nullptr;
+	}
+	try {
+		const std::string current_hash = hash_inputs();
+		ControlLogDebug("Lazy Spec: compose inputs hash=" + current_hash + ", hash at load=" + expected_hash);
+		if (current_hash != expected_hash) {
+			error = "The robot cache or world file changed since the model was loaded, so a spec rebuilt from them would "
+			        "not describe it. Reload world or reload the model first.";
+			ControlLogDebug("Lazy Spec: hash mismatch, no spec attached");
+			return nullptr;
+		}
+		const auto start = std::chrono::steady_clock::now();
+		mjSpec *spec     = compose_spec();
+		ControlLogDebug(
+		    "Lazy Spec: rebuilt in " +
+		    std::to_string(
+		        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()) +
+		    " ms");
+		return spec;
+	} catch (const std::exception &e) {
+		error = std::string("Could not rebuild the spec: ") + e.what();
+		ControlLogDebug("Lazy Spec: " + error);
+		return nullptr;
+	}
+}
+
 void StudioControlBackend::ControlRequestReloadWorld()
 {
 	if (in_physics_callback) {
 		throw std::logic_error("Reload world cannot run inside a physics callback: it waits for the physics thread");
 	}
 	std::function<std::string()> compose_world;
+	std::function<std::string()> hash_inputs;
 	{
 		std::lock_guard<std::mutex> lock(world_reload_mutex_);
 		if (!world_reload_session_.has_value()) {
 			throw std::logic_error("Reload world needs a description bundle session: nothing to compose into a world");
 		}
 		compose_world = world_reload_session_->compose_world;
+		hash_inputs   = world_reload_session_->hash_compose_inputs;
 	}
 	{
 		std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -394,6 +442,8 @@ void StudioControlBackend::ControlRequestReloadWorld()
 		}
 	}
 
+	// Hashed before composing: an edit in between leaves a stale digest, which later fails loud instead of matching.
+	const std::string inputs_hash = hash_inputs ? hash_inputs() : std::string();
 	// Heavy (world parse, robot attach, compile): never on Studio's physics thread.
 	const std::string composed = compose_world();
 	const struct RemoveComposed
@@ -402,7 +452,8 @@ void StudioControlBackend::ControlRequestReloadWorld()
 		~RemoveComposed() { std::remove(path.c_str()); }
 	} remove_composed{ composed };
 
-	auto swap = std::make_shared<WorldSwap>();
+	auto swap         = std::make_shared<WorldSwap>();
+	swap->inputs_hash = inputs_hash;
 	{
 		std::ifstream in(composed, std::ios::binary | std::ios::ate);
 		const std::streamoff size = in ? static_cast<std::streamoff>(in.tellg()) : 0;
@@ -467,6 +518,11 @@ void StudioControlBackend::FinishWorldSwap(const char *error)
 		std::lock_guard<std::mutex> lock(world_reload_mutex_);
 		swap = std::move(in_flight_world_swap_);
 		in_flight_world_swap_.reset();
+		// The installed model replaced the one the session's digest described; the app has dropped that model's spec.
+		if (swap && error == nullptr && world_reload_session_.has_value() && !swap->inputs_hash.empty()) {
+			world_reload_session_->composed_inputs_hash = swap->inputs_hash;
+			ControlLogDebug("Lazy Spec: Reload world installed, compose inputs hash=" + swap->inputs_hash);
+		}
 	}
 	if (swap) {
 		swap->outcome.set_value(error != nullptr ? std::string(error) : std::string());

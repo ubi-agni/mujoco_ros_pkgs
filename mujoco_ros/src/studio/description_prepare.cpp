@@ -9,8 +9,10 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace mujoco_ros::studio {
 
@@ -51,6 +53,17 @@ private:
 	std::filesystem::path path_;
 };
 
+std::string ReadFileBytes(const std::string &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in) {
+		throw std::runtime_error("Initial load: cannot read '" + path + "'");
+	}
+	std::ostringstream bytes;
+	bytes << in.rdbuf();
+	return bytes.str();
+}
+
 } // namespace
 
 InitialLoad ConvertResolvedDescription(const std::string &modelfile, const ResolvedDescriptionTexts &texts,
@@ -70,6 +83,9 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 		srdf_file = std::make_unique<TempTextFile>(dir, ".srdf", *srdf_text);
 	}
 
+	// A world edited while it is composed would leave a digest that matches the new bytes but a model of the old ones.
+	const std::string world_bytes_before = modelfile.empty() ? std::string() : ReadFileBytes(modelfile);
+
 	// nullptr world selects the built-in default_world inside the converter.
 	std::unique_ptr<mjSpec, SpecDeleter> world;
 	if (!modelfile.empty()) {
@@ -88,9 +104,23 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 	                                                options.base_mode, nullptr, &robot_ref);
 	InitialLoad load{ composed, composed, std::nullopt };
 	if (!robot_ref.path.empty()) {
-		load.world_reload = WorldReloadSession{ [modelfile, robot_ref] {
+		WorldReloadSession session;
+		session.compose_world = [modelfile, robot_ref] {
 			return ComposeRobotCacheIntoWorldFile(robot_ref.path, modelfile, robot_ref.compose_options);
-		} };
+		};
+		session.hash_compose_inputs = [modelfile, robot_ref] {
+			return HashComposeInputs(robot_ref.path, modelfile, robot_ref.compose_options);
+		};
+		session.compose_spec = [modelfile, robot_ref] {
+			return ComposeRobotCacheIntoWorldSpec(robot_ref.path, modelfile, robot_ref.compose_options);
+		};
+		session.robot_cache_path     = robot_ref.path;
+		session.world_path           = modelfile;
+		session.composed_inputs_hash = session.hash_compose_inputs();
+		if (!modelfile.empty() && ReadFileBytes(modelfile) != world_bytes_before) {
+			throw std::runtime_error("Initial load: world '" + modelfile + "' changed while it was being composed");
+		}
+		load.world_reload = std::move(session);
 	}
 	return load;
 }

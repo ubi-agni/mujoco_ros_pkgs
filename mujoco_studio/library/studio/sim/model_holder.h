@@ -67,6 +67,11 @@ public:
 	// describes the failure (so ok() is false until the next successful call).
 	bool Recompile();
 
+	// Takes ownership of a spec for a model that was loaded without one (e.g. from .mjb). The live model and data
+	// stay as they are; the caller vouches that the spec describes them. Throws std::invalid_argument when `spec` is
+	// null and std::logic_error when the holder already has a spec or has no valid model.
+	void AttachSpec(mjSpec *spec);
+
 	// Releases ownership of the underlying MuJoCo structures. Callers are now
 	// responsible for calling the appropriate `mj_delete*` function on these
 	// objects.

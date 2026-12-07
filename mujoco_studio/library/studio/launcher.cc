@@ -84,6 +84,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	    .take_control           = std::move(config.take_control),
 	    .reload_world_available = std::move(config.reload_world_available),
 	    .reload_world           = std::move(config.reload_world),
+	    .ensure_live_spec       = std::move(config.ensure_live_spec),
 	    .log_debug              = config.log_debug,
 	});
 

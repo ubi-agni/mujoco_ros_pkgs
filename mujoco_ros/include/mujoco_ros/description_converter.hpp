@@ -208,6 +208,19 @@ mjSpec *LoadDefaultWorldSpec();
 std::string ComposeRobotCacheIntoWorldFile(const std::string &robot_cache_path, const std::string &world_mjcf_path,
                                            const ComposeOptions &options);
 
+// Same compose as ComposeRobotCacheIntoWorldFile, but returns the composed spec uncompiled instead of a model file, so
+// an editor can own it next to a model that was compiled elsewhere. Mesh and texture files the robot cache lists are
+// rewritten to absolute paths, so compiling the spec later needs no mesh VFS. Caller owns the spec and must
+// mj_deleteSpec() it. Throws std::runtime_error on the same failures as the file variant, minus compile errors.
+mjSpec *ComposeRobotCacheIntoWorldSpec(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                                       const ComposeOptions &options);
+
+// Digest of everything ComposeRobotCacheIntoWorldSpec reads: the robot cache bytes, the world MJCF bytes (empty path:
+// the built-in default world) and `options`. Equal digests mean the same compose result. Throws std::runtime_error
+// when a named file cannot be read. Not stable across builds; compare within one process only.
+std::string HashComposeInputs(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                              const ComposeOptions &options);
+
 // Where the robot of a SaveDescriptionToTempMjb call was cached and how it was composed, so a later
 // ComposeRobotCacheIntoWorldFile reproduces the same robot placement against an edited world.
 struct RobotCacheRef

@@ -1453,10 +1453,9 @@ CachedRobot LoadRobotCache(const std::string &robot_cache_path)
 }
 
 // Single place where a robot meets a world: composes into a fresh copy of
-// world_spec (LoadDefaultWorldSpec() when null), compiles, and saves a temp
-// .mjb. Never mutates world_spec. Does not own robot_spec.
-std::string ComposeToTempMjb(const mjSpec *world_spec, mjSpec *robot_spec,
-                             const std::map<std::string, std::string> &basename_to_dir, const ComposeOptions &options)
+// world_spec (LoadDefaultWorldSpec() when null) and returns it uncompiled; the
+// caller owns it. Never mutates world_spec. Does not own robot_spec.
+mjSpec *ComposeToSpec(const mjSpec *world_spec, mjSpec *robot_spec, const ComposeOptions &options)
 {
 	SpecPtr owned_default(nullptr, &mj_deleteSpec);
 	if (world_spec == nullptr) {
@@ -1475,6 +1474,14 @@ std::string ComposeToTempMjb(const mjSpec *world_spec, mjSpec *robot_spec,
 		throw;
 	}
 	// A rejected mjs_attach may poison compose_target, so any other exception leaves it undeleted.
+	return compose_target;
+}
+
+// Composes (see ComposeToSpec), compiles with the robot's mesh VFS, and saves a temp .mjb.
+std::string ComposeToTempMjb(const mjSpec *world_spec, mjSpec *robot_spec,
+                             const std::map<std::string, std::string> &basename_to_dir, const ComposeOptions &options)
+{
+	mjSpec *compose_target = ComposeToSpec(world_spec, robot_spec, options);
 
 	LogSpecActuatorInventory("compile-before", compose_target);
 	mjModel *model = CompileWithMeshVfs(compose_target, basename_to_dir);
@@ -1492,6 +1499,24 @@ std::string ComposeToTempMjb(const mjSpec *world_spec, mjSpec *robot_spec,
 	mj_deleteModel(model);
 	mj_deleteSpec(compose_target);
 	return tmp_path;
+}
+
+// The robot's meshes and textures are named by basename and found through a VFS built from basename_to_dir. A spec
+// handed to an editor outlives that VFS, so each such file is pointed at its directory instead.
+void PointAssetsAtTheirDirectories(mjSpec *spec, const std::map<std::string, std::string> &basename_to_dir)
+{
+	const auto point = [&](mjString *file) {
+		const char *name = file != nullptr ? mjs_getString(file) : nullptr;
+		if (name == nullptr)
+			return;
+		const auto dir = basename_to_dir.find(name);
+		if (dir != basename_to_dir.end())
+			mjs_setString(file, (dir->second + name).c_str());
+	};
+	for (mjsElement *el = mjs_firstElement(spec, mjOBJ_MESH); el != nullptr; el = mjs_nextElement(spec, el))
+		point(mjs_asMesh(el)->file);
+	for (mjsElement *el = mjs_firstElement(spec, mjOBJ_TEXTURE); el != nullptr; el = mjs_nextElement(spec, el))
+		point(mjs_asTexture(el)->file);
 }
 
 std::string ComposeCachedRobot(const std::string &robot_cache_path, const mjSpec *world_spec,
@@ -1515,6 +1540,43 @@ std::string ComposeRobotCacheIntoWorldFile(const std::string &robot_cache_path, 
 		throw std::runtime_error("Robot Description Converter: failed to parse world '" + world_mjcf_path +
 		                         "': " + error);
 	return ComposeCachedRobot(robot_cache_path, world.get(), options);
+}
+
+mjSpec *ComposeRobotCacheIntoWorldSpec(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                                       const ComposeOptions &options)
+{
+	CachedRobot robot = LoadRobotCache(robot_cache_path);
+
+	SpecPtr world(nullptr, &mj_deleteSpec);
+	if (!world_mjcf_path.empty()) {
+		char error[1000] = { 0 };
+		world.reset(mj_parseXML(world_mjcf_path.c_str(), nullptr, error, sizeof(error)));
+		if (world == nullptr)
+			throw std::runtime_error("Robot Description Converter: failed to parse world '" + world_mjcf_path +
+			                         "': " + error);
+	}
+
+	mjSpec *composed = ComposeToSpec(world.get(), robot.spec.get(), options);
+	PointAssetsAtTheirDirectories(composed, robot.basename_to_dir);
+	return composed;
+}
+
+std::string HashComposeInputs(const std::string &robot_cache_path, const std::string &world_mjcf_path,
+                              const ComposeOptions &options)
+{
+	std::ostringstream key;
+	key << HashFileBytesForModelCache(robot_cache_path) << '\0'
+	    << HashFileBytesForModelCache(world_mjcf_path.empty() ? MujocoRosSharePath() + "/assets/default_world.xml" :
+	                                                            world_mjcf_path)
+	    << '\0' << options.prefix << '\0' << options.world_frame << '\0' << options.robot_root_body << '\0'
+	    << static_cast<int>(options.base_mode) << '\0';
+	key.precision(17);
+	for (int i = 0; options.pos != nullptr && i < 3; ++i)
+		key << options.pos[i] << ',';
+	key << '\0';
+	for (int i = 0; options.quat != nullptr && i < 4; ++i)
+		key << options.quat[i] << ',';
+	return std::to_string(std::hash<std::string>{}(key.str()));
 }
 
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
