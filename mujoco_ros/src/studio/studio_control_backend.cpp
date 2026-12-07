@@ -82,6 +82,9 @@ struct StudioControlBackend::AttachRequest
 	SpecPtr child{ nullptr, &mj_deleteSpec };
 	std::string parent_name;
 	std::string root_name;
+	// A Detach has no child: it deletes the body of this name, whose subtree goes with it.
+	bool detach = false;
+	std::string detach_body;
 	// Empty when installed, otherwise why the prior model was kept.
 	std::promise<std::string> outcome;
 };
@@ -671,15 +674,17 @@ void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &reque
 			const auto waiting = std::find(pending_attaches_.begin(), pending_attaches_.end(), request);
 			if (waiting != pending_attaches_.end()) {
 				pending_attaches_.erase(waiting);
-				throw std::runtime_error("Timed out waiting for the Studio physics thread to attach; the prior model is "
-				                         "kept and the attach is cancelled");
+				throw std::runtime_error(std::string("Timed out waiting for the Studio physics thread to ") +
+				                         (request->detach ? "detach" : "attach") +
+				                         "; the prior model is kept and the request is cancelled");
 			}
 		}
 		// The physics thread already took it, so the decision is imminent and the child must stay alive until then.
 	}
 	const std::string error = outcome.get();
 	if (!error.empty()) {
-		throw std::runtime_error("Attach refused, prior model kept: " + error);
+		throw std::runtime_error(std::string(request->detach ? "Detach" : "Attach") +
+		                         " refused, prior model kept: " + error);
 	}
 }
 
@@ -694,16 +699,32 @@ bool StudioControlBackend::TakeAttachRequest()
 	return true;
 }
 
-mjSpec *StudioControlBackend::StageAttach(mjSpec *live_spec)
+mjSpec *StudioControlBackend::StageSpecChange(mjSpec *live_spec, std::vector<std::string> &removed_bodies)
 {
 	if (!in_flight_attach_) {
-		throw std::logic_error("StageAttach needs an Attach request taken by TakeAttachRequest");
+		throw std::logic_error("StageSpecChange needs a request taken by TakeAttachRequest");
 	}
 	const AttachRequest &request = *in_flight_attach_;
 	SpecPtr stage(mj_copySpec(live_spec), &mj_deleteSpec);
 	if (!stage) {
 		throw std::runtime_error(std::string("cannot copy the live spec to stage the attach: ") +
 		                         mjs_getError(live_spec));
+	}
+	if (request.detach) {
+		const std::string &name = request.detach_body;
+		// The world body is not a body of the robot or its objects: deleting it would empty the model.
+		mjsBody *body = name.empty() || name == "world" ? nullptr : mjs_findBody(stage.get(), name.c_str());
+		if (body == nullptr) {
+			throw std::runtime_error("body '" + name + "' does not exist in the model");
+		}
+		if (mjs_delete(stage.get(), body->element) != 0) {
+			const std::string why = mjs_getError(stage.get());
+			// Same stance as a rejected attach: the stage may be half-modified, so leak it.
+			stage.release();
+			throw std::runtime_error("MuJoCo rejected the removal of body '" + name + "': " + why);
+		}
+		removed_bodies.push_back(name);
+		return stage.release();
 	}
 	mjsElement *parent = ResolveAttachParent(stage.get(), request.parent_name);
 	if (parent == nullptr) {
@@ -741,9 +762,15 @@ std::string StudioControlBackend::ControlAttachFromSpec(mjSpec *, const std::str
 	throw std::logic_error("Attach is not implemented by the Studio host yet");
 }
 
-void StudioControlBackend::ControlDetachBody(const std::string &)
+void StudioControlBackend::ControlDetachBody(const std::string &body_name)
 {
-	throw std::logic_error("Detach is not implemented by the Studio host yet");
+	if (in_physics_callback) {
+		throw std::logic_error("Detach cannot run inside a physics callback: it waits for the physics thread");
+	}
+	auto request         = std::make_shared<AttachRequest>();
+	request->detach      = true;
+	request->detach_body = body_name;
+	RunAttach(request);
 }
 
 void StudioControlBackend::ControlLogDebug(const std::string &message)

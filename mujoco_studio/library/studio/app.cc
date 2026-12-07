@@ -998,12 +998,68 @@ static std::string ActuatorKey(const mjModel &m, int actuator)
 	return "unnamed:" + joint + "#" + std::to_string(ordinal);
 }
 
-// Carries the running dynamics onto `next_data` by joint and actuator key, for a model that may have other sizes and
-// addresses than the one it replaces. Joints and actuators only `next` has keep their defaults. Returns why the state
-// cannot be carried over, or empty on success; `next_data` is then unusable.
-static std::string MigrateRunningState(const mjModel &prev, const mjData &old_data, const mjModel &next,
-                                       mjData &next_data)
+// Whether an actuator of `m` drives something that lies in the flagged bodies. Deleting a body subtree also deletes
+// every tendon through it and every actuator on those, so a tendon counts when any of its wraps touches the subtree.
+static bool ActuatorTouchesBodies(const mjModel &m, int actuator, const std::vector<char> &in_bodies)
 {
+	const int id    = m.actuator_trnid[2 * actuator];
+	const int other = m.actuator_trnid[2 * actuator + 1];
+	switch (m.actuator_trntype[actuator]) {
+		case mjTRN_JOINT:
+		case mjTRN_JOINTINPARENT:
+			return in_bodies[m.jnt_bodyid[id]];
+		case mjTRN_SITE:
+		case mjTRN_SLIDERCRANK:
+			return in_bodies[m.site_bodyid[id]] || (other >= 0 && in_bodies[m.site_bodyid[other]]);
+		case mjTRN_BODY:
+			return in_bodies[id];
+		case mjTRN_TENDON:
+			for (int w = m.tendon_adr[id]; w < m.tendon_adr[id] + m.tendon_num[id]; ++w) {
+				const int obj = m.wrap_objid[w];
+				switch (m.wrap_type[w]) {
+					case mjWRAP_JOINT:
+						if (in_bodies[m.jnt_bodyid[obj]])
+							return true;
+						break;
+					case mjWRAP_SITE:
+						if (in_bodies[m.site_bodyid[obj]])
+							return true;
+						break;
+					case mjWRAP_SPHERE:
+					case mjWRAP_CYLINDER:
+						if (in_bodies[m.geom_bodyid[obj]])
+							return true;
+						break;
+					default:
+						break;
+				}
+			}
+			return false;
+		default:
+			return false;
+	}
+}
+
+// Carries the running dynamics onto `next_data` by joint and actuator key, for a model that may have other sizes and
+// addresses than the one it replaces. Joints and actuators only `next` has keep their defaults. The joints and
+// actuators that belong to a subtree of `removed_bodies` (named bodies of `prev`) may have no counterpart; every other
+// one must. Returns why the state cannot be carried over, or empty on success; `next_data` is then unusable.
+static std::string MigrateRunningState(const mjModel &prev, const mjData &old_data, const mjModel &next,
+                                       mjData &next_data, const std::vector<std::string> &removed_bodies)
+{
+	// A parent precedes its children in the model, so one pass flags whole subtrees.
+	std::vector<char> removed(prev.nbody, 0);
+	for (const std::string &name : removed_bodies) {
+		const int body = mj_name2id(&prev, mjOBJ_BODY, name.c_str());
+		if (body <= 0) {
+			return "the body '" + name + "' to remove is not in the running model";
+		}
+		removed[body] = 1;
+	}
+	for (int b = 1; b < prev.nbody; ++b) {
+		removed[b] = removed[b] || removed[prev.body_parentid[b]];
+	}
+
 	std::unordered_map<std::string, int> next_joints;
 	for (int j = 0; j < next.njnt; ++j) {
 		if (const std::string key = JointKey(next, j); !key.empty()) {
@@ -1018,6 +1074,9 @@ static std::string MigrateRunningState(const mjModel &prev, const mjData &old_da
 	}
 
 	for (int j = 0; j < prev.njnt; ++j) {
+		if (removed[prev.jnt_bodyid[j]]) {
+			continue;
+		}
 		const std::string key = JointKey(prev, j);
 		if (key.empty()) {
 			return "joint " + std::to_string(j) + " has no name and neither has its body";
@@ -1036,6 +1095,9 @@ static std::string MigrateRunningState(const mjModel &prev, const mjData &old_da
 		mju_copy(next_data.qvel + next.jnt_dofadr[k], old_data.qvel + prev.jnt_dofadr[j], nv);
 	}
 	for (int a = 0; a < prev.nu; ++a) {
+		if (ActuatorTouchesBodies(prev, a, removed)) {
+			continue;
+		}
 		const std::string key = ActuatorKey(prev, a);
 		if (key.empty()) {
 			return "actuator " + std::to_string(a) + " has no name and does not drive a matchable joint";
@@ -1156,7 +1218,8 @@ bool App::BuildModel(const BuildModelInfo &info)
 	} else if (std::holds_alternative<SwapSpecMigratingState>(info)) {
 		// Compiles the spec first and maps the dynamics by name: the structure is meant to change, so the index-equal
 		// check of the SpecEditor compile would refuse it.
-		auto tmp_holder = ModelHolder::FromSpec(std::get<SwapSpecMigratingState>(info).spec, &vfs_);
+		const auto &swap = std::get<SwapSpecMigratingState>(info);
+		auto tmp_holder  = ModelHolder::FromSpec(swap.spec, &vfs_);
 		if (!has_model() || !has_data()) {
 			RecordLoadError("Spec swap: no running state to carry over; prior model kept");
 			return false;
@@ -1166,7 +1229,8 @@ bool App::BuildModel(const BuildModelInfo &info)
 			                "); prior model kept");
 			return false;
 		}
-		const std::string unmapped = MigrateRunningState(*model(), *data(), *tmp_holder->model(), *tmp_holder->data());
+		const std::string unmapped =
+		    MigrateRunningState(*model(), *data(), *tmp_holder->model(), *tmp_holder->data(), swap.removed_bodies);
 		if (!unmapped.empty()) {
 			RecordLoadError("Spec swap: the running state cannot be carried over (" + unmapped + "); prior model kept.");
 			return false;
@@ -1396,8 +1460,9 @@ void App::ProcessPendingLoads()
 			}
 		};
 		mjSpec *staged = nullptr;
+		std::vector<std::string> removed_bodies;
 		try {
-			if (!plugin->take_spec_swap(plugin, has_spec() ? spec() : nullptr, &staged)) {
+			if (!plugin->take_spec_swap(plugin, has_spec() ? spec() : nullptr, &staged, &removed_bodies)) {
 				return;
 			}
 		} catch (const std::exception &e) {
@@ -1405,7 +1470,7 @@ void App::ProcessPendingLoads()
 			done(load_error_.c_str());
 			return;
 		}
-		if (BuildModel(SwapSpecMigratingState{ staged })) {
+		if (BuildModel(SwapSpecMigratingState{ staged, std::move(removed_bodies) })) {
 			done(nullptr);
 		} else {
 			done(load_error_.c_str());

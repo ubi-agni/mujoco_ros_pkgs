@@ -255,7 +255,8 @@ bool StudioAdapter::TakeModelSwap(SpecEditorPlugin * /*self*/, std::vector<std::
 	return true;
 }
 
-bool StudioAdapter::TakeSpecSwap(SpecEditorPlugin * /*self*/, mjSpec *live_spec, mjSpec **staged)
+bool StudioAdapter::TakeSpecSwap(SpecEditorPlugin * /*self*/, mjSpec *live_spec, mjSpec **staged,
+                                 std::vector<std::string> *removed_bodies)
 {
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self();
@@ -275,7 +276,7 @@ bool StudioAdapter::TakeSpecSwap(SpecEditorPlugin * /*self*/, mjSpec *live_spec,
 	}
 	// Same Prepare as the SpecEditor compile: live model edits must reach the spec that is compiled.
 	PrepareSpec(base);
-	*staged = adapter.backend_.StageAttach(base);
+	*staged = adapter.backend_.StageSpecChange(base, *removed_bodies);
 	return true;
 }
 

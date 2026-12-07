@@ -32,9 +32,11 @@ namespace mujoco_ros::studio {
  * Model reset, reload and string loads are not available on the Studio host yet and throw std::logic_error.
  * Attach from an MJCF string is: the calling thread parses it and queues a request, the physics thread stages it
  * (a copy of the live spec with the child attached), Studio compiles the copy and installs it with the running
- * dynamics mapped by joint and actuator name (TakeAttachRequest / StageAttach / FinishModelSwap, driven by the
+ * dynamics mapped by joint and actuator name (TakeAttachRequest / StageSpecChange / FinishModelSwap, driven by the
  * adapter), and the call returns only once Studio decided. A refusal throws std::runtime_error with the prior model,
  * spec and dynamics kept.
+ * Detach by body name takes the same path with the body's subtree deleted from the staged copy; an unknown name is
+ * refused the same way.
  * Reload world is: it composes the session's cached robot into the re-parsed world on the calling thread (a failure
  * throws there and nothing changes), hands the compiled model to the physics thread, which installs it while keeping
  * the running dynamics (TakeWorldSwap / FinishWorldSwap, driven by the adapter), and returns only once Studio decided.
@@ -80,9 +82,10 @@ public:
 	/// until FinishModelSwap.
 	bool TakeAttachRequest();
 	/// Physics lock held, for the request TakeAttachRequest took: a copy of `live_spec` with the requested child
-	/// attached, which the caller owns. Throws std::runtime_error (nothing leaked, `live_spec` untouched) when the
-	/// parent is unknown, a name collides, or MuJoCo rejects the attachment.
-	mjSpec *StageAttach(mjSpec *live_spec);
+	/// attached, or the requested body's subtree deleted, which the caller owns. A Detach adds the deleted body's name
+	/// to `removed_bodies`. Throws std::runtime_error (`live_spec` untouched) when the parent or body is unknown, a name
+	/// collides, or MuJoCo rejects the change.
+	mjSpec *StageSpecChange(mjSpec *live_spec, std::vector<std::string> &removed_bodies);
 	/// Physics lock held: Studio decided the swap taken last (world swap or Attach); `error` is nullptr when the model
 	/// is installed, otherwise why the prior model was kept. Wakes the caller waiting for it.
 	void FinishModelSwap(const char *error);
@@ -183,7 +186,7 @@ private:
 	std::shared_ptr<WorldSwap> pending_world_swap_;
 	std::shared_ptr<WorldSwap> in_flight_world_swap_;
 
-	/// Queues `request` and waits for Studio's decision; throws std::runtime_error when the attach was refused.
+	/// Queues `request` and waits for Studio's decision; throws std::runtime_error when it was refused.
 	void RunAttach(const std::shared_ptr<AttachRequest> &request);
 	std::mutex attach_mutex_;
 	std::deque<std::shared_ptr<AttachRequest>> pending_attaches_;

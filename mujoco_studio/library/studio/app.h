@@ -256,10 +256,12 @@ private:
 
 	// Information needed for replacing the model by one compiled from a spec that adds or removes objects, keeping the
 	// running dynamics of the joints and actuators both models have, matched by name. Owns `spec` from the moment the
-	// build starts, whether or not it succeeds.
+	// build starts, whether or not it succeeds. `removed_bodies` names bodies of the running model that `spec` deletes
+	// with their subtrees: the joints and actuators that belong to them may have no counterpart.
 	struct SwapSpecMigratingState
 	{
 		mjSpec *spec;
+		std::vector<std::string> removed_bodies = {};
 	};
 
 	// The different ways in which the model can be built.

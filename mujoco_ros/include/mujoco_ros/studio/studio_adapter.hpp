@@ -55,6 +55,8 @@ class WebStatePublisher;
  * backend stages a copy with the child attached, and Studio compiles it and installs it with the running dynamics
  * mapped by joint and actuator name (it may add joints and change sizes), then runs post_compile (new Model
  * Generation, rebind, last-applied Runtime Options). A refused attach keeps the old model and generation.
+ * Detach takes the same path: the staged copy has the body's subtree deleted, and the names of the deleted bodies tell
+ * Studio which joints and actuators may vanish from the migrated state.
  *
  * Studio plugins are registered process-wide and cannot be unregistered, so they are registered once and dispatch to
  * the one adapter that exists at a time; sequential adapters (sequential servers) are fine.
@@ -100,7 +102,8 @@ private:
 	static void PreEditorCompile(mujoco::studio::SpecEditorPlugin *self, mjSpec *spec);
 	static void PrepareSpec(mjSpec *spec);
 	static bool TakeModelSwap(mujoco::studio::SpecEditorPlugin *self, std::vector<std::byte> *mjb);
-	static bool TakeSpecSwap(mujoco::studio::SpecEditorPlugin *self, mjSpec *live_spec, mjSpec **staged);
+	static bool TakeSpecSwap(mujoco::studio::SpecEditorPlugin *self, mjSpec *live_spec, mjSpec **staged,
+	                         std::vector<std::string> *removed_bodies);
 	static void ModelSwapDone(mujoco::studio::SpecEditorPlugin *self, const char *error);
 	static void PostCompile(mujoco::studio::SpecEditorPlugin *self, const mjSpec *spec, const mjModel *model,
 	                        mjData *data);

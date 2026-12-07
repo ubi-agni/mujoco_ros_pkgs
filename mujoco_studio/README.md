@@ -118,7 +118,10 @@ Maintainer / author: David P. Leins.
    `post_model_loaded` is not called, `post_editor_compile` follows and the
    SpecEditor restarts from the new spec; `model_swap_done` reports each
    decision. Unlike the `take_model_swap` check, this does not refuse a changed
-   state size.
+   state size. A plugin whose spec deletes bodies names them in `removed_bodies`:
+   the joints and actuators of those subtrees (and actuators on tendons through
+   them) may vanish, every other live joint and actuator still needs a
+   counterpart.
 
 ## Install
 

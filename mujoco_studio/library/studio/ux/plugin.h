@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include <mujoco/mujoco.h>
@@ -179,7 +180,10 @@ struct SpecEditorPlugin final
 	// model, when the new spec does not compile or a live joint or actuator has no unambiguous counterpart. On
 	// success `post_editor_compile` runs, and the SpecEditor restarts from the new spec. Throwing (with `staged`
 	// untouched) aborts the swap and keeps the prior model.
-	using TakeSpecSwapFn          = bool (*)(SpecEditorPlugin *self, mjSpec *live_spec, mjSpec **staged);
+	// A plugin whose spec deletes bodies lists their names (as in the live model) in `removed_bodies`: the joints and
+	// actuators that belong to those bodies' subtrees, or to tendons through them, may then have no counterpart.
+	using TakeSpecSwapFn          = bool (*)(SpecEditorPlugin *self, mjSpec *live_spec, mjSpec **staged,
+                                   std::vector<std::string> *removed_bodies);
 	TakeSpecSwapFn take_spec_swap = nullptr;
 
 	// Called once for every swap `take_model_swap` or `take_spec_swap` accepted, after Studio decided: `error` is

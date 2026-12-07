@@ -41,7 +41,10 @@ struct AppTestPeer
 	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
 	static mjSpec *Spec(App &app) { return app.spec(); }
 	// The production swap with a hand-built spec: attach can only add objects, so it cannot make a survivor vanish.
-	static bool SwapSpec(App &app, mjSpec *spec) { return app.BuildModel(App::SwapSpecMigratingState{ spec }); }
+	static bool SwapSpec(App &app, mjSpec *spec, std::vector<std::string> removed_bodies = {})
+	{
+		return app.BuildModel(App::SwapSpecMigratingState{ spec, std::move(removed_bodies) });
+	}
 };
 
 } // namespace mujoco::studio
@@ -177,11 +180,21 @@ protected:
 		return attached.get();
 	}
 
+	// Same, for Detach.
+	void Detach(const std::string &body)
+	{
+		auto detached = std::async(std::launch::async, [&] { core_.DetachBody(body, ""); });
+		for (int i = 0; i < 2000 && detached.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready; ++i) {
+			Frames(1);
+		}
+		detached.get();
+	}
+
 	mjModel *model() { return AppTestPeer::Model(*app_); }
 	mjData *data() { return AppTestPeer::Data(*app_); }
 
 	// Replaces the running model by `xml`, paused, with distinctive dynamics.
-	void LoadLiveModel(const char *xml)
+	void LoadLiveModel(const std::string &xml)
 	{
 		const fs::path file = dir_ / "live.xml";
 		std::ofstream(file, std::ios::trunc) << xml;
@@ -194,6 +207,18 @@ protected:
 		if (model()->nu > 0) {
 			data()->ctrl[0] = 0.4;
 		}
+	}
+
+	// "a" survives, "b" is detached. Site "sa" is the first site and "ja" the first joint, so an actuator or tendon wrap
+	// that read the wrong table (site id as body id, joint id as body id) would look at a surviving body or the world.
+	// `sections` adds the tendons and actuators; "ma" must be the first actuator, on "ja".
+	void LoadTwoBodies(const std::string &sections)
+	{
+		LoadLiveModel(R"(<mujoco><worldbody>
+	<body name="a"><joint name="ja" type="hinge" axis="0 1 0"/><geom type="sphere" size="0.05"/><site name="sa" pos="0 0 0.1"/></body>
+	<body name="b" pos="1 0 0"><joint name="jb" type="hinge" axis="0 0 1"/><geom type="sphere" size="0.05"/><site name="sb" pos="0 0 0.1"/></body>
+	</worldbody>)" + sections +
+		              "</mujoco>");
 	}
 
 	// State a refused swap must leave alone.
@@ -220,10 +245,10 @@ protected:
 	mjSpec *StageCopy() { return mj_copySpec(AppTestPeer::Spec(*app_)); }
 
 	// The refused swap's reason, which Studio records as the load error.
-	void ExpectSwapRefused(mjSpec *staged, const std::string &reason)
+	void ExpectSwapRefused(mjSpec *staged, const std::string &reason, std::vector<std::string> removed_bodies = {})
 	{
 		const Snapshot before = Snap();
-		EXPECT_FALSE(AppTestPeer::SwapSpec(*app_, staged));
+		EXPECT_FALSE(AppTestPeer::SwapSpec(*app_, staged, std::move(removed_bodies)));
 		EXPECT_NE(app_->load_error().find("cannot be carried over"), std::string::npos) << app_->load_error();
 		EXPECT_NE(app_->load_error().find(reason), std::string::npos) << app_->load_error();
 		ExpectKept(before);
@@ -483,6 +508,157 @@ TEST_F(StudioAttach, SwapRefusesActuatorThatChangedActivationState)
 	ASSERT_NE(motor, nullptr);
 	motor->dyntype = mjDYN_INTEGRATOR;
 	ExpectSwapRefused(staged, "changed its activation state");
+}
+
+// Detach removes the body's subtree; every other joint and actuator keeps its state by name (ADR 2026-12-03-edd3 and
+// 2026-12-03-2e58).
+TEST_F(StudioAttach, DetachAttachedSphereRemovesBody)
+{
+	SetDistinctDynamics();
+	const int nq = model()->nq;
+	ASSERT_EQ(Attach(kSphereXml, "world"), "sphere");
+	ASSERT_GE(Id(mjOBJ_BODY, "sphere"), 0);
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	const auto generation      = core_.plugin_generation().value();
+
+	Detach("sphere");
+
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before) << "the model was replaced";
+	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+	EXPECT_LT(Id(mjOBJ_BODY, "sphere"), 0);
+	EXPECT_LT(Id(mjOBJ_GEOM, "sphere_geom"), 0);
+	EXPECT_EQ(model()->nq, nq) << "the free joint went with the body";
+	ExpectSurvivorDynamics();
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the live spec is intact and the name is free again";
+}
+
+TEST_F(StudioAttach, DetachUnknownBodyKeepsPrior)
+{
+	SetDistinctDynamics();
+	const Snapshot before = Snap();
+
+	for (const char *name : { "no_such_body", "world", "" }) {
+		try {
+			Detach(name);
+			FAIL() << "detaching '" << name << "' must throw";
+		} catch (const std::runtime_error &e) {
+			EXPECT_NE(std::string(e.what()).size(), 0u) << "the failure is loud";
+		}
+	}
+
+	EXPECT_EQ(model(), before.model);
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before.change);
+	EXPECT_EQ(core_.plugin_generation().value(), before.generation) << "no generation bump, no rebind";
+	ExpectSurvivorDynamics();
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the refusals did not poison the live spec";
+}
+
+// Deleting an original robot body takes its whole subtree along: its joints and actuators vanish, nothing else moves.
+TEST_F(StudioAttach, DetachRobotBodyDropsSubtreeAndKeepsSurvivors)
+{
+	LoadLiveModel(R"(<mujoco><worldbody>
+<body name="a"><joint name="ja" type="hinge" axis="0 1 0"/><geom type="sphere" size="0.05"/></body>
+<body name="b" pos="1 0 0"><joint type="hinge" axis="0 0 1"/><geom type="sphere" size="0.05"/>
+  <body name="c" pos="0 0 1"><joint name="jc" type="slide" axis="0 0 1"/><geom type="sphere" size="0.05"/></body>
+</body></worldbody>
+<actuator><motor name="ma" joint="ja"/><motor name="mc" joint="jc"/><motor joint="ja" gear="2"/></actuator></mujoco>)");
+	data()->qvel[0]                        = -0.3;
+	data()->ctrl[Id(mjOBJ_ACTUATOR, "mc")] = 0.9;
+	data()->ctrl[2]                        = -0.25;
+	ASSERT_EQ(model()->nq, 3);
+	ASSERT_EQ(model()->nu, 3);
+
+	Detach("b");
+
+	EXPECT_EQ(model()->nq, 1);
+	EXPECT_EQ(model()->nu, 2);
+	EXPECT_LT(Id(mjOBJ_BODY, "c"), 0) << "descendants go with the body";
+	EXPECT_LT(Id(mjOBJ_JOINT, "jc"), 0);
+	EXPECT_LT(Id(mjOBJ_ACTUATOR, "mc"), 0) << "an actuator of the removed subtree goes with it";
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->qvel[0], -0.3);
+	EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "ma")], 0.4);
+	EXPECT_EQ(data()->ctrl[1], -0.25) << "the unnamed actuator of a survivor keeps its state";
+	EXPECT_EQ(data()->time, 3.25);
+}
+
+// Deleting "b" also deletes the tendon through its site and the actuator on that tendon; the survivor actuator keeps
+// its ctrl.
+TEST_F(StudioAttach, DetachBodyOfSpatialTendonDropsTendonActuator)
+{
+	LoadTwoBodies(R"(<tendon><spatial name="ts"><site site="sa"/><site site="sb"/></spatial></tendon>
+<actuator><motor name="ma" joint="ja"/><motor name="mt" tendon="ts"/></actuator>)");
+	data()->qvel[0] = -0.3;
+	ASSERT_EQ(model()->nu, 2);
+	ASSERT_EQ(model()->ntendon, 1);
+
+	Detach("b");
+
+	EXPECT_EQ(model()->ntendon, 0);
+	EXPECT_LT(Id(mjOBJ_ACTUATOR, "mt"), 0) << "the actuator on the tendon goes with it";
+	ASSERT_EQ(model()->nu, 1);
+	EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "ma")], 0.4);
+	EXPECT_EQ(data()->qpos[QposAdr("ja")], 0.7);
+	EXPECT_EQ(data()->qvel[DofAdr("ja")], -0.3);
+	EXPECT_EQ(data()->time, 3.25);
+}
+
+// The fixed tendon wraps the surviving joint too: the survivor's pose must come through the removal untouched.
+TEST_F(StudioAttach, DetachBodyOfFixedTendonKeepsSurvivingJoint)
+{
+	LoadTwoBodies(R"(<tendon><fixed name="tf"><joint joint="ja" coef="1"/><joint joint="jb" coef="1"/></fixed></tendon>
+<actuator><motor name="ma" joint="ja"/><motor name="mt" tendon="tf"/></actuator>)");
+	data()->qvel[0] = -0.3;
+	ASSERT_EQ(model()->ntendon, 1);
+
+	Detach("b");
+
+	EXPECT_EQ(model()->ntendon, 0);
+	EXPECT_LT(Id(mjOBJ_JOINT, "jb"), 0);
+	EXPECT_LT(Id(mjOBJ_ACTUATOR, "mt"), 0);
+	ASSERT_EQ(model()->nu, 1);
+	EXPECT_EQ(data()->qpos[QposAdr("ja")], 0.7);
+	EXPECT_EQ(data()->qvel[DofAdr("ja")], -0.3);
+	EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "ma")], 0.4);
+}
+
+// Site transmissions: "msite" drives a site of the removed body, "mref" a surviving site relative to the removed
+// body's site (its reference site), "msa" only survivors.
+TEST_F(StudioAttach, DetachBodyWithSiteActuatorsDropsThemAndKeepsSurvivor)
+{
+	LoadTwoBodies(R"(<actuator><motor name="ma" joint="ja"/>
+<motor name="msite" site="sb" gear="1 0 0 0 0 0"/>
+<motor name="mref" site="sa" refsite="sb" gear="0 1 0 0 0 0"/>
+<motor name="msa" site="sa" gear="0 0 1 0 0 0"/></actuator>)");
+	data()->ctrl[Id(mjOBJ_ACTUATOR, "msa")] = -0.6;
+	ASSERT_EQ(model()->nu, 4);
+
+	Detach("b");
+
+	EXPECT_LT(Id(mjOBJ_ACTUATOR, "msite"), 0) << "the actuator on a site of the removed body goes with it";
+	EXPECT_LT(Id(mjOBJ_ACTUATOR, "mref"), 0) << "so does one whose reference site is removed";
+	ASSERT_EQ(model()->nu, 2);
+	EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "ma")], 0.4);
+	EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "msa")], -0.6);
+	EXPECT_EQ(data()->qpos[QposAdr("ja")], 0.7);
+}
+
+// Only what belongs to the removed subtree may vanish: a survivor without counterpart still refuses the swap.
+TEST_F(StudioAttach, SwapRefusesMissingSurvivorOutsideRemovedBodies)
+{
+	SetDistinctDynamics();
+	mjSpec *staged = StageCopy();
+	ASSERT_NE(staged, nullptr);
+	ASSERT_EQ(mjs_delete(staged, mjs_findBody(staged, "wheel")->element), 0);
+	ExpectSwapRefused(staged, "has no counterpart", { "arm" });
+}
+
+TEST_F(StudioAttach, SwapRefusesRemovedBodyThatIsNotInRunningModel)
+{
+	SetDistinctDynamics();
+	mjSpec *staged = StageCopy();
+	ASSERT_NE(staged, nullptr);
+	ExpectSwapRefused(staged, "no_such_body", { "no_such_body" });
 }
 
 } // namespace
