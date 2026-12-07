@@ -96,9 +96,10 @@ Control And Runtime Settings
   from the file's own directory. ``detach_body`` removes any body and its subtree, original robot bodies included,
   which can leave joints, actuators and sensors that depended on them gone, so check what uses a body first.
   When the model size changes, state is carried over by joint and actuator name, time is kept, and new degrees of
-  freedom start at their defaults. Attached content is objects only; plugins in it are not loaded. Over ROS only
-  ``attach_model`` (MJCF string or file path, no ``mjSpec``) and ``detach_body`` exist; see
-  :doc:`/ros_api/services_and_actions/services_and_actions`.
+  freedom start at their defaults. An unnamed joint is matched by its body's name plus its position among that
+  body's joints; a joint on an unnamed body refuses the request. Attached content is objects only; plugins in it
+  are not loaded. Over ROS only ``attach_model`` (MJCF string or file path, no ``mjSpec``) and ``detach_body``
+  exist; see :doc:`/ros_api/services_and_actions/services_and_actions`.
 * ``sim_info`` reports the model path, validity, pause state, pending manual steps and the real-time factor setting.
 * ``handle_namespace`` is the ROS namespace of the server node (``/mujoco_server``).
 

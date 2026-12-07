@@ -112,7 +112,25 @@ The carry-over needs a matching state layout. If the joint or actuator counts (`
 
 When a live model edit and a SpecEditor edit change the same field of the same entity before the compile, the live model value wins. The SpecEditor value for that field is not kept. Likewise, a SpecEditor ``<option>`` edit that conflicts with the last applied Runtime Options snapshot loses on compile (see :doc:`../runtime_options/runtime_options`).
 
-Any other change that edits ``mjSpec`` and recompiles uses this same recompile path, so it gets the same state carry-over and fail-loud rules.
+Equal-size Spec edits that recompile through SpecEditor keep that index-preserving path.
+Runtime Attach and Detach are a different Control API path: they change topology and migrate by name (see below).
+
+Runtime attach and detach
+-------------------------
+
+The Simulation Control API can attach an MJCF string, MJCF file, or (Python/C++ only) in-process ``mjSpec`` under a body, a frame, or ``world``, and can detach any body by name.
+ROS exposes only ``attach_model`` and ``detach_body``.
+An empty ``parent_name`` is rejected.
+The child's ``worldbody`` must hold exactly one named top-level body.
+Attached content is objects only; plugins and plugin config in the child are not loaded.
+Detaching an original robot body is allowed and can break joints, actuators, sensors, or controllers that depended on it.
+
+Attach and Detach join the same Prepare / success-After recompile seam as SpecEditor, but when ``nq`` / ``nv`` / ``nu`` / ``na`` change they migrate ``qpos``, ``qvel``, ``ctrl``, and ``act`` by joint or actuator name and keep simulation time.
+Unnamed joints match by body name plus that body's joint order; a joint on an unnamed body refuses the request.
+New degrees of freedom start at model defaults.
+If migrate cannot map a survivor safely, the request fails loud and the prior model stays live.
+A failed attach or detach never mutates the live product ``mjSpec`` (work happens on a staged copy).
+Eval mode needs the admin hash, like other mutating Control API calls.
 
 Reload world
 ------------
