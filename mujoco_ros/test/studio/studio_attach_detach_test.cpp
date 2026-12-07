@@ -72,6 +72,8 @@ constexpr char kPendulumXml[] = R"(<mujoco><worldbody>
 <body name="pendulum"><joint name="pend" type="hinge" axis="1 0 0"/><geom name="bob" type="sphere" size="0.05"/></body>
 </worldbody></mujoco>)";
 
+const fs::path kCubeDir = fs::path(TEST_RESOURCES_DIR) / "attach_cube";
+
 std::atomic<int> plugin_loads{ 0 };
 
 struct NoConfig final : mujoco_ros::middleware::IConfigSource
@@ -171,13 +173,29 @@ protected:
 	}
 
 	// Attach waits for Studio to install the model, and Studio only runs here, so the request goes off-thread.
-	std::string Attach(const std::string &mjcf, const std::string &parent)
+	template <typename Request>
+	std::string RunAttach(Request request)
 	{
-		auto attached = std::async(std::launch::async, [&] { return core_.AttachFromString(mjcf, parent, ""); });
+		auto attached = std::async(std::launch::async, std::move(request));
 		for (int i = 0; i < 2000 && attached.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready; ++i) {
 			Frames(1);
 		}
 		return attached.get();
+	}
+
+	std::string Attach(const std::string &mjcf, const std::string &parent)
+	{
+		return RunAttach([&] { return core_.AttachFromString(mjcf, parent, ""); });
+	}
+
+	std::string AttachPath(const fs::path &path, const std::string &parent)
+	{
+		return RunAttach([&] { return core_.AttachFromPath(path.string(), parent, ""); });
+	}
+
+	std::string AttachSpec(mjSpec *child, const std::string &parent)
+	{
+		return RunAttach([&] { return core_.AttachFromSpec(child, parent, ""); });
 	}
 
 	// Same, for Detach.
@@ -386,6 +404,133 @@ TEST_F(StudioAttach, AttachMissingParentKeepsPrior)
 	mjModel *model_before = model();
 	EXPECT_THROW(Attach(kSphereXml, "no_such_parent"), std::runtime_error);
 	EXPECT_EQ(model(), model_before);
+}
+
+TEST_F(StudioAttach, AttachCubeFromPathPreservesSurvivorQposTime)
+{
+	SetDistinctDynamics();
+	const int nq               = model()->nq;
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	const auto generation      = core_.plugin_generation().value();
+
+	EXPECT_EQ(AttachPath(kCubeDir / "cube.xml", "world"), "cube");
+
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before);
+	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+	ASSERT_GE(Id(mjOBJ_BODY, "cube"), 0);
+	EXPECT_GE(Id(mjOBJ_GEOM, "cube_geom"), 0);
+	EXPECT_EQ(model()->nq, nq + 7) << "the cube's free joint";
+	ExpectSurvivorDynamics();
+}
+
+// The cube's mesh file is found next to the MJCF, whatever the process's working directory is.
+TEST_F(StudioAttach, AttachCubeFromPathLoadsMeshNextToFile)
+{
+	SetDistinctDynamics();
+	ASSERT_NE(fs::current_path(), kCubeDir);
+
+	EXPECT_EQ(AttachPath(kCubeDir / "cube_mesh.xml", "world"), "mesh_cube");
+
+	EXPECT_GE(Id(mjOBJ_MESH, "cube_mesh"), 0);
+	EXPECT_EQ(model()->geom_type[Id(mjOBJ_GEOM, "mesh_cube_geom")], mjGEOM_MESH);
+	ExpectSurvivorDynamics();
+}
+
+TEST_F(StudioAttach, AttachFromPathMissingFileKeepsPrior)
+{
+	SetDistinctDynamics();
+	const Snapshot before = Snap();
+
+	try {
+		AttachPath(dir_ / "no_such_file.xml", "world");
+		FAIL() << "a missing file must throw";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("no_such_file.xml"), std::string::npos) << e.what();
+	}
+
+	ExpectKept(before);
+	EXPECT_EQ(AttachPath(kCubeDir / "cube.xml", "world"), "cube") << "the refusal did not poison the live spec";
+	ExpectSurvivorDynamics();
+}
+
+TEST_F(StudioAttach, AttachFromPathMissingAssetKeepsPrior)
+{
+	SetDistinctDynamics();
+	const Snapshot before = Snap();
+	const fs::path file   = dir_ / "missing_asset.xml";
+	std::ofstream(file) << R"(<mujoco><asset><mesh name="m" file="absent.obj"/></asset><worldbody>
+<body name="needs_mesh"><geom type="mesh" mesh="m"/></body></worldbody></mujoco>)";
+
+	try {
+		AttachPath(file, "world");
+		FAIL() << "a missing asset must throw";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("absent.obj"), std::string::npos) << e.what();
+	}
+
+	ExpectKept(before);
+	EXPECT_EQ(AttachPath(kCubeDir / "cube.xml", "world"), "cube");
+}
+
+// The caller keeps its spec: Studio attaches a copy, so the same spec attaches again after a detach and can be freed
+// while the model is running.
+TEST_F(StudioAttach, AttachFromSpecLeavesCallerSpecOwned)
+{
+	SetDistinctDynamics();
+	char error[1000] = "";
+	mjSpec *child    = mj_parseXMLString(kSphereXml, nullptr, error, sizeof(error));
+	ASSERT_NE(child, nullptr) << error;
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+
+	EXPECT_EQ(AttachSpec(child, "world"), "sphere");
+
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before);
+	ASSERT_GE(Id(mjOBJ_BODY, "sphere"), 0);
+	ExpectSurvivorDynamics();
+	ASSERT_NE(mjs_findBody(child, "sphere"), nullptr) << "the caller's spec is not consumed";
+
+	Detach("sphere");
+	EXPECT_EQ(AttachSpec(child, "world"), "sphere") << "the same caller spec attaches again";
+
+	mj_deleteSpec(child);
+	Frames(3);
+	EXPECT_GE(Id(mjOBJ_BODY, "sphere"), 0);
+	ExpectSurvivorDynamics();
+}
+
+// A spec parsed from a file keeps finding that file's assets once Studio attaches its copy.
+TEST_F(StudioAttach, AttachFromSpecLoadsMeshNextToSourceFile)
+{
+	SetDistinctDynamics();
+	char error[1000] = "";
+	mjSpec *child    = mj_parseXML((kCubeDir / "cube_mesh.xml").c_str(), nullptr, error, sizeof(error));
+	ASSERT_NE(child, nullptr) << error;
+
+	EXPECT_EQ(AttachSpec(child, "world"), "mesh_cube");
+
+	mj_deleteSpec(child);
+	EXPECT_GE(Id(mjOBJ_MESH, "cube_mesh"), 0);
+	ExpectSurvivorDynamics();
+}
+
+TEST_F(StudioAttach, AttachFromSpecNullAndCollisionKeepPrior)
+{
+	SetDistinctDynamics();
+	const Snapshot before = Snap();
+
+	EXPECT_THROW(AttachSpec(nullptr, "world"), std::runtime_error);
+
+	char error[1000] = "";
+	mjSpec *clash    = mj_parseXMLString(R"(<mujoco><worldbody>
+<body name="arm"><freejoint/><geom name="clash" type="sphere" size="0.1"/></body></worldbody></mujoco>)",
+	                                     nullptr, error, sizeof(error));
+	ASSERT_NE(clash, nullptr) << error;
+	EXPECT_THROW(AttachSpec(clash, "world"), std::runtime_error);
+	EXPECT_NE(mjs_findBody(clash, "arm"), nullptr) << "a refused spec stays the caller's, intact";
+	mj_deleteSpec(clash);
+
+	ExpectKept(before);
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the refusals did not poison the live spec";
 }
 
 TEST_F(StudioAttach, AttachDoesNotLoadNewPlugins)

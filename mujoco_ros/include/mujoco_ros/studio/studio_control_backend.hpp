@@ -186,6 +186,9 @@ private:
 	std::shared_ptr<WorldSwap> pending_world_swap_;
 	std::shared_ptr<WorldSwap> in_flight_world_swap_;
 
+	/// Queues an attach of `child` (owned from here on) under `parent_name` and waits for Studio's decision. Shared by
+	/// the string, path and spec variants.
+	std::string AttachChild(std::unique_ptr<mjSpec, void (*)(mjSpec *)> child, const std::string &parent_name);
 	/// Queues `request` and waits for Studio's decision; throws std::runtime_error when it was refused.
 	void RunAttach(const std::shared_ptr<AttachRequest> &request);
 	std::mutex attach_mutex_;

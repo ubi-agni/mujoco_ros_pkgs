@@ -588,6 +588,7 @@ if(TARGET studio_attach_detach_test)
   )
   target_compile_definitions(studio_attach_detach_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   )
   target_include_directories(studio_attach_detach_test PRIVATE
     ${MUJOCO_DIR}/include

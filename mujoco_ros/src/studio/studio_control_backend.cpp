@@ -637,6 +637,16 @@ bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_
 	ThrowUnsupported("Model load result");
 }
 
+std::string StudioControlBackend::AttachChild(SpecPtr child, const std::string &parent_name)
+{
+	auto request         = std::make_shared<AttachRequest>();
+	request->root_name   = AttachRootName(*child);
+	request->parent_name = parent_name;
+	request->child       = std::move(child);
+	RunAttach(request);
+	return request->root_name;
+}
+
 std::string StudioControlBackend::ControlAttachFromString(const std::string &mjcf, const std::string &parent_name)
 {
 	if (in_physics_callback) {
@@ -649,12 +659,46 @@ std::string StudioControlBackend::ControlAttachFromString(const std::string &mjc
 		ControlLogError(message);
 		throw std::runtime_error(message);
 	}
-	auto request         = std::make_shared<AttachRequest>();
-	request->root_name   = AttachRootName(*child);
-	request->parent_name = parent_name;
-	request->child       = std::move(child);
-	RunAttach(request);
-	return request->root_name;
+	return AttachChild(std::move(child), parent_name);
+}
+
+// A relative `path` is relative to the process's working directory. Assets the file names (meshes, textures) are
+// read from the file's own directory, honouring its compiler meshdir/texturedir, and no mjVFS is involved. A missing
+// file fails here; a missing asset fails when Studio compiles the staged spec. Either way the prior model is kept.
+std::string StudioControlBackend::ControlAttachFromPath(const std::string &path, const std::string &parent_name)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Attach cannot run inside a physics callback: it waits for the physics thread");
+	}
+	char parse_error[1000] = "";
+	SpecPtr child(mj_parseXML(path.c_str(), nullptr, parse_error, sizeof(parse_error)), &mj_deleteSpec);
+	if (!child) {
+		const std::string message = "Attach: cannot load '" + path + "': " + parse_error;
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	return AttachChild(std::move(child), parent_name);
+}
+
+// Studio attaches and later releases a copy, so the caller keeps owning `child` and may free it as soon as this
+// returns; a refused attach leaves it untouched.
+std::string StudioControlBackend::ControlAttachFromSpec(mjSpec *child, const std::string &parent_name)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Attach cannot run inside a physics callback: it waits for the physics thread");
+	}
+	if (child == nullptr) {
+		const std::string message = "Attach: the child spec is null";
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	SpecPtr copy(mj_copySpec(child), &mj_deleteSpec);
+	if (!copy) {
+		const std::string message = std::string("Attach: cannot copy the child spec: ") + mjs_getError(child);
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	return AttachChild(std::move(copy), parent_name);
 }
 
 void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &request)
@@ -750,16 +794,6 @@ mjSpec *StudioControlBackend::StageSpecChange(mjSpec *live_spec, std::vector<std
 		throw std::runtime_error("MuJoCo rejected the attachment: " + why);
 	}
 	return stage.release();
-}
-
-std::string StudioControlBackend::ControlAttachFromPath(const std::string &, const std::string &)
-{
-	throw std::logic_error("Attach is not implemented by the Studio host yet");
-}
-
-std::string StudioControlBackend::ControlAttachFromSpec(mjSpec *, const std::string &)
-{
-	throw std::logic_error("Attach is not implemented by the Studio host yet");
 }
 
 void StudioControlBackend::ControlDetachBody(const std::string &body_name)
