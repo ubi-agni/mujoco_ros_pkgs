@@ -107,11 +107,13 @@ static void AddEditorButtons(mjsElement *element, mjsElement **selected_element,
 	}
 	ImGui::SameLine(x);
 	if (element->elemtype == mjOBJ_BODY) {
+		// ImGui ≥1.92.6: literal 0 on OpenPopupOnItemClick / BeginPopupContextItem means
+		// right-click (not left). A left-click Plus must OpenPopup + BeginPopup.
 		if (ImGui::SmallButton(ICON_FA_PLUS)) {
-			ImGui::OpenPopupOnItemClick("BodyAddChild", 0);
+			ImGui::OpenPopup("BodyAddChild");
 		}
 
-		if (ImGui::BeginPopupContextItem("BodyAddChild")) {
+		if (ImGui::BeginPopup("BodyAddChild")) {
 			mjsBody *body = mjs_asBody(element);
 			auto option   = [&](const char *label, mjtObj type) {
             if (ImGui::Selectable(label)) {

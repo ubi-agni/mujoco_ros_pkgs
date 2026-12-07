@@ -2366,10 +2366,11 @@ void App::SpecEditorGui(ViewerUiContext &ctx)
 			ImGui::PopStyleColor();
 
 			ImGui::TableNextColumn();
+			// ImGui ≥1.92.6: literal 0 no longer means left-click for popup helpers.
 			if (ImGui::Button(" + ")) {
-				ImGui::OpenPopupOnItemClick("SpecAddElement", 0);
+				ImGui::OpenPopup("SpecAddElement");
 			}
-			if (ImGui::BeginPopupContextItem("SpecAddElement")) {
+			if (ImGui::BeginPopup("SpecAddElement")) {
 				auto option = [&](const char *label, mjtObj type) {
 					if (ImGui::Selectable(label)) {
 						mjsElement *element = spec_editor_.AddElement(type);
