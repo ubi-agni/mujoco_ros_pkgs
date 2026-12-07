@@ -577,6 +577,24 @@ class MujocoEnv:
     def set_gravity(self, gravity, admin_hash=""):
         return self._env.set_gravity(list(gravity), admin_hash)
 
+    def attach_from_string(self, mjcf, parent_name, admin_hash=""):
+        """Attaches an MJCF string under a body or frame (or "world") and returns the attached root body name.
+
+        Refusals and failures raise RuntimeError and leave the running model unchanged."""
+        return self._env.attach_from_string(mjcf, parent_name, admin_hash)
+
+    def attach_from_path(self, path, parent_name, admin_hash=""):
+        """Like attach_from_string, loading the MJCF from a file; its assets resolve next to the file."""
+        return self._env.attach_from_path(os.fspath(path), parent_name, admin_hash)
+
+    def attach_from_spec(self, spec, parent_name, admin_hash=""):
+        """Like attach_from_string, for a mujoco.MjSpec. Studio attaches a copy; the caller keeps the spec."""
+        return self._env.attach_from_spec(spec, parent_name, admin_hash)
+
+    def detach_body(self, body_name, admin_hash=""):
+        """Removes a body and its subtree. Raises RuntimeError and keeps the model when the body is unknown."""
+        self._env.detach_body(body_name, admin_hash)
+
     @property
     def runtime_options(self):
         return self._env.runtime_options

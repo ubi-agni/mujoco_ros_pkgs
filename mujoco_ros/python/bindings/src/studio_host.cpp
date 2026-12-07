@@ -354,6 +354,50 @@ public:
 		return true;
 	}
 
+	// Attach and Detach block until Studio installs the new model. A refused request (wrong admin hash, bad MJCF,
+	// name collision, missing parent) throws std::runtime_error, which Python sees as RuntimeError.
+	std::string AttachFromString(const std::string &mjcf, const std::string &parent_name, const std::string &admin_hash)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().AttachFromString(mjcf, parent_name, admin_hash);
+	}
+
+	std::string AttachFromPath(const std::string &path, const std::string &parent_name, const std::string &admin_hash)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().AttachFromPath(path, parent_name, admin_hash);
+	}
+
+	/// `spec` is a mujoco.MjSpec. Studio copies it, so the caller keeps owning it; it must stay unmodified during the
+	/// call. The pointer is handed to this process's libmujoco, so a spec from another MuJoCo build or a look-alike
+	/// object is refused before it is dereferenced.
+	std::string AttachFromSpec(const py::object &spec, const std::string &parent_name, const std::string &admin_hash)
+	{
+		const py::module_ pip_mujoco = py::module_::import("mujoco");
+		if (!py::isinstance(spec, pip_mujoco.attr("MjSpec"))) {
+			throw py::type_error("spec must be a mujoco.MjSpec");
+		}
+		const int pip_version = py::cast<int>(pip_mujoco.attr("mj_version")());
+		if (pip_version != mj_version()) {
+			throw std::runtime_error("the mujoco Python module (version " + std::to_string(pip_version) +
+			                         ") differs from the MuJoCo this host is built with (version " +
+			                         std::to_string(mj_version()) + "); its mjSpec cannot be attached");
+		}
+		auto *child = reinterpret_cast<mjSpec *>(py::cast<std::uintptr_t>(spec.attr("_address")));
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		return lease.core().AttachFromSpec(child, parent_name, admin_hash);
+	}
+
+	void DetachBody(const std::string &body_name, const std::string &admin_hash)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		lease.core().DetachBody(body_name, admin_hash);
+	}
+
 	double RealTimeFactor()
 	{
 		Lease lease(*state_);
@@ -789,6 +833,13 @@ void InitStudioHost(py::module_ &module)
 	    .def("step", &StudioHost::Step, py::arg("num_steps") = 1, py::arg("blocking") = true)
 	    .def("toggle_paused", &StudioHost::TogglePaused, py::arg("paused"), py::arg("admin_hash") = "")
 	    .def("set_rt_factor", &StudioHost::SetRealTimeFactor, py::arg("rt_factor"), py::arg("admin_hash") = "")
+	    .def("attach_from_string", &StudioHost::AttachFromString, py::arg("mjcf"), py::arg("parent_name"),
+	         py::arg("admin_hash") = "")
+	    .def("attach_from_path", &StudioHost::AttachFromPath, py::arg("path"), py::arg("parent_name"),
+	         py::arg("admin_hash") = "")
+	    .def("attach_from_spec", &StudioHost::AttachFromSpec, py::arg("spec"), py::arg("parent_name"),
+	         py::arg("admin_hash") = "")
+	    .def("detach_body", &StudioHost::DetachBody, py::arg("body_name"), py::arg("admin_hash") = "")
 	    .def_property_readonly("rt_factor", &StudioHost::RealTimeFactor)
 	    .def("get_gravity", &StudioHost::Gravity)
 	    .def("set_gravity", &StudioHost::SetGravity, py::arg("gravity"), py::arg("admin_hash") = "")

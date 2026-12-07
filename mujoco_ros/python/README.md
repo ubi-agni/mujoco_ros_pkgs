@@ -90,6 +90,10 @@ parameters.
 - Settings: `set_rt_factor()` (Studio's speed presets only; other values raise),
   `get_gravity()`, `set_gravity()`, and the live `settings` view (`running`,
   `rt_factor`, `gravity` writable; `eval_mode` read-only).
+- Attach/Detach: `attach_from_string()`, `attach_from_path()`,
+  `attach_from_spec()` (a `mujoco.MjSpec`; Studio attaches a copy) and
+  `detach_body()`. Each takes an optional `admin_hash`; refusals and failures
+  raise `RuntimeError` and keep the running model.
 - Runtime Options: `runtime_options`, `apply_runtime_options()`, and the
   enable/disable flag helpers. Rejected patches raise `ValueError`.
 - Inspection: `sim_info`, `model_valid`, `plugins`, `plugin_names`,

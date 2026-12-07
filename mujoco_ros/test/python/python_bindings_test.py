@@ -38,6 +38,16 @@ def pendulum_world():
     return get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
 
 
+BALL_MJCF = """<mujoco>
+  <worldbody>
+    <body name="ball" pos="0 0 2">
+      <freejoint/>
+      <geom name="ball_geom" type="sphere" size="0.1"/>
+    </body>
+  </worldbody>
+</mujoco>"""
+
+
 def assert_other_thread_runs_during_blocking_call(blocking_call):
     worker_at_barrier = threading.Event()
     continue_worker = threading.Event()
@@ -298,6 +308,96 @@ class PythonBindingsTest(unittest.TestCase):
     def test_step_releases_gil_for_other_python_threads(self):
         with MujocoEnv(model_path=pendulum_world()) as env:
             assert_other_thread_runs_during_blocking_call(lambda: env.step(200))
+
+    def test_attach_from_string_and_detach_round_trip(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+            # The name is live in the model now: a second attach of the same body is refused.
+            with self.assertRaises(RuntimeError):
+                env.attach_from_string(BALL_MJCF, "world")
+            env.detach_body("ball")
+            with self.assertRaises(RuntimeError):
+                env.detach_body("ball")
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+            self.assertTrue(env.model_valid)
+            self.assertTrue(env.step(5))
+
+    def test_attach_failures_raise_and_keep_the_model(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            with self.assertRaises(RuntimeError):
+                env.attach_from_string("<mujoco><worldbody><body name=", "world")
+            with self.assertRaises(RuntimeError):
+                env.attach_from_string(BALL_MJCF, "no_such_parent")
+            with self.assertRaises(RuntimeError):
+                env.detach_body("no_such_body")
+            self.assertTrue(env.model_valid)
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+
+    def test_attach_from_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ball_file = Path(directory) / "ball.xml"
+            ball_file.write_text(BALL_MJCF)
+            with MujocoEnv(model_path=pendulum_world()) as env:
+                self.assertEqual("ball", env.attach_from_path(ball_file, "world"))
+                env.detach_body("ball")
+                with self.assertRaisesRegex(RuntimeError, "no_such_file.xml"):
+                    env.attach_from_path(Path(directory) / "no_such_file.xml", "world")
+                self.assertTrue(env.model_valid)
+
+    def test_attach_from_spec_leaves_the_callers_spec_usable(self):
+        import mujoco
+
+        spec = mujoco.MjSpec.from_string(BALL_MJCF)
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            self.assertEqual("ball", env.attach_from_spec(spec, "world"))
+            env.detach_body("ball")
+            self.assertEqual("ball", env.attach_from_spec(spec, "world"))
+            with self.assertRaises(TypeError):
+                env.attach_from_spec("not a spec", "world")
+        self.assertEqual(1, spec.compile().nbody - 1)
+
+    def test_attach_from_spec_refuses_objects_that_are_not_an_mjspec(self):
+        import mujoco
+
+        real_spec = mujoco.MjSpec.from_string(BALL_MJCF)
+
+        class FakeSpec:
+            # A live address, so a binding that trusts `_address` would attach it instead of refusing.
+            _address = real_spec._address
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            with self.assertRaisesRegex(TypeError, "MjSpec"):
+                env.attach_from_spec(FakeSpec(), "world")
+            with self.assertRaisesRegex(TypeError, "MjSpec"):
+                env.binding.attach_from_spec(FakeSpec(), "world")
+            self.assertTrue(env.model_valid)
+
+    def test_attach_from_spec_refuses_a_mismatched_mujoco_build(self):
+        import mujoco
+
+        spec = mujoco.MjSpec.from_string(BALL_MJCF)
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            original_mj_version = mujoco.mj_version
+            mujoco.mj_version = lambda: original_mj_version() + 1
+            try:
+                with self.assertRaisesRegex(RuntimeError, "version"):
+                    env.attach_from_spec(spec, "world")
+            finally:
+                mujoco.mj_version = original_mj_version
+            self.assertEqual("ball", env.attach_from_spec(spec, "world"))
+
+    def test_attach_and_detach_need_the_admin_hash_in_eval_mode(self):
+        with MujocoEnv(
+            model_path=pendulum_world(), admin_hash="secret", parameters={"eval_mode": True}
+        ) as env:
+            with self.assertRaisesRegex(RuntimeError, "Unauthorized"):
+                env.attach_from_string(BALL_MJCF, "world", "wrong")
+            with self.assertRaisesRegex(RuntimeError, "Unauthorized"):
+                env.attach_from_string(BALL_MJCF, "world")
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world", "secret"))
+            with self.assertRaisesRegex(RuntimeError, "Unauthorized"):
+                env.detach_body("ball", "wrong")
+            env.detach_body("ball", "secret")
 
 
 if __name__ == "__main__":

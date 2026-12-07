@@ -86,6 +86,11 @@ Control And Runtime Settings
 * ``set_rt_factor(factor)`` accepts ``0 < factor <= 1`` and only Studio's speed presets (for example 1, 0.5,
   0.25, 0.1). Any other value raises ``ValueError`` naming the nearest preset and leaves the factor unchanged.
 * ``get_gravity()`` / ``set_gravity([x, y, z])`` read and write the model gravity.
+* ``attach_from_string(mjcf, parent_name)``, ``attach_from_path(path, parent_name)``,
+  ``attach_from_spec(spec, parent_name)`` and ``detach_body(body_name)`` edit the running model while keeping
+  its state. ``parent_name`` is a body, a frame or ``"world"``; the attach calls return the attached root body
+  name. ``attach_from_spec`` takes a ``mujoco.MjSpec`` and attaches a copy. A refused or failed request raises
+  ``RuntimeError`` and leaves the model unchanged. In eval mode all four need the admin hash (``admin_hash=``).
 * ``sim_info`` reports the model path, validity, pause state, pending manual steps and the real-time factor setting.
 * ``handle_namespace`` is the ROS namespace of the server node (``/mujoco_server``).
 
