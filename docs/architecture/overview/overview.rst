@@ -88,6 +88,21 @@ When the Active viewer disconnects, the Active slot stays vacant. A Passive view
 
 The viewer roles do not gate the Simulation Control API, plugins, or the ROS and DDS interfaces.
 
+SpecExplorer and SpecEditor on description bundles
+----------------------------------------------------
+
+A description-bundle Studio load may install the running model from a composed
+``.mjb`` without a live ``mjSpec`` at first. SpecExplorer and SpecEditor share
+one Spec. The first time either panel needs it, and only while none is attached,
+the host rebuilds that Spec from the session robot cache and the world MJCF,
+checks that those compose inputs still match the hash stored at load (or after
+**Reload world**), and attaches it without replacing the running model. If the
+cache or world file changed under the session, no Spec is attached and the panel
+shows why. Opening the other panel reuses the same Spec; it does not rebuild
+again while one is already present. **Reload world** or a full model reload
+clears the Spec so the next panel open can seed a fresh one. SpecEditor edits
+after attach own that Spec until the next clear.
+
 SpecEditor compile
 ------------------
 
