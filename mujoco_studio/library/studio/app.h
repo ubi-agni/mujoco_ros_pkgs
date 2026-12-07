@@ -254,9 +254,17 @@ private:
 		std::span<const std::byte> buffer;
 	};
 
+	// Information needed for replacing the model by one compiled from a spec that adds or removes objects, keeping the
+	// running dynamics of the joints and actuators both models have, matched by name. Owns `spec` from the moment the
+	// build starts, whether or not it succeeds.
+	struct SwapSpecMigratingState
+	{
+		mjSpec *spec;
+	};
+
 	// The different ways in which the model can be built.
-	using BuildModelInfo =
-	    std::variant<EmptyModel, FileModel, BufferModel, RecompileModel, RecompileFromSpec, SwapModelKeepingState>;
+	using BuildModelInfo = std::variant<EmptyModel, FileModel, BufferModel, RecompileModel, RecompileFromSpec,
+	                                    SwapModelKeepingState, SwapSpecMigratingState>;
 
 	using SpecPropertiesMode = ViewerUiContext::SpecPropertiesMode;
 

@@ -575,6 +575,29 @@ if(TARGET studio_spec_editor_recompile_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_attach_detach_test studio/studio_attach_detach_test.cpp TIMEOUT 120)
+  target_link_libraries(studio_attach_detach_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_attach_detach_test studio/studio_attach_detach_test.cpp TIMEOUT 120)
+endif()
+if(TARGET studio_attach_detach_test)
+  target_sources(studio_attach_detach_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(studio_attach_detach_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_include_directories(studio_attach_detach_test PRIVATE
+    ${MUJOCO_DIR}/include
+    ${MUJOCO_DIR}/include/SDL2
+  )
+  target_link_libraries(studio_attach_detach_test mujoco_ros_studio_adapter mujoco::studio project_option)
+  target_compile_features(studio_attach_detach_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(studio_reload_world_test studio/studio_reload_world_test.cpp TIMEOUT 120)
   target_link_libraries(studio_reload_world_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)

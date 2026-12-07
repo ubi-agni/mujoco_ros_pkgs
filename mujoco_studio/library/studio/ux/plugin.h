@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): ModelPlugin post_reset callback; SpecEditorPlugin take_model_swap.
+// Changed by us (David P. Leins): ModelPlugin post_reset callback; SpecEditorPlugin take_model_swap, take_spec_swap.
 
 #ifndef MUJOCO_STUDIO_UX_PLUGIN_H_
 #define MUJOCO_STUDIO_UX_PLUGIN_H_
@@ -169,9 +169,22 @@ struct SpecEditorPlugin final
 	using TakeModelSwapFn           = bool (*)(SpecEditorPlugin *self, std::vector<std::byte> *mjb);
 	TakeModelSwapFn take_model_swap = nullptr;
 
-	// Called once for every swap `take_model_swap` accepted, after Studio decided: `error` is nullptr when the new
-	// model is installed (after `post_editor_compile`), otherwise why the prior model was kept, including a throw
-	// from `take_model_swap`.
+	// Polled every update. `live_spec` is the spec the running model was compiled from, or
+	// nullptr when the model has none. Returns true after storing in `staged` a new spec the plugin built (typically
+	// an edited copy of `live_spec`): Studio then owns it, whatever happens next, compiles it and replaces the live
+	// model. The new model may have other joints, actuators and sizes than the live one: the running qpos, qvel,
+	// ctrl and act of every joint and actuator that both have are carried over by name (an unnamed joint by its
+	// body's name and its position among that body's joints; an unnamed joint-actuator by its joint and position),
+	// new degrees of freedom start at the model defaults and the time is kept. The swap is refused, keeping the prior
+	// model, when the new spec does not compile or a live joint or actuator has no unambiguous counterpart. On
+	// success `post_editor_compile` runs, and the SpecEditor restarts from the new spec. Throwing (with `staged`
+	// untouched) aborts the swap and keeps the prior model.
+	using TakeSpecSwapFn          = bool (*)(SpecEditorPlugin *self, mjSpec *live_spec, mjSpec **staged);
+	TakeSpecSwapFn take_spec_swap = nullptr;
+
+	// Called once for every swap `take_model_swap` or `take_spec_swap` accepted, after Studio decided: `error` is
+	// nullptr when the new model is installed (after `post_editor_compile`), otherwise why the prior model was kept,
+	// including a throw from the take function.
 	using ModelSwapDoneFn           = void (*)(SpecEditorPlugin *self, const char *error);
 	ModelSwapDoneFn model_swap_done = nullptr;
 

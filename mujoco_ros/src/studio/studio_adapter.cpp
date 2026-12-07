@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -77,6 +78,7 @@ void StudioAdapter::RegisterWithStudio()
 	spec_editor.pre_editor_compile  = &StudioAdapter::PreEditorCompile;
 	spec_editor.post_editor_compile = &StudioAdapter::PostCompile;
 	spec_editor.take_model_swap     = &StudioAdapter::TakeModelSwap;
+	spec_editor.take_spec_swap      = &StudioAdapter::TakeSpecSwap;
 	spec_editor.model_swap_done     = &StudioAdapter::ModelSwapDone;
 	mujoco::studio::RegisterPlugin(spec_editor);
 }
@@ -253,13 +255,37 @@ bool StudioAdapter::TakeModelSwap(SpecEditorPlugin * /*self*/, std::vector<std::
 	return true;
 }
 
+bool StudioAdapter::TakeSpecSwap(SpecEditorPlugin * /*self*/, mjSpec *live_spec, mjSpec **staged)
+{
+	StudioControlBackend::PhysicsScope scope;
+	auto &adapter = Self();
+	if (!adapter.backend_.TakeAttachRequest()) {
+		return false;
+	}
+	// A model installed from a compiled file has no spec until the host composes one from its description bundle.
+	std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)> composed(nullptr, &mj_deleteSpec);
+	mjSpec *base = live_spec;
+	if (base == nullptr) {
+		std::string error;
+		composed.reset(adapter.backend_.ComposeLiveSpec(error));
+		if (!composed) {
+			throw std::runtime_error(error.empty() ? "the model has no spec to attach to" : error);
+		}
+		base = composed.get();
+	}
+	// Same Prepare as the SpecEditor compile: live model edits must reach the spec that is compiled.
+	PrepareSpec(base);
+	*staged = adapter.backend_.StageAttach(base);
+	return true;
+}
+
 void StudioAdapter::ModelSwapDone(SpecEditorPlugin * /*self*/, const char *error)
 {
 	auto &adapter = Self();
 	if (error != nullptr) {
-		adapter.backend_.ControlLogError(std::string("Reload world refused, prior model kept: ") + error);
+		adapter.backend_.ControlLogError(std::string("Model swap refused, prior model kept: ") + error);
 	}
-	adapter.backend_.FinishWorldSwap(error);
+	adapter.backend_.FinishModelSwap(error);
 }
 
 bool StudioAdapter::PreCompile(SpecEditorPlugin * /*self*/, mjSpec *spec, const mjModel * /*model*/,

@@ -1,0 +1,488 @@
+// Attach through a real Studio App with the mujoco_ros adapter attached: an MJCF string is staged on a copy of the
+// live spec, compiled, and installed with the running qpos/qvel/ctrl carried over by joint and actuator name
+// (ADR 2026-12-03-2e58). Anything that fails keeps the prior model, spec and dynamics.
+
+#include <gtest/gtest.h>
+
+#include <mujoco/mujoco.h>
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_ros/studio/studio_adapter.hpp>
+#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <studio/app.h>
+#include <studio/hal/graphics_mode.h>
+#include <studio/io/resources.h>
+#include <studio/launcher.h>
+#include <studio/sim/step_control.h>
+#include <studio/ux/viewer_role.h>
+
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace mujoco::studio {
+
+struct AppTestPeer
+{
+	static void Pause(App &app) { app.step_control_.SetPauseState(StepControl::PauseState::kNormalPaused); }
+	static mjModel *Model(App &app) { return app.model(); }
+	static mjData *Data(App &app) { return app.data(); }
+	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
+	static mjSpec *Spec(App &app) { return app.spec(); }
+	// The production swap with a hand-built spec: attach can only add objects, so it cannot make a survivor vanish.
+	static bool SwapSpec(App &app, mjSpec *spec) { return app.BuildModel(App::SwapSpecMigratingState{ spec }); }
+};
+
+} // namespace mujoco::studio
+
+namespace {
+
+namespace fs = std::filesystem;
+using mujoco::studio::App;
+using mujoco::studio::AppTestPeer;
+using mujoco::studio::ViewerRoleStatus;
+
+// "arm" owns a named hinge, "wheel" an unnamed one, so both name-key forms are exercised. The second motor is
+// unnamed too.
+constexpr char kRobotXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
+<body name="arm"><joint name="hinge" type="hinge" axis="0 1 0"/><geom name="link" type="capsule" size="0.05 0.2"/></body>
+<body name="wheel" pos="1 0 0"><joint type="hinge" axis="0 0 1"/><geom name="rim" type="sphere" size="0.05"/></body>
+</worldbody><actuator><motor name="m" joint="hinge"/><motor joint="hinge" gear="2"/></actuator></mujoco>)";
+
+constexpr char kSphereXml[] = R"(<mujoco><worldbody>
+<body name="sphere" pos="0 0 2"><freejoint/><geom name="sphere_geom" type="sphere" size="0.1"/></body>
+</worldbody></mujoco>)";
+
+// Hinged under "arm": the new joint lands between the robot's two, shifting the wheel's address.
+constexpr char kPendulumXml[] = R"(<mujoco><worldbody>
+<body name="pendulum"><joint name="pend" type="hinge" axis="1 0 0"/><geom name="bob" type="sphere" size="0.05"/></body>
+</worldbody></mujoco>)";
+
+std::atomic<int> plugin_loads{ 0 };
+
+struct NoConfig final : mujoco_ros::middleware::IConfigSource
+{
+	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
+	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
+	std::optional<double> GetDouble(const std::string &) const override { return std::nullopt; }
+	std::optional<std::string> GetString(const std::string &) const override { return std::nullopt; }
+	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
+};
+
+struct NullClock final : mujoco_ros::middleware::ITimePublisher
+{
+	void PublishSimTime(mjtNum) override {}
+};
+
+class LoadCountingPlugin : public mujoco_ros::IPluginAdapter
+{
+public:
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return name_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		++plugin_loads;
+		return true;
+	}
+	void Passive(const mjModel *, mjData *) override {}
+	void Control(const mjModel *, mjData *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
+
+private:
+	std::string name_ = "studio_attach_detach_test.load_counter";
+};
+
+struct Factory : mujoco_ros::IPluginAdapterFactory
+{
+	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<LoadCountingPlugin>());
+		return adapters;
+	}
+};
+
+class StudioAttach : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		static int counter = 0;
+		dir_ =
+		    fs::temp_directory_path() / ("studio_attach_" + std::to_string(getpid()) + "_" + std::to_string(counter++));
+		fs::create_directories(dir_);
+		std::ofstream(dir_ / "robot.xml") << kRobotXml;
+
+		core_.AttachPorts(no_config_, clock_);
+		core_.AttachPluginFactory(factory_);
+		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+
+		mujoco::studio::RegisterProviders();
+		App::Config config;
+		config.width       = 640;
+		config.height      = 480;
+		config.ini_path    = (dir_ / "studio.ini").string();
+		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.hide_window = true;
+		config.may_mutate  = [] { return true; };
+		config.viewer_role = [] { return ViewerRoleStatus{ .active = true, .slot_vacant = false }; };
+		app_               = std::make_unique<App>(std::move(config));
+		backend_.AttachSimControl(app_->sim_control());
+		app_->LoadModelFromFile((dir_ / "robot.xml").string());
+		ASSERT_FALSE(app_->load_failed()) << app_->load_error();
+		AppTestPeer::Pause(*app_);
+		Frames(3);
+	}
+
+	void TearDown() override
+	{
+		app_.reset();
+		adapter_->Shutdown();
+		adapter_.reset();
+		fs::remove_all(dir_);
+	}
+
+	void Frames(int n)
+	{
+		for (int i = 0; i < n; ++i) {
+			app_->Update();
+			app_->BuildGui();
+			app_->Render();
+		}
+	}
+
+	// Attach waits for Studio to install the model, and Studio only runs here, so the request goes off-thread.
+	std::string Attach(const std::string &mjcf, const std::string &parent)
+	{
+		auto attached = std::async(std::launch::async, [&] { return core_.AttachFromString(mjcf, parent, ""); });
+		for (int i = 0; i < 2000 && attached.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready; ++i) {
+			Frames(1);
+		}
+		return attached.get();
+	}
+
+	mjModel *model() { return AppTestPeer::Model(*app_); }
+	mjData *data() { return AppTestPeer::Data(*app_); }
+
+	// Replaces the running model by `xml`, paused, with distinctive dynamics.
+	void LoadLiveModel(const char *xml)
+	{
+		const fs::path file = dir_ / "live.xml";
+		std::ofstream(file, std::ios::trunc) << xml;
+		app_->LoadModelFromFile(file.string());
+		ASSERT_FALSE(app_->load_failed()) << app_->load_error();
+		AppTestPeer::Pause(*app_);
+		Frames(3);
+		data()->qpos[0] = 0.7;
+		data()->time    = 3.25;
+		if (model()->nu > 0) {
+			data()->ctrl[0] = 0.4;
+		}
+	}
+
+	// State a refused swap must leave alone.
+	struct Snapshot
+	{
+		mjModel *model;
+		std::uint64_t change;
+		std::uint64_t generation;
+	};
+	Snapshot Snap() { return { model(), AppTestPeer::ModelChange(*app_), core_.plugin_generation().value() }; }
+	void ExpectKept(const Snapshot &before)
+	{
+		EXPECT_EQ(model(), before.model) << "the prior model stays";
+		EXPECT_EQ(AppTestPeer::ModelChange(*app_), before.change);
+		EXPECT_EQ(core_.plugin_generation().value(), before.generation) << "no generation bump, no rebind";
+		EXPECT_EQ(data()->qpos[0], 0.7);
+		EXPECT_EQ(data()->time, 3.25);
+		if (model()->nu > 0) {
+			EXPECT_EQ(data()->ctrl[0], 0.4);
+		}
+	}
+
+	// A copy of the live spec for a test to damage; the swap takes ownership of it.
+	mjSpec *StageCopy() { return mj_copySpec(AppTestPeer::Spec(*app_)); }
+
+	// The refused swap's reason, which Studio records as the load error.
+	void ExpectSwapRefused(mjSpec *staged, const std::string &reason)
+	{
+		const Snapshot before = Snap();
+		EXPECT_FALSE(AppTestPeer::SwapSpec(*app_, staged));
+		EXPECT_NE(app_->load_error().find("cannot be carried over"), std::string::npos) << app_->load_error();
+		EXPECT_NE(app_->load_error().find(reason), std::string::npos) << app_->load_error();
+		ExpectKept(before);
+	}
+
+	int Id(mjtObj type, const char *name) { return mj_name2id(model(), type, name); }
+	int QposAdr(const char *joint) { return model()->jnt_qposadr[Id(mjOBJ_JOINT, joint)]; }
+	int DofAdr(const char *joint) { return model()->jnt_dofadr[Id(mjOBJ_JOINT, joint)]; }
+	// The wheel's hinge has no name; its body does.
+	int WheelQposAdr() { return model()->jnt_qposadr[model()->body_jntadr[Id(mjOBJ_BODY, "wheel")]]; }
+	int WheelDofAdr() { return model()->jnt_dofadr[model()->body_jntadr[Id(mjOBJ_BODY, "wheel")]]; }
+
+	// Index 0 is "hinge", index 1 the wheel: that is the layout before any attach.
+	void SetDistinctDynamics()
+	{
+		data()->qpos[0] = 0.7;
+		data()->qpos[1] = -0.4;
+		data()->qvel[0] = -0.3;
+		data()->qvel[1] = 0.2;
+		data()->ctrl[0] = 0.4;
+		data()->ctrl[1] = -0.25;
+		data()->time    = 3.25;
+	}
+
+	void ExpectSurvivorDynamics()
+	{
+		EXPECT_EQ(data()->qpos[QposAdr("hinge")], 0.7);
+		EXPECT_EQ(data()->qpos[WheelQposAdr()], -0.4);
+		EXPECT_EQ(data()->qvel[DofAdr("hinge")], -0.3);
+		EXPECT_EQ(data()->qvel[WheelDofAdr()], 0.2);
+		EXPECT_EQ(data()->ctrl[Id(mjOBJ_ACTUATOR, "m")], 0.4);
+		EXPECT_EQ(data()->ctrl[1], -0.25) << "the unnamed actuator keeps its slot";
+		EXPECT_EQ(data()->time, 3.25);
+	}
+
+	fs::path dir_;
+	NoConfig no_config_;
+	NullClock clock_;
+	Factory factory_;
+	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	std::unique_ptr<App> app_;
+};
+
+TEST_F(StudioAttach, AttachSpherePreservesSurvivorQposTime)
+{
+	SetDistinctDynamics();
+	const int nq               = model()->nq;
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	const auto generation      = core_.plugin_generation().value();
+
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere");
+
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before) << "the model was replaced";
+	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+	ASSERT_GE(Id(mjOBJ_BODY, "sphere"), 0);
+	EXPECT_EQ(model()->nq, nq + 7) << "the sphere's free joint";
+	ExpectSurvivorDynamics();
+	// New degrees of freedom start at the MJCF defaults, not at zeros or at the survivors' values.
+	const int sphere_dof = model()->jnt_qposadr[model()->body_jntadr[Id(mjOBJ_BODY, "sphere")]];
+	EXPECT_EQ(data()->qpos[sphere_dof + 2], 2.0);
+	EXPECT_EQ(data()->qpos[sphere_dof + 3], 1.0);
+}
+
+TEST_F(StudioAttach, AttachUnderBodyShiftsSurvivorAddressesAndMigratesByName)
+{
+	SetDistinctDynamics();
+	const int wheel_before = WheelQposAdr();
+
+	EXPECT_EQ(Attach(kPendulumXml, "arm"), "pendulum");
+
+	EXPECT_NE(WheelQposAdr(), wheel_before) << "the new joint sits between the two survivors, so index copy would fail";
+	ExpectSurvivorDynamics();
+	EXPECT_EQ(data()->qpos[QposAdr("pend")], model()->qpos0[QposAdr("pend")]);
+}
+
+TEST_F(StudioAttach, AttachBadMjcfKeepsPriorModel)
+{
+	SetDistinctDynamics();
+	mjModel *model_before      = model();
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	const auto generation      = core_.plugin_generation().value();
+
+	// Does not parse.
+	EXPECT_THROW(Attach("<mujoco><worldbody><body name=", "world"), std::runtime_error);
+	// Parses, but a mesh geom without a mesh does not compile.
+	constexpr char kUncompilable[] = R"(<mujoco><worldbody>
+<body name="broken"><geom name="g" type="mesh"/></body></worldbody></mujoco>)";
+	try {
+		Attach(kUncompilable, "world");
+		FAIL() << "an uncompilable attach must throw";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).size(), 0u) << "the failure is loud";
+	}
+
+	EXPECT_EQ(model(), model_before) << "the prior model stays";
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
+	EXPECT_EQ(core_.plugin_generation().value(), generation) << "no generation bump, no rebind";
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->qvel[0], -0.3);
+	EXPECT_EQ(data()->ctrl[0], 0.4);
+	EXPECT_EQ(data()->time, 3.25);
+
+	// The failures did not poison the live spec: a good attach still works.
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere");
+	ExpectSurvivorDynamics();
+}
+
+TEST_F(StudioAttach, AttachNameCollisionKeepsPrior)
+{
+	SetDistinctDynamics();
+	mjModel *model_before      = model();
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	constexpr char kCollides[] = R"(<mujoco><worldbody>
+<body name="arm"><freejoint/><geom name="clash" type="sphere" size="0.1"/></body></worldbody></mujoco>)";
+
+	try {
+		Attach(kCollides, "world");
+		FAIL() << "a name collision must throw";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("arm"), std::string::npos) << e.what();
+	}
+
+	EXPECT_EQ(model(), model_before);
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
+	EXPECT_EQ(data()->qpos[0], 0.7);
+	EXPECT_EQ(data()->time, 3.25);
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere") << "the live spec is intact after the refusal";
+}
+
+TEST_F(StudioAttach, AttachMissingParentKeepsPrior)
+{
+	mjModel *model_before = model();
+	EXPECT_THROW(Attach(kSphereXml, "no_such_parent"), std::runtime_error);
+	EXPECT_EQ(model(), model_before);
+}
+
+TEST_F(StudioAttach, AttachDoesNotLoadNewPlugins)
+{
+	const auto names_of = [&] {
+		std::vector<std::string> names;
+		for (const auto &stat : core_.PluginStatistics()) {
+			names.push_back(stat.name);
+		}
+		return names;
+	};
+	const auto names_before = names_of();
+	ASSERT_FALSE(names_before.empty());
+	const int loads_before = plugin_loads.load();
+	const auto generation  = core_.plugin_generation().value();
+
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere");
+	Frames(3);
+
+	EXPECT_EQ(names_of(), names_before) << "no plugin for the attached content";
+	EXPECT_EQ(plugin_loads.load() - loads_before, static_cast<int>(names_before.size()))
+	    << "the startup set rebinds once, DoUpdate does not rebind again";
+	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+}
+
+TEST_F(StudioAttach, AttachReappliesLastRuntimeOptions)
+{
+	auto applied = std::async(std::launch::async, [&] {
+		return core_.ApplyRuntimeOptions({ { "timestep", mujoco_ros::RuntimeOptionValue(0.004) } });
+	});
+	while (applied.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+		Frames(1);
+	}
+	ASSERT_TRUE(applied.get().ok());
+	ASSERT_EQ(model()->opt.timestep, 0.004);
+
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere");
+	EXPECT_EQ(model()->opt.timestep, 0.004) << "the XML says 0.002; the applied Runtime Option holds";
+}
+
+// A live model edit is only in the model; the attach must carry it into the spec it compiles from.
+TEST_F(StudioAttach, AttachCarriesLiveModelEdit)
+{
+	mujoco_ros::ModelEditBatch batch;
+	batch.joint_edits.push_back({ "hinge", mujoco_ros::ModelEditField::kDofArmature, 0.9 });
+	const auto id = core_.SubmitModelEditBatch(batch);
+	for (int i = 0; i < 20 && model()->dof_armature[0] != 0.9; ++i) {
+		Frames(1);
+	}
+	ASSERT_EQ(model()->dof_armature[0], 0.9) << "the model edit was applied";
+	ASSERT_TRUE(core_.PollModelEditBatch(id).has_value());
+
+	EXPECT_EQ(Attach(kSphereXml, "world"), "sphere");
+	EXPECT_EQ(model()->dof_armature[DofAdr("hinge")], 0.9);
+}
+
+// Attach only adds objects, so a survivor that cannot be keyed is the way to refuse it: the state would have to be
+// guessed, and zero-filling a robot's pose is never acceptable.
+TEST_F(StudioAttach, AttachRefusesJointOnUnnamedBody)
+{
+	LoadLiveModel(R"(<mujoco><worldbody>
+<body pos="0 0 1"><joint type="hinge" axis="0 1 0"/><geom type="sphere" size="0.05"/></body>
+</worldbody></mujoco>)");
+	const Snapshot before = Snap();
+
+	try {
+		Attach(kSphereXml, "world");
+		FAIL() << "an unkeyable survivor must refuse the attach";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("neither has its body"), std::string::npos) << e.what();
+	}
+	ExpectKept(before);
+}
+
+TEST_F(StudioAttach, AttachRefusesUnnamedActuatorOnTendon)
+{
+	LoadLiveModel(R"(<mujoco><worldbody>
+<body name="b"><joint name="j" type="hinge" axis="0 1 0"/><geom type="sphere" size="0.05"/></body>
+</worldbody><tendon><fixed name="t"><joint joint="j" coef="1"/></fixed></tendon>
+<actuator><motor tendon="t"/></actuator></mujoco>)");
+	const Snapshot before = Snap();
+
+	try {
+		Attach(kSphereXml, "world");
+		FAIL() << "an unkeyable survivor must refuse the attach";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("matchable joint"), std::string::npos) << e.what();
+	}
+	ExpectKept(before);
+}
+
+// The remaining refusals need a staged spec that attach itself never produces, so they drive the same swap with a
+// damaged copy of the live spec.
+TEST_F(StudioAttach, SwapRefusesSurvivorWithoutCounterpart)
+{
+	SetDistinctDynamics();
+	mjSpec *staged = StageCopy();
+	ASSERT_NE(staged, nullptr);
+	ASSERT_EQ(mjs_delete(staged, mjs_findBody(staged, "wheel")->element), 0);
+	ExpectSwapRefused(staged, "has no counterpart");
+}
+
+TEST_F(StudioAttach, SwapRefusesSurvivorThatChangedType)
+{
+	SetDistinctDynamics();
+	mjSpec *staged = StageCopy();
+	ASSERT_NE(staged, nullptr);
+	mjsJoint *hinge = mjs_asJoint(mjs_findElement(staged, mjOBJ_JOINT, "hinge"));
+	ASSERT_NE(hinge, nullptr);
+	hinge->type = mjJNT_SLIDE;
+	ExpectSwapRefused(staged, "changed type");
+}
+
+TEST_F(StudioAttach, SwapRefusesActuatorThatChangedActivationState)
+{
+	SetDistinctDynamics();
+	mjSpec *staged = StageCopy();
+	ASSERT_NE(staged, nullptr);
+	mjsActuator *motor = mjs_asActuator(mjs_findElement(staged, mjOBJ_ACTUATOR, "m"));
+	ASSERT_NE(motor, nullptr);
+	motor->dyntype = mjDYN_INTEGRATOR;
+	ExpectSwapRefused(staged, "changed its activation state");
+}
+
+} // namespace

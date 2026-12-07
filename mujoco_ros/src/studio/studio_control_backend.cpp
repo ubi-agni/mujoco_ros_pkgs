@@ -1,7 +1,9 @@
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 
+#include <mujoco/mujoco.h>
 #include <studio/sim/sim_control.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -31,7 +33,58 @@ thread_local bool in_physics_callback = false;
 	throw std::logic_error(std::string(operation) + " is not supported by the Studio host yet");
 }
 
+using SpecPtr = std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)>;
+
+// Element types whose names must stay unique across the parent and an attached child. MuJoCo reports a repeat only at
+// compile time, as an anonymous "repeated name"; naming it up front says which element clashes.
+constexpr mjtObj kNamespacedTypes[] = { mjOBJ_BODY,   mjOBJ_JOINT, mjOBJ_GEOM,     mjOBJ_SITE,
+	                                     mjOBJ_CAMERA, mjOBJ_LIGHT, mjOBJ_ACTUATOR, mjOBJ_SENSOR,
+	                                     mjOBJ_TENDON, mjOBJ_MESH,  mjOBJ_MATERIAL, mjOBJ_TEXTURE };
+
+// The child's top-level body, which is what an attach returns. Throws unless there is exactly one, named.
+std::string AttachRootName(const mjSpec &child)
+{
+	mjsBody *world = mjs_findBody(&child, "world");
+	if (world == nullptr) {
+		throw std::runtime_error("Attach: the MJCF has no worldbody");
+	}
+	std::string root;
+	int count = 0;
+	for (mjsElement *e = mjs_firstChild(world, mjOBJ_BODY, 0); e != nullptr; e = mjs_nextChild(world, e, 0)) {
+		++count;
+		root = mjs_getString(mjs_getName(e));
+	}
+	if (count != 1 || root.empty()) {
+		throw std::runtime_error("Attach: the MJCF worldbody must hold exactly one named top-level body, found " +
+		                         std::to_string(count) + (count == 1 ? " without a name" : ""));
+	}
+	return root;
+}
+
+// Parent by body name first (`world` and `worldbody` are the world body), else by frame name.
+mjsElement *ResolveAttachParent(mjSpec *spec, const std::string &name)
+{
+	const std::string body_name = (name.empty() || name == "worldbody") ? "world" : name;
+	if (mjsBody *body = mjs_findBody(spec, body_name.c_str())) {
+		return body->element;
+	}
+	if (mjsFrame *frame = mjs_findFrame(spec, name.c_str())) {
+		return frame->element;
+	}
+	return nullptr;
+}
+
 } // namespace
+
+struct StudioControlBackend::AttachRequest
+{
+	// Parsed on the calling thread; from the moment the physics thread takes the request, only that thread touches it.
+	SpecPtr child{ nullptr, &mj_deleteSpec };
+	std::string parent_name;
+	std::string root_name;
+	// Empty when installed, otherwise why the prior model was kept.
+	std::promise<std::string> outcome;
+};
 
 struct StudioControlBackend::WorldSwap
 {
@@ -170,6 +223,21 @@ void StudioControlBackend::Close()
 	for (auto &swap : swaps) {
 		if (swap) {
 			swap->outcome.set_value("the Studio host shut down");
+		}
+	}
+	std::vector<std::shared_ptr<AttachRequest>> attaches;
+	{
+		std::lock_guard<std::mutex> lock(attach_mutex_);
+		for (auto &pending : pending_attaches_) {
+			attaches.push_back(std::move(pending));
+		}
+		attaches.push_back(std::move(in_flight_attach_));
+		pending_attaches_.clear();
+		in_flight_attach_.reset();
+	}
+	for (auto &attach : attaches) {
+		if (attach) {
+			attach->outcome.set_value("the Studio host shut down");
 		}
 	}
 	model_.store(nullptr);
@@ -511,7 +579,7 @@ bool StudioControlBackend::TakeWorldSwap(std::vector<std::byte> &mjb)
 	return true;
 }
 
-void StudioControlBackend::FinishWorldSwap(const char *error)
+void StudioControlBackend::FinishModelSwap(const char *error)
 {
 	std::shared_ptr<WorldSwap> swap;
 	{
@@ -526,6 +594,18 @@ void StudioControlBackend::FinishWorldSwap(const char *error)
 	}
 	if (swap) {
 		swap->outcome.set_value(error != nullptr ? std::string(error) : std::string());
+	}
+
+	std::shared_ptr<AttachRequest> attach;
+	{
+		std::lock_guard<std::mutex> lock(attach_mutex_);
+		attach = std::move(in_flight_attach_);
+		in_flight_attach_.reset();
+	}
+	if (attach) {
+		// Released here, on the physics thread: the caller must never be the last to hold a spec Studio compiled from.
+		attach->child.reset();
+		attach->outcome.set_value(error != nullptr ? std::string(error) : std::string());
 	}
 }
 
@@ -554,9 +634,101 @@ bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_
 	ThrowUnsupported("Model load result");
 }
 
-std::string StudioControlBackend::ControlAttachFromString(const std::string &, const std::string &)
+std::string StudioControlBackend::ControlAttachFromString(const std::string &mjcf, const std::string &parent_name)
 {
-	throw std::logic_error("Attach is not implemented by the Studio host yet");
+	if (in_physics_callback) {
+		throw std::logic_error("Attach cannot run inside a physics callback: it waits for the physics thread");
+	}
+	char parse_error[1000] = "";
+	SpecPtr child(mj_parseXMLString(mjcf.c_str(), nullptr, parse_error, sizeof(parse_error)), &mj_deleteSpec);
+	if (!child) {
+		const std::string message = std::string("Attach: the MJCF does not parse: ") + parse_error;
+		ControlLogError(message);
+		throw std::runtime_error(message);
+	}
+	auto request         = std::make_shared<AttachRequest>();
+	request->root_name   = AttachRootName(*child);
+	request->parent_name = parent_name;
+	request->child       = std::move(child);
+	RunAttach(request);
+	return request->root_name;
+}
+
+void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &request)
+{
+	auto outcome = request->outcome.get_future();
+	{
+		std::lock_guard<std::mutex> queue_lock(queue_mutex_);
+		if (closed_) {
+			throw std::logic_error("Studio host has shut down");
+		}
+		std::lock_guard<std::mutex> lock(attach_mutex_);
+		pending_attaches_.push_back(request);
+	}
+	if (outcome.wait_for(kModelSwapTimeout) != std::future_status::ready) {
+		{
+			std::lock_guard<std::mutex> lock(attach_mutex_);
+			const auto waiting = std::find(pending_attaches_.begin(), pending_attaches_.end(), request);
+			if (waiting != pending_attaches_.end()) {
+				pending_attaches_.erase(waiting);
+				throw std::runtime_error("Timed out waiting for the Studio physics thread to attach; the prior model is "
+				                         "kept and the attach is cancelled");
+			}
+		}
+		// The physics thread already took it, so the decision is imminent and the child must stay alive until then.
+	}
+	const std::string error = outcome.get();
+	if (!error.empty()) {
+		throw std::runtime_error("Attach refused, prior model kept: " + error);
+	}
+}
+
+bool StudioControlBackend::TakeAttachRequest()
+{
+	std::lock_guard<std::mutex> lock(attach_mutex_);
+	if (pending_attaches_.empty()) {
+		return false;
+	}
+	in_flight_attach_ = std::move(pending_attaches_.front());
+	pending_attaches_.pop_front();
+	return true;
+}
+
+mjSpec *StudioControlBackend::StageAttach(mjSpec *live_spec)
+{
+	if (!in_flight_attach_) {
+		throw std::logic_error("StageAttach needs an Attach request taken by TakeAttachRequest");
+	}
+	const AttachRequest &request = *in_flight_attach_;
+	SpecPtr stage(mj_copySpec(live_spec), &mj_deleteSpec);
+	if (!stage) {
+		throw std::runtime_error(std::string("cannot copy the live spec to stage the attach: ") +
+		                         mjs_getError(live_spec));
+	}
+	mjsElement *parent = ResolveAttachParent(stage.get(), request.parent_name);
+	if (parent == nullptr) {
+		throw std::runtime_error("parent '" + request.parent_name + "' is neither a body nor a frame of the model");
+	}
+	for (const mjtObj type : kNamespacedTypes) {
+		for (mjsElement *e = mjs_firstElement(request.child.get(), type); e != nullptr;
+		     e             = mjs_nextElement(request.child.get(), e)) {
+			const std::string name = mjs_getString(mjs_getName(e));
+			// Every spec has a world body; the child's is not attached by name.
+			if (name.empty() || (type == mjOBJ_BODY && name == "world")) {
+				continue;
+			}
+			if (mjs_findElement(stage.get(), type, name.c_str()) != nullptr) {
+				throw std::runtime_error("name '" + name + "' of the attached MJCF is already used in the model");
+			}
+		}
+	}
+	if (mjs_attach(parent, request.child->element, "", "") == nullptr) {
+		const std::string why = mjs_getError(stage.get());
+		// A rejected attach can leave the stage half-modified, and deleting such a spec is not safe: leak it.
+		stage.release();
+		throw std::runtime_error("MuJoCo rejected the attachment: " + why);
+	}
+	return stage.release();
 }
 
 std::string StudioControlBackend::ControlAttachFromPath(const std::string &, const std::string &)

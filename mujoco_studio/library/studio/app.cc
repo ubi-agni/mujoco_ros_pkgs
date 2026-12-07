@@ -41,6 +41,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -957,6 +958,107 @@ static void CopyRunningState(const mjModel &next_model, const mjData &old_data, 
 	mj_forward(&next_model, &next_data);
 }
 
+// Identity of a joint across a recompile that adds or removes objects: its name, else its body's name and its position
+// among that body's joints. Empty when neither exists, so the joint cannot be matched safely.
+static std::string JointKey(const mjModel &m, int joint)
+{
+	if (const char *name = mj_id2name(&m, mjOBJ_JOINT, joint); name && name[0]) {
+		return std::string("joint:") + name;
+	}
+	const int body = m.jnt_bodyid[joint];
+	if (const char *name = mj_id2name(&m, mjOBJ_BODY, body); name && name[0]) {
+		return std::string("body:") + name + "#" + std::to_string(joint - m.body_jntadr[body]);
+	}
+	return {};
+}
+
+// Same for an actuator: its name, else the key of the joint it drives and its position among the unnamed actuators of
+// that joint. Empty for an unnamed actuator on anything but a matchable joint.
+static std::string ActuatorKey(const mjModel &m, int actuator)
+{
+	if (const char *name = mj_id2name(&m, mjOBJ_ACTUATOR, actuator); name && name[0]) {
+		return std::string("actuator:") + name;
+	}
+	const int trntype = m.actuator_trntype[actuator];
+	if (trntype != mjTRN_JOINT && trntype != mjTRN_JOINTINPARENT) {
+		return {};
+	}
+	const std::string joint = JointKey(m, m.actuator_trnid[2 * actuator]);
+	if (joint.empty()) {
+		return {};
+	}
+	int ordinal = 0;
+	for (int i = 0; i < actuator; ++i) {
+		const char *name = mj_id2name(&m, mjOBJ_ACTUATOR, i);
+		if ((!name || !name[0]) && m.actuator_trntype[i] == trntype &&
+		    m.actuator_trnid[2 * i] == m.actuator_trnid[2 * actuator]) {
+			++ordinal;
+		}
+	}
+	return "unnamed:" + joint + "#" + std::to_string(ordinal);
+}
+
+// Carries the running dynamics onto `next_data` by joint and actuator key, for a model that may have other sizes and
+// addresses than the one it replaces. Joints and actuators only `next` has keep their defaults. Returns why the state
+// cannot be carried over, or empty on success; `next_data` is then unusable.
+static std::string MigrateRunningState(const mjModel &prev, const mjData &old_data, const mjModel &next,
+                                       mjData &next_data)
+{
+	std::unordered_map<std::string, int> next_joints;
+	for (int j = 0; j < next.njnt; ++j) {
+		if (const std::string key = JointKey(next, j); !key.empty()) {
+			next_joints.emplace(key, j);
+		}
+	}
+	std::unordered_map<std::string, int> next_actuators;
+	for (int a = 0; a < next.nu; ++a) {
+		if (const std::string key = ActuatorKey(next, a); !key.empty()) {
+			next_actuators.emplace(key, a);
+		}
+	}
+
+	for (int j = 0; j < prev.njnt; ++j) {
+		const std::string key = JointKey(prev, j);
+		if (key.empty()) {
+			return "joint " + std::to_string(j) + " has no name and neither has its body";
+		}
+		const auto found = next_joints.find(key);
+		if (found == next_joints.end()) {
+			return "'" + key + "' has no counterpart in the new model";
+		}
+		const int k = found->second;
+		if (prev.jnt_type[j] != next.jnt_type[k]) {
+			return "'" + key + "' changed type";
+		}
+		const int nq = prev.jnt_type[j] == mjJNT_FREE ? 7 : prev.jnt_type[j] == mjJNT_BALL ? 4 : 1;
+		const int nv = prev.jnt_type[j] == mjJNT_FREE ? 6 : prev.jnt_type[j] == mjJNT_BALL ? 3 : 1;
+		mju_copy(next_data.qpos + next.jnt_qposadr[k], old_data.qpos + prev.jnt_qposadr[j], nq);
+		mju_copy(next_data.qvel + next.jnt_dofadr[k], old_data.qvel + prev.jnt_dofadr[j], nv);
+	}
+	for (int a = 0; a < prev.nu; ++a) {
+		const std::string key = ActuatorKey(prev, a);
+		if (key.empty()) {
+			return "actuator " + std::to_string(a) + " has no name and does not drive a matchable joint";
+		}
+		const auto found = next_actuators.find(key);
+		if (found == next_actuators.end()) {
+			return "'" + key + "' has no counterpart in the new model";
+		}
+		const int b = found->second;
+		if (prev.actuator_dyntype[a] != next.actuator_dyntype[b] || prev.actuator_actnum[a] != next.actuator_actnum[b]) {
+			return "'" + key + "' changed its activation state";
+		}
+		next_data.ctrl[b] = old_data.ctrl[a];
+		if (prev.actuator_actnum[a] > 0) {
+			mju_copy(next_data.act + next.actuator_actadr[b], old_data.act + prev.actuator_actadr[a],
+			         prev.actuator_actnum[a]);
+		}
+	}
+	next_data.time = old_data.time;
+	mj_forward(&next, &next_data);
+	return {};
+}
+
 bool App::BuildModel(const BuildModelInfo &info)
 {
 	// The host's spec describes the model the host installed: the first full load (its own initial load) and later
@@ -1046,6 +1148,35 @@ bool App::BuildModel(const BuildModelInfo &info)
 		} else {
 			spec_editor_.Reset();
 		}
+		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+			if (plugin->post_editor_compile) {
+				plugin->post_editor_compile(plugin, spec(), model(), data());
+			}
+		});
+	} else if (std::holds_alternative<SwapSpecMigratingState>(info)) {
+		// Compiles the spec first and maps the dynamics by name: the structure is meant to change, so the index-equal
+		// check of the SpecEditor compile would refuse it.
+		auto tmp_holder = ModelHolder::FromSpec(std::get<SwapSpecMigratingState>(info).spec, &vfs_);
+		if (!has_model() || !has_data()) {
+			RecordLoadError("Spec swap: no running state to carry over; prior model kept");
+			return false;
+		}
+		if (!tmp_holder->ok()) {
+			RecordLoadError("Spec swap: the new spec did not compile (" + std::string(tmp_holder->error()) +
+			                "); prior model kept");
+			return false;
+		}
+		const std::string unmapped = MigrateRunningState(*model(), *data(), *tmp_holder->model(), *tmp_holder->data());
+		if (!unmapped.empty()) {
+			RecordLoadError("Spec swap: the running state cannot be carried over (" + unmapped + "); prior model kept.");
+			return false;
+		}
+		const KeyframeSelection saved_key = CaptureKeyframeSelection(/*is_reload=*/true);
+		model_holder_                     = std::move(tmp_holder);
+		load_error_                       = model_holder_->warning();
+		RefreshAfterModelSwap(saved_key);
+		// The new spec is what the model is built from now; edits staged in the SpecEditor refer to the old one.
+		spec_editor_.Reset(*spec());
 		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 			if (plugin->post_editor_compile) {
 				plugin->post_editor_compile(plugin, spec(), model(), data());
@@ -1254,6 +1385,32 @@ void App::ProcessPendingLoads()
 	if (TakeIfAllowed(may_mutate_, recompile_spec_)) {
 		BuildModel(RecompileFromSpec{});
 	}
+
+	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+		if (!plugin->take_spec_swap) {
+			return;
+		}
+		const auto done = [&](const char *error) {
+			if (plugin->model_swap_done) {
+				plugin->model_swap_done(plugin, error);
+			}
+		};
+		mjSpec *staged = nullptr;
+		try {
+			if (!plugin->take_spec_swap(plugin, has_spec() ? spec() : nullptr, &staged)) {
+				return;
+			}
+		} catch (const std::exception &e) {
+			RecordLoadError(std::string("Spec swap aborted, prior model kept: ") + e.what());
+			done(load_error_.c_str());
+			return;
+		}
+		if (BuildModel(SwapSpecMigratingState{ staged })) {
+			done(nullptr);
+		} else {
+			done(load_error_.c_str());
+		}
+	});
 
 	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 		if (!plugin->take_model_swap) {

@@ -106,6 +106,20 @@ Maintainer / author: David P. Leins.
    `model_swap_done` reports each decision to the embedder. A swap that
    installed also becomes what a later Studio reload loads.
 
+12. `SpecEditorPlugin::take_spec_swap` is polled every update; a plugin that
+   hands over a new `mjSpec` (typically an edited copy of the live spec it
+   receives) replaces the live model, even when the new spec adds or removes
+   joints and actuators. The spec is compiled first; the running
+   qpos/qvel/ctrl/act of every joint and actuator both models have are carried
+   over by name (unnamed joints by body name and joint position), new degrees
+   of freedom start at the model defaults and the time is kept. A spec that
+   does not compile, or a live joint or actuator without a counterpart, keeps
+   the prior model and records a load error. Nothing is reset,
+   `post_model_loaded` is not called, `post_editor_compile` follows and the
+   SpecEditor restarts from the new spec; `model_swap_done` reports each
+   decision. Unlike the `take_model_swap` check, this does not refuse a changed
+   state size.
+
 ## Install
 
 There is nothing to install by hand. `include(ConfigureStudio)` runs at

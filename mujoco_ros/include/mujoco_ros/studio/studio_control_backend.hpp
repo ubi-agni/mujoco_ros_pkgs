@@ -30,6 +30,11 @@ namespace mujoco_ros::studio {
  * runs no physics update in time (the abandoned work is never run later).
  *
  * Model reset, reload and string loads are not available on the Studio host yet and throw std::logic_error.
+ * Attach from an MJCF string is: the calling thread parses it and queues a request, the physics thread stages it
+ * (a copy of the live spec with the child attached), Studio compiles the copy and installs it with the running
+ * dynamics mapped by joint and actuator name (TakeAttachRequest / StageAttach / FinishModelSwap, driven by the
+ * adapter), and the call returns only once Studio decided. A refusal throws std::runtime_error with the prior model,
+ * spec and dynamics kept.
  * Reload world is: it composes the session's cached robot into the re-parsed world on the calling thread (a failure
  * throws there and nothing changes), hands the compiled model to the physics thread, which installs it while keeping
  * the running dynamics (TakeWorldSwap / FinishWorldSwap, driven by the adapter), and returns only once Studio decided.
@@ -69,11 +74,18 @@ public:
 	/// changed since the load or the compose fails, and nullptr with an empty `error` when there is no session.
 	mjSpec *ComposeLiveSpec(std::string &error);
 	/// Physics lock held: moves the compiled model a Reload world composed into `mjb`; false when none is waiting.
-	/// The swap then counts as in flight until FinishWorldSwap.
+	/// The swap then counts as in flight until FinishModelSwap.
 	bool TakeWorldSwap(std::vector<std::byte> &mjb);
-	/// Physics lock held: Studio decided the swap taken last; `error` is nullptr when the model is installed,
-	/// otherwise why the prior model was kept. Wakes the Reload world caller.
-	void FinishWorldSwap(const char *error);
+	/// Physics lock held: moves the oldest waiting Attach request in flight; false when none waits. It stays in flight
+	/// until FinishModelSwap.
+	bool TakeAttachRequest();
+	/// Physics lock held, for the request TakeAttachRequest took: a copy of `live_spec` with the requested child
+	/// attached, which the caller owns. Throws std::runtime_error (nothing leaked, `live_spec` untouched) when the
+	/// parent is unknown, a name collides, or MuJoCo rejects the attachment.
+	mjSpec *StageAttach(mjSpec *live_spec);
+	/// Physics lock held: Studio decided the swap taken last (world swap or Attach); `error` is nullptr when the model
+	/// is installed, otherwise why the prior model was kept. Wakes the caller waiting for it.
+	void FinishModelSwap(const char *error);
 
 	// --- Embedding process side (StudioServerHandle) ---
 	/// Off-thread: Studio speed as a fraction of real time, snapped to Studio's GUI presets. Throws
@@ -166,9 +178,16 @@ private:
 	mutable std::mutex world_reload_mutex_;
 	std::optional<WorldReloadSession> world_reload_session_;
 	struct WorldSwap;
+	struct AttachRequest;
 	// Staged by the caller, taken by the physics thread; both guarded by world_reload_mutex_.
 	std::shared_ptr<WorldSwap> pending_world_swap_;
 	std::shared_ptr<WorldSwap> in_flight_world_swap_;
+
+	/// Queues `request` and waits for Studio's decision; throws std::runtime_error when the attach was refused.
+	void RunAttach(const std::shared_ptr<AttachRequest> &request);
+	std::mutex attach_mutex_;
+	std::deque<std::shared_ptr<AttachRequest>> pending_attaches_;
+	std::shared_ptr<AttachRequest> in_flight_attach_;
 
 	// Physics lock held.
 	std::optional<bool> port_paused_;
