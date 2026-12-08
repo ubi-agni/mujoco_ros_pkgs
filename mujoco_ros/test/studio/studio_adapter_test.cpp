@@ -188,6 +188,9 @@ public:
 	const std::string &Type() const override { return name_; }
 	bool Load(const mjModel *model, mjData *, std::string &) override
 	{
+		if (studio.core == nullptr) {
+			return true;
+		}
 		auto &core = *studio.core;
 		core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLoad ? ++plugin_counters.load_window_ok :
 		                                                                               ++plugin_counters.load_window_bad;
@@ -240,16 +243,18 @@ public:
 	}
 	void LastStage(const mjModel *, mjData *data) override
 	{
-		auto &core = *studio.core;
-		core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLastStage ?
-		    ++plugin_counters.last_stage_window_ok :
-		    ++plugin_counters.last_stage_window_bad;
-		if (claimed_.valid()) {
-			try {
-				mujoco_ros::DofParamWriter(core).set(claimed_, kLastStageDamping);
-				++plugin_counters.last_stage_set_ok;
-			} catch (const std::exception &) {
-				++plugin_counters.last_stage_set_failed;
+		if (studio.core != nullptr) {
+			auto &core = *studio.core;
+			core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLastStage ?
+			    ++plugin_counters.last_stage_window_ok :
+			    ++plugin_counters.last_stage_window_bad;
+			if (claimed_.valid()) {
+				try {
+					mujoco_ros::DofParamWriter(core).set(claimed_, kLastStageDamping);
+					++plugin_counters.last_stage_set_ok;
+				} catch (const std::exception &) {
+					++plugin_counters.last_stage_set_failed;
+				}
 			}
 		}
 		Record('L', 'C', data);
@@ -279,6 +284,9 @@ public:
 private:
 	void CheckWindowClosedInStep()
 	{
+		if (studio.core == nullptr) {
+			return;
+		}
 		auto &core = *studio.core;
 		if (core.dof_write_window() != mujoco_ros::middleware::DofWriteWindowKind::kClosed) {
 			++plugin_counters.in_step_window_open;
@@ -720,6 +728,11 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	core.AttachPluginFactory(factory);
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
 	studio.core = &core;
+	// `core` is a stack local; later tests must see no core rather than a dangling one.
+	struct ClearCore
+	{
+		~ClearCore() { studio.core = nullptr; }
+	} clear_core;
 	// Registered before the adapter's own spec editor, so a requested recompile lands in the same UI-thread pass
 	// that submitted the batch.
 	mujoco::studio::SpecEditorPlugin spec_probe;
