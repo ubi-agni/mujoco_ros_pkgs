@@ -185,7 +185,12 @@ bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *dat
 	if (adapter.rebind_pending_) {
 		adapter.rebind_pending_ = false;
 		adapter.time_policy_.OnModelBound(*data);
-		const auto report = adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
+		// Plugin Load may claim and seed DOF params; the window closes before anything else can write the model.
+		const auto report = [&] {
+			middleware::ScopedDofWriteWindow window(adapter.core_, *model, adapter.model_generation_,
+			                                        middleware::DofWriteWindowKind::kLoad);
+			return adapter.core_.RebindPlugins(model, data, adapter.model_generation_);
+		}();
 		adapter.backend_.ControlLogDebug(
 		    "Plugins rebound: generation=" + std::to_string(adapter.model_generation_.value()) + ", adapters=" +
 		    std::to_string(report.statistics.size()) + ", failures=" + std::to_string(report.failures.size()));
@@ -320,7 +325,12 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 		adapter.web_publisher_->OnModelLoaded(model);
 	}
 	// Studio hands the live, mutable model out as const here.
-	const auto result = adapter.core_.AfterRecompile(const_cast<mjModel *>(model), data, adapter.model_generation_);
+	auto *live_model  = const_cast<mjModel *>(model);
+	const auto result = [&] {
+		middleware::ScopedDofWriteWindow window(adapter.core_, *live_model, adapter.model_generation_,
+		                                        middleware::DofWriteWindowKind::kLoad);
+		return adapter.core_.AfterRecompile(live_model, data, adapter.model_generation_);
+	}();
 	adapter.backend_.ControlLogDebug(
 	    "Model recompiled: generation=" + std::to_string(adapter.model_generation_.value()) +
 	    ", adapters=" + std::to_string(result.plugins.statistics.size()) +
@@ -357,7 +367,12 @@ void StudioAdapter::PostStep(ModelPlugin * /*self*/, const mjModel *model, mjDat
 	if (adapter.time_policy_.OnStep(*data)) {
 		adapter.core_.ResetPlugins(adapter.model_generation_);
 	}
-	adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
+	{
+		// Studio hands the live, mutable model out as const; only Core sees it, and only while LastStage runs.
+		middleware::ScopedDofWriteWindow window(adapter.core_, *const_cast<mjModel *>(model), adapter.model_generation_,
+		                                        middleware::DofWriteWindowKind::kLastStage);
+		adapter.core_.DispatchLastStage(adapter.model_generation_, model, data);
+	}
 	const auto offscreen = adapter.offscreen_.Submit(*data);
 	if (!offscreen.ok() && offscreen.code != adapter.last_offscreen_error_) {
 		adapter.backend_.ControlLogError("Offscreen render submit failed: " + offscreen.message);

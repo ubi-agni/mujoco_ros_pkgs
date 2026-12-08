@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mujoco_ros/description_snapshot.hpp>
+#include <mujoco_ros/dof_param.hpp>
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/detail/i_control_backend.hpp>
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -30,6 +32,14 @@ struct ManualStepRequest
 {
 	bool accepted         = false;
 	ManualStepToken token = 0;
+};
+
+/// Which part of the step loop may write claimed DOF params. Plugin Control/Passive never see anything but kClosed.
+enum class DofWriteWindowKind
+{
+	kClosed,
+	kLoad,
+	kLastStage,
 };
 
 /**
@@ -140,6 +150,22 @@ public:
 	/// Fails every pending batch with `reason` (model generation change). Applied edits die with the old model.
 	/// PHYSICS THREAD ONLY, serialized with ApplyPendingModelEdits.
 	void ClearPendingModelEdits(const std::string &reason);
+
+	// --- Claimed DOF params (hot-path damping/frictionloss writers) ---
+	// Claims are exclusive with the batch path: a claimed (joint, field) rejects batches, and a pending batch blocks
+	// the claim. The write window is the only time Core holds a mutable model; plugins still see a const one.
+	/// PHYSICS THREAD ONLY. Publishes `model` as writable for `kind` until CloseDofWriteWindow. Throws
+	/// std::logic_error when a window is already open. Prefer ScopedDofWriteWindow.
+	void OpenDofWriteWindow(mjModel &model, ModelGeneration generation, DofWriteWindowKind kind);
+	/// PHYSICS THREAD ONLY. Drops the mutable model; idempotent.
+	void CloseDofWriteWindow();
+	DofWriteWindowKind dof_write_window() const { return write_window_kind_; }
+	/// PHYSICS THREAD ONLY, inside the Load window. Resolves `joint` once. Only kDofDamping and kDofFrictionloss may be
+	/// claimed. Throws std::logic_error outside the Load window or when the key is already claimed or has a pending
+	/// batch, std::invalid_argument for an unknown joint or a field that is not claimable.
+	DofParamHandle ClaimDofParam(const std::string &joint, ModelEditField field);
+	/// PHYSICS THREAD ONLY. See DofParamWriter::set. No allocation and no lock unless it throws.
+	void SetDofParam(DofParamHandle handle, double value);
 
 	// --- Resolved description ---
 	/// Records the description the live model was converted from (null: not from a description bundle). The host
@@ -254,6 +280,26 @@ private:
 	std::atomic<std::uint64_t> plugin_model_generation_{ 0 };
 	std::unique_ptr<PluginHost> plugin_host_;
 
+	struct DofClaim
+	{
+		std::string joint;
+		ModelEditField field;
+		ModelGeneration generation;
+		std::uint64_t claim_id;
+	};
+	/// Never reset, so claim ids stay unique across teardowns. Guarded like dof_claims_.
+	std::uint64_t next_claim_id_ = 1;
+	/// Slot index is the handle's slot; entries are only added by the physics thread and cleared at teardown.
+	/// Mutated under model_edit_mutex_ so SubmitModelEditBatch can read it from any thread.
+	std::vector<DofClaim> dof_claims_;
+	void ClearDofClaims();
+	// Physics thread only.
+	mjModel *write_model_ = nullptr;
+	ModelGeneration write_generation_;
+	DofWriteWindowKind write_window_kind_ = DofWriteWindowKind::kClosed;
+	/// Thread that opened the window; claim and set from any other thread throw instead of racing the model.
+	std::thread::id write_thread_;
+
 	struct PendingModelEdit
 	{
 		ModelEditBatchId id;
@@ -264,6 +310,24 @@ private:
 	ModelEditBatchId next_model_edit_id_ = 1;
 	std::vector<PendingModelEdit> pending_model_edits_;
 	std::map<ModelEditBatchId, std::optional<ModelEditBatchResult>> model_edit_status_;
+};
+
+/// Opens the write window for its scope; closes it on exit, also when the dispatch throws.
+class ScopedDofWriteWindow
+{
+public:
+	ScopedDofWriteWindow(MiddlewareCore &core, mjModel &model, ModelGeneration generation, DofWriteWindowKind kind)
+	    : core_(core)
+	{
+		core_.OpenDofWriteWindow(model, generation, kind);
+	}
+	~ScopedDofWriteWindow() { core_.CloseDofWriteWindow(); }
+
+	ScopedDofWriteWindow(const ScopedDofWriteWindow &)            = delete;
+	ScopedDofWriteWindow &operator=(const ScopedDofWriteWindow &) = delete;
+
+private:
+	MiddlewareCore &core_;
 };
 
 } // namespace mujoco_ros::middleware

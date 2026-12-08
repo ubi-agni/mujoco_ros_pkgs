@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include <mujoco/mujoco.h>
+
 namespace mujoco_ros {
 
 /// Compiled-model fields a plugin may edit at runtime, keyed by entity name (never by index: ids shift on recompile).
@@ -35,6 +37,20 @@ constexpr ModelEditEntityKind EntityKindOf(ModelEditField field)
 {
 	return field <= ModelEditField::kDofFrictionloss ? ModelEditEntityKind::kJoint : ModelEditEntityKind::kActuator;
 }
+
+/// First DOF address and DOF count of one joint (hinge/slide 1, ball 3, free 6).
+struct DofSpan
+{
+	int adr   = 0;
+	int count = 0;
+};
+
+/// nullopt for a name that is not a joint of `model`.
+std::optional<DofSpan> FindJointDofSpan(const mjModel &model, const std::string &joint);
+/// DOF scalars are non-negative and finite.
+bool IsValidDofValue(double value);
+/// Broadcasts `value` to every DOF of `span`. `field` must be a DOF scalar field; the caller validated `value`.
+void WriteDofSpan(mjModel &model, ModelEditField field, DofSpan span, double value);
 
 /// Writes `value` to every DOF of the named joint.
 struct JointDofEdit

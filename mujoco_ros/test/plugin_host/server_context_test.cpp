@@ -644,6 +644,98 @@ TEST(OffscreenCameraPublisher, PublishesEachCaptureOnceAndOnlyWhileSubscribed)
 	host.Shutdown();
 }
 
+// Claims one DOF param from Load and keeps the handle, the way a friction plugin would.
+class ClaimingAdapter final : public IPluginAdapter
+{
+public:
+	ClaimingAdapter(ServerContext &context, DofParamHandle &handle) : context_(context), handle_(handle) {}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		handle_ = context_.claim_dof_param("j", ModelEditField::kDofFrictionloss);
+		context_.dof_param_writer().set(handle_, 0.25);
+		return true;
+	}
+	void Control(const mjModel *, mjData *) override {}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	ServerContext &context_;
+	DofParamHandle &handle_;
+	std::string name_ = "claiming";
+	std::string type_ = "test/Claiming";
+};
+
+class ClaimingFactory final : public IPluginAdapterFactory
+{
+public:
+	ClaimingFactory(ServerContext &context, DofParamHandle &handle) : context_(context), handle_(handle) {}
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<ClaimingAdapter>(context_, handle_));
+		return adapters;
+	}
+
+private:
+	ServerContext &context_;
+	DofParamHandle &handle_;
+};
+
+TEST(ServerContext, PluginClaimsDofParamInLoadAndBatchOnItIsRejected)
+{
+	char err[512] = "";
+	mjSpec *spec  = mj_parseXMLString(R"(<mujoco><worldbody><body><joint name="j" type="hinge" frictionloss="0.1"/>
+	  <geom size="0.1" mass="1"/></body></worldbody></mujoco>)",
+	                                  nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	mjModel *model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	ASSERT_NE(model, nullptr);
+	mjData *data = mj_makeData(model);
+
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	DofParamHandle handle;
+	ClaimingFactory factory(context, handle);
+	core.AttachPluginFactory(factory);
+
+	// Outside the Load window the claim has no model to resolve against.
+	EXPECT_THROW(context.claim_dof_param("j", ModelEditField::kDofFrictionloss), std::logic_error);
+
+	PluginLoadReport report;
+	{
+		middleware::ScopedDofWriteWindow window(core, *model, ModelGeneration(1), middleware::DofWriteWindowKind::kLoad);
+		report = core.RebindPlugins(model, data, ModelGeneration(1));
+	}
+	EXPECT_TRUE(report.failures.empty());
+	EXPECT_TRUE(handle.valid());
+
+	ModelEditBatch batch;
+	batch.joint_edits.push_back({ "j", ModelEditField::kDofFrictionloss, 0.5 });
+	const auto result = context.PollModelEditBatch(context.SubmitModelEditBatch(batch));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_FALSE(result->ok);
+	EXPECT_NE(result->reason.find("claimed"), std::string::npos) << result->reason;
+
+	// Set after the window closed (as from Control/Passive) is refused.
+	EXPECT_THROW(context.dof_param_writer().set(handle, 1.0), std::logic_error);
+
+	core.QuiescePlugins();
+	mj_deleteData(data);
+	mj_deleteModel(model);
+}
+
 TEST(ServerContext, ModelEditBatchSubmitPendingThenCompleted)
 {
 	char err[512] = "";

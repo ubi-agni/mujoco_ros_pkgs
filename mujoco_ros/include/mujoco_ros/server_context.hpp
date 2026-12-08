@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mujoco_ros/description_snapshot.hpp>
+#include <mujoco_ros/dof_param.hpp>
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/model_edit_batch.hpp>
 #include <mujoco_ros/plugin_control_api.hpp>
@@ -105,6 +106,13 @@ public:
 	/// nullopt while the batch is still pending; afterwards the outcome (ok=false carries the reason). The completed
 	/// result is returned once; polling the id again throws std::invalid_argument.
 	std::optional<ModelEditBatchResult> PollModelEditBatch(ModelEditBatchId id);
+	/// Claims the damping or frictionloss of `joint` for hot-path writes through dof_param_writer(). Call it from
+	/// `Load`, where `set` may also seed the first step; later `set`s belong in LastStage (one step ahead of Control and
+	/// Passive, which cannot write). While claimed, batches touching the same key are rejected, and a pending batch on
+	/// it blocks the claim. Throws on an unknown joint, any field but kDofDamping/kDofFrictionloss, a duplicate claim,
+	/// a pending batch or a call outside `Load`. The claim ends with the Plugin Generation.
+	DofParamHandle claim_dof_param(const std::string &joint, ModelEditField field);
+	DofParamWriter &dof_param_writer() { return dof_writer_; }
 	/// Registry for plugin-owned sensor streams.
 	SensorHub &sensors() const { return sensors_; }
 
@@ -125,6 +133,7 @@ private:
 	std::string server_namespace_;
 	middleware::MiddlewareCore &core_;
 	PluginControlApi control_api_;
+	DofParamWriter dof_writer_;
 	SensorHub &sensors_;
 	rendering::OffscreenHost *offscreen_;
 

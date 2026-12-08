@@ -57,6 +57,7 @@ ServerContext::ServerContext(std::string name, std::string server_namespace, mid
     , server_namespace_(std::move(server_namespace))
     , core_(core)
     , control_api_(core)
+    , dof_writer_(core)
     , sensors_(sensors)
     , offscreen_(offscreen)
 {
@@ -80,6 +81,11 @@ ModelEditBatchId ServerContext::SubmitModelEditBatch(const ModelEditBatch &batch
 std::optional<ModelEditBatchResult> ServerContext::PollModelEditBatch(ModelEditBatchId id)
 {
 	return core_.PollModelEditBatch(id);
+}
+
+DofParamHandle ServerContext::claim_dof_param(const std::string &joint, ModelEditField field)
+{
+	return core_.ClaimDofParam(joint, field);
 }
 
 std::string ServerContext::admin_hash() const

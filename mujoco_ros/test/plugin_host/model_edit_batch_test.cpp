@@ -2,6 +2,7 @@
 
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/model_edit_batch.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
 
 #include "middleware_fakes.hpp"
 
@@ -9,10 +10,12 @@
 
 #include <array>
 #include <cmath>
+#include <stdexcept>
 #include <optional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace mujoco_ros::middleware {
 namespace {
@@ -466,6 +469,349 @@ TEST_F(ModelEditCore, ClearFailsPendingBatches)
 
 	core_.ApplyPendingModelEdits(*model_, *data_);
 	EXPECT_DOUBLE_EQ(model_->dof_armature[joint_dof_], 0.1);
+}
+
+constexpr ModelGeneration kGen{ 3 };
+
+class ClaimedDofCore : public ModelEditCore
+{
+protected:
+	DofParamHandle ClaimInLoad(const std::string &joint, ModelEditField field)
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		return core_.ClaimDofParam(joint, field);
+	}
+
+	DofParamWriter writer_{ core_ };
+};
+
+TEST_F(ClaimedDofCore, ClaimUnknownJointThrows)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	try {
+		core_.ClaimDofParam("no_such_joint", ModelEditField::kDofDamping);
+		FAIL() << "expected throw";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("no_such_joint"), std::string::npos) << e.what();
+	}
+}
+
+TEST_F(ClaimedDofCore, ClaimOnlyDampingAndFrictionlossFields)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	EXPECT_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kDofArmature), std::invalid_argument);
+	EXPECT_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kActuatorGainprm), std::invalid_argument);
+	EXPECT_NO_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping));
+	EXPECT_NO_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss));
+}
+
+TEST_F(ClaimedDofCore, DuplicateClaimThrows)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+	try {
+		core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		FAIL() << "expected throw";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("already claimed"), std::string::npos) << e.what();
+	}
+}
+
+TEST_F(ClaimedDofCore, ClaimOutsideLoadWindowThrows)
+{
+	EXPECT_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), std::logic_error);
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+	EXPECT_THROW(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), std::logic_error);
+}
+
+TEST_F(ClaimedDofCore, ClaimedKeyRejectsBatchButNotOtherFields)
+{
+	ClaimInLoad("arm_joint", ModelEditField::kDofFrictionloss);
+
+	ModelEditBatch claimed;
+	claimed.joint_edits.push_back({ "arm_joint", ModelEditField::kDofFrictionloss, 0.5 });
+	const auto rejected = core_.PollModelEditBatch(core_.SubmitModelEditBatch(claimed));
+	ASSERT_TRUE(rejected.has_value());
+	EXPECT_FALSE(rejected->ok);
+	EXPECT_NE(rejected->reason.find("arm_joint"), std::string::npos) << rejected->reason;
+	EXPECT_NE(rejected->reason.find("claimed"), std::string::npos) << rejected->reason;
+
+	// A rejected batch is whole: the unclaimed edit next to the claimed one must not land either.
+	ModelEditBatch mixed = ArmatureBatch(0.9);
+	mixed.joint_edits.push_back({ "arm_joint", ModelEditField::kDofFrictionloss, 0.5 });
+	EXPECT_FALSE(core_.PollModelEditBatch(core_.SubmitModelEditBatch(mixed))->ok);
+	core_.ApplyPendingModelEdits(*model_, *data_);
+	EXPECT_DOUBLE_EQ(model_->dof_armature[joint_dof_], 0.1);
+	EXPECT_DOUBLE_EQ(model_->dof_frictionloss[joint_dof_], 0.3);
+
+	// Same joint, other field: not claimed, still the batch path.
+	const auto free_id = core_.SubmitModelEditBatch(ArmatureBatch(0.9));
+	core_.ApplyPendingModelEdits(*model_, *data_);
+	EXPECT_TRUE(core_.PollModelEditBatch(free_id)->ok);
+	EXPECT_DOUBLE_EQ(model_->dof_armature[joint_dof_], 0.9);
+}
+
+TEST_F(ClaimedDofCore, PendingBatchBlocksClaim)
+{
+	ModelEditBatch batch;
+	batch.joint_edits.push_back({ "arm_joint", ModelEditField::kDofDamping, 0.5 });
+	const auto id = core_.SubmitModelEditBatch(batch);
+
+	try {
+		ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+		FAIL() << "expected throw";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("pending"), std::string::npos) << e.what();
+	}
+	// The pending batch is untouched and other keys stay claimable.
+	EXPECT_NO_THROW(ClaimInLoad("arm_joint", ModelEditField::kDofFrictionloss));
+	core_.ApplyPendingModelEdits(*model_, *data_);
+	EXPECT_TRUE(core_.PollModelEditBatch(id)->ok);
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.5);
+}
+
+TEST_F(ClaimedDofCore, AppliedBatchDoesNotBlockClaim)
+{
+	ModelEditBatch batch;
+	batch.joint_edits.push_back({ "arm_joint", ModelEditField::kDofDamping, 0.5 });
+	const auto id = core_.SubmitModelEditBatch(batch);
+	core_.ApplyPendingModelEdits(*model_, *data_);
+	ASSERT_TRUE(core_.PollModelEditBatch(id)->ok);
+	EXPECT_NO_THROW(ClaimInLoad("arm_joint", ModelEditField::kDofDamping));
+}
+
+TEST_F(ClaimedDofCore, SetThrowsWhileWindowIsClosed)
+{
+	const auto handle = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	try {
+		writer_.set(handle, 1.0);
+		FAIL() << "expected throw";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("window"), std::string::npos) << e.what();
+	}
+}
+
+TEST_F(ClaimedDofCore, SetIsAllowedInLoadAndLastStageWindows)
+{
+	DofParamHandle handle;
+	{
+		ScopedDofWriteWindow load(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		EXPECT_NO_THROW(writer_.set(handle, 1.0));
+	}
+	EXPECT_THROW(writer_.set(handle, 1.0), std::logic_error);
+	{
+		ScopedDofWriteWindow last(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+		EXPECT_NO_THROW(writer_.set(handle, 2.0));
+	}
+	EXPECT_THROW(writer_.set(handle, 1.0), std::logic_error);
+}
+
+TEST_F(ClaimedDofCore, SetRejectsDefaultHandleAndForeignGeneration)
+{
+	const auto handle = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	ScopedDofWriteWindow window(core_, *model_, ModelGeneration(kGen.value() + 1), DofWriteWindowKind::kLastStage);
+	EXPECT_THROW(writer_.set(DofParamHandle{}, 1.0), std::logic_error);
+	try {
+		writer_.set(handle, 1.0);
+		FAIL() << "expected throw";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("generation"), std::string::npos) << e.what();
+	}
+}
+
+TEST_F(ClaimedDofCore, SetAndClaimFromAnotherThreadThrow)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	const auto handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+	bool set_threw    = false;
+	bool claim_threw  = false;
+	std::thread worker([&] {
+		try {
+			writer_.set(handle, 1.0);
+		} catch (const std::logic_error &) {
+			set_threw = true;
+		}
+		try {
+			core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss);
+		} catch (const std::logic_error &) {
+			claim_threw = true;
+		}
+	});
+	worker.join();
+	EXPECT_TRUE(set_threw);
+	EXPECT_TRUE(claim_threw);
+	EXPECT_NO_THROW(writer_.set(handle, 1.0)); // the owning thread is unaffected
+}
+
+TEST_F(ClaimedDofCore, SetRejectsInvalidValues)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	const auto handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+	EXPECT_THROW(writer_.set(handle, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
+	EXPECT_THROW(writer_.set(handle, std::numeric_limits<double>::infinity()), std::invalid_argument);
+	EXPECT_THROW(writer_.set(handle, -0.1), std::invalid_argument);
+}
+
+TEST_F(ClaimedDofCore, WindowOpensOnceAndClosesIdempotently)
+{
+	EXPECT_EQ(core_.dof_write_window(), DofWriteWindowKind::kClosed);
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		EXPECT_EQ(core_.dof_write_window(), DofWriteWindowKind::kLoad);
+		EXPECT_THROW(core_.OpenDofWriteWindow(*model_, kGen, DofWriteWindowKind::kLastStage), std::logic_error);
+		EXPECT_EQ(core_.dof_write_window(), DofWriteWindowKind::kLoad);
+	}
+	EXPECT_EQ(core_.dof_write_window(), DofWriteWindowKind::kClosed);
+	EXPECT_THROW(core_.OpenDofWriteWindow(*model_, kGen, DofWriteWindowKind::kClosed), std::invalid_argument);
+	EXPECT_NO_THROW(core_.CloseDofWriteWindow());
+}
+
+TEST_F(ClaimedDofCore, QuiescingPluginsEndsTheClaim)
+{
+	const auto handle = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	core_.QuiescePlugins();
+
+	// Batch path is free again, and the old handle is dead even inside a window.
+	ModelEditBatch batch;
+	batch.joint_edits.push_back({ "arm_joint", ModelEditField::kDofDamping, 0.5 });
+	EXPECT_FALSE(core_.PollModelEditBatch(core_.SubmitModelEditBatch(batch)).has_value());
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+	EXPECT_THROW(writer_.set(handle, 1.0), std::logic_error);
+}
+
+TEST_F(ClaimedDofCore, StaleHandleCannotAliasAClaimMadeAfterQuiesce)
+{
+	const auto stale = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	core_.QuiescePlugins();
+	// Same Model Generation, same key, same slot 0: only the claim itself tells the two apart.
+	const auto fresh = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+	EXPECT_THROW(writer_.set(stale, 1.0), std::logic_error);
+	EXPECT_NO_THROW(writer_.set(fresh, 1.0));
+}
+
+TEST_F(ClaimedDofCore, StaleHandleCannotAliasAClaimMadeAfterRebind)
+{
+	struct NoPlugins final : IPluginAdapterFactory
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override { return {}; }
+	} factory;
+	core_.AttachPluginFactory(factory);
+
+	DofParamHandle stale;
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		core_.RebindPlugins(model_.get(), data_.get(), kGen);
+		stale = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+	}
+	DofParamHandle fresh;
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		core_.RebindPlugins(model_.get(), data_.get(), kGen);
+		fresh = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		EXPECT_THROW(writer_.set(stale, 1.0), std::logic_error);
+		EXPECT_NO_THROW(writer_.set(fresh, 1.0));
+	}
+	core_.QuiescePlugins();
+}
+
+// Claims in Load, then fails (or throws) the way a plugin does when a later step of its Load goes wrong.
+class ClaimThenFailAdapter final : public IPluginAdapter
+{
+public:
+	ClaimThenFailAdapter(MiddlewareCore &core, bool throws) : core_(core), throws_(throws) {}
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return name_; }
+	bool Load(const mjModel *, mjData *, std::string &error) override
+	{
+		core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		if (throws_) {
+			throw std::runtime_error("load blew up");
+		}
+		error = "load failed";
+		return false;
+	}
+	void Control(const mjModel *, mjData *) override {}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	MiddlewareCore &core_;
+	bool throws_;
+	std::string name_ = "claim_then_fail";
+};
+
+struct ClaimThenFailFactory final : IPluginAdapterFactory
+{
+	ClaimThenFailFactory(MiddlewareCore &core, bool throws) : core_(core), throws_(throws) {}
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<ClaimThenFailAdapter>(core_, throws_));
+		return adapters;
+	}
+	MiddlewareCore &core_;
+	bool throws_;
+};
+
+TEST_F(ClaimedDofCore, FailedPluginLoadLeavesNoOrphanClaim)
+{
+	for (const bool throws : { false, true }) {
+		ClaimThenFailFactory factory(core_, throws);
+		core_.AttachPluginFactory(factory);
+		PluginLoadReport report;
+		{
+			ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+			report = core_.RebindPlugins(model_.get(), data_.get(), kGen);
+		}
+		ASSERT_FALSE(report.failures.empty()) << "throws=" << throws;
+
+		// The key is free again: a batch lands and a new claim is possible.
+		ModelEditBatch batch;
+		batch.joint_edits.push_back({ "arm_joint", ModelEditField::kDofDamping, 0.5 });
+		const auto id = core_.SubmitModelEditBatch(batch);
+		EXPECT_FALSE(core_.PollModelEditBatch(id).has_value()) << "throws=" << throws;
+		core_.ApplyPendingModelEdits(*model_, *data_);
+		EXPECT_TRUE(core_.PollModelEditBatch(id)->ok) << "throws=" << throws;
+		EXPECT_NO_THROW(ClaimInLoad("arm_joint", ModelEditField::kDofDamping)) << "throws=" << throws;
+		core_.QuiescePlugins();
+	}
+}
+
+TEST(DofSpanHelpers, FreeAndBallJointsSpanSixAndThreeDofs)
+{
+	constexpr const char *xml = R"(
+<mujoco><worldbody>
+  <body name="a"><freejoint name="free"/><geom size="0.1" mass="1"/></body>
+  <body name="b" pos="1 0 0"><joint name="ball" type="ball"/><geom size="0.1" mass="1"/></body>
+</worldbody></mujoco>)";
+	char err[512]             = "";
+	mjSpec *spec              = mj_parseXMLString(xml, nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	std::unique_ptr<mjModel, ModelDeleter> model(mj_compile(spec, nullptr));
+	mj_deleteSpec(spec);
+	ASSERT_NE(model, nullptr);
+
+	const auto free_span = FindJointDofSpan(*model, "free");
+	ASSERT_TRUE(free_span.has_value());
+	EXPECT_EQ(free_span->count, 6);
+	const auto ball_span = FindJointDofSpan(*model, "ball");
+	ASSERT_TRUE(ball_span.has_value());
+	EXPECT_EQ(ball_span->count, 3);
+	EXPECT_FALSE(FindJointDofSpan(*model, "nope").has_value());
+
+	WriteDofSpan(*model, ModelEditField::kDofDamping, *ball_span, 0.7);
+	for (int i = 0; i < 3; ++i) {
+		EXPECT_DOUBLE_EQ(model->dof_damping[ball_span->adr + i], 0.7);
+	}
+	EXPECT_THROW(WriteDofSpan(*model, ModelEditField::kActuatorGainprm, *ball_span, 1.0), std::logic_error);
 }
 
 } // namespace

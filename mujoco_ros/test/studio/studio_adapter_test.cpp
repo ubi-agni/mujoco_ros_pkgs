@@ -66,6 +66,20 @@ struct PluginCounters
 	std::atomic<const mjData *> data{ nullptr };
 	// Armature of kEditJoint's dof as the plugin's Passive sees it inside a step.
 	std::atomic<double> passive_armature{ -1 };
+	// Claimed DOF write window, as the plugin sees it from each callback.
+	std::atomic<int> claim_ok{ 0 };
+	std::atomic<int> claim_failed{ 0 };
+	std::atomic<int> load_window_ok{ 0 };
+	std::atomic<int> load_window_bad{ 0 };
+	std::atomic<int> load_set_ok{ 0 };
+	std::atomic<int> last_stage_window_ok{ 0 };
+	std::atomic<int> last_stage_window_bad{ 0 };
+	std::atomic<int> last_stage_set_ok{ 0 };
+	std::atomic<int> last_stage_set_failed{ 0 };
+	// Control/Passive must see a closed window and `set` must throw there.
+	std::atomic<int> in_step_window_open{ 0 };
+	std::atomic<int> in_step_set_blocked{ 0 };
+	std::atomic<int> in_step_set_allowed{ 0 };
 	// Physics thread only.
 	mjtNum last_in_step_time     = -1;
 	char last_phase              = 'L';
@@ -168,9 +182,28 @@ class CountingPlugin : public mujoco_ros::IPluginAdapter
 public:
 	const std::string &Name() const override { return name_; }
 	const std::string &Type() const override { return name_; }
-	bool Load(const mjModel *, mjData *, std::string &) override { return true; }
+	bool Load(const mjModel *model, mjData *, std::string &) override
+	{
+		auto &core = *studio.core;
+		core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLoad ? ++plugin_counters.load_window_ok :
+		                                                                               ++plugin_counters.load_window_bad;
+		// The empty fallback model Studio starts with has no joint to claim.
+		if (EditDof(model) < 0) {
+			return true;
+		}
+		try {
+			claimed_ = core.ClaimDofParam(kEditJoint, mujoco_ros::ModelEditField::kDofDamping);
+			++plugin_counters.claim_ok;
+			mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+			++plugin_counters.load_set_ok;
+		} catch (const std::exception &) {
+			++plugin_counters.claim_failed;
+		}
+		return true;
+	}
 	void Passive(const mjModel *model, mjData *data) override
 	{
+		CheckWindowClosedInStep();
 		Record('P', 'L', data);
 		RecordInStepTime(data);
 		if (const int dof = EditDof(model); dof >= 0) {
@@ -186,12 +219,25 @@ public:
 	}
 	void Control(const mjModel *, mjData *data) override
 	{
+		CheckWindowClosedInStep();
 		Record('C', 'P', data);
 		RecordInStepTime(data);
 		++plugin_counters.control;
 	}
 	void LastStage(const mjModel *, mjData *data) override
 	{
+		auto &core = *studio.core;
+		core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLastStage ?
+		    ++plugin_counters.last_stage_window_ok :
+		    ++plugin_counters.last_stage_window_bad;
+		if (claimed_.valid()) {
+			try {
+				mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+				++plugin_counters.last_stage_set_ok;
+			} catch (const std::exception &) {
+				++plugin_counters.last_stage_set_failed;
+			}
+		}
 		Record('L', 'C', data);
 		if (data != nullptr && sim_clock.last.load() != data->time) {
 			++sim_clock.stale_at_last_stage;
@@ -217,6 +263,23 @@ public:
 	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
 
 private:
+	void CheckWindowClosedInStep()
+	{
+		auto &core = *studio.core;
+		if (core.dof_write_window() != mujoco_ros::middleware::DofWriteWindowKind::kClosed) {
+			++plugin_counters.in_step_window_open;
+		}
+		if (!claimed_.valid()) {
+			return;
+		}
+		try {
+			mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+			++plugin_counters.in_step_set_allowed;
+		} catch (const std::logic_error &) {
+			++plugin_counters.in_step_set_blocked;
+		}
+	}
+
 	static void RecordInStepTime(const mjData *data)
 	{
 		if (data == nullptr) {
@@ -242,6 +305,7 @@ private:
 	}
 
 	std::string name_ = "studio_adapter_test.counting";
+	mujoco_ros::DofParamHandle claimed_;
 };
 
 class CountingFactory : public mujoco_ros::IPluginAdapterFactory
@@ -861,6 +925,19 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	// Plugins see the kept time inside the diverged step too, and are reset before they compute on the reset state.
 	EXPECT_EQ(result.in_step_time_decreases_at_reset, 0);
 	EXPECT_EQ(plugin_counters.resets_mid_step, 0);
+	// Claimed DOF params: Load (initial bind and recompile) and LastStage windows are open, Control/Passive never.
+	EXPECT_GE(plugin_counters.claim_ok, 2);
+	EXPECT_EQ(plugin_counters.claim_failed, 0);
+	EXPECT_EQ(plugin_counters.load_window_bad, 0);
+	EXPECT_GT(plugin_counters.load_window_ok, 0);
+	EXPECT_EQ(plugin_counters.load_set_ok, plugin_counters.claim_ok);
+	EXPECT_EQ(plugin_counters.last_stage_window_bad, 0);
+	EXPECT_GT(plugin_counters.last_stage_window_ok, 0);
+	EXPECT_GT(plugin_counters.last_stage_set_ok, 0);
+	EXPECT_EQ(plugin_counters.last_stage_set_failed, 0);
+	EXPECT_EQ(plugin_counters.in_step_window_open, 0);
+	EXPECT_EQ(plugin_counters.in_step_set_allowed, 0);
+	EXPECT_GT(plugin_counters.in_step_set_blocked, 0);
 	EXPECT_GT(result.clock_after_reload, result.clock_before_reload);
 	EXPECT_EQ(sim_clock.decreases, 0);
 

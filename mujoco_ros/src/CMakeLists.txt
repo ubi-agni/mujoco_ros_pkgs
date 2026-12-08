@@ -42,6 +42,7 @@ target_link_libraries(mujoco_ros_web_session PRIVATE project_option project_warn
 # Simulation Middleware Core: internal library (object files folded into mujoco_ros).
 add_library(mujoco_ros_middleware OBJECT
   middleware/middleware_core.cpp
+  middleware/model_edit_batch.cpp
   middleware/plugin_host.cpp
   middleware/sim_time_policy.cpp
 )

@@ -27,6 +27,11 @@ double QuatNorm(const std::array<double, 4> &q)
 	return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
 }
 
+const char *DofFieldName(ModelEditField field)
+{
+	return field == ModelEditField::kDofDamping ? "damping" : field == ModelEditField::kDofFrictionloss ? "frictionloss" : "field";
+}
+
 /// Empty string when valid, otherwise the first offender. Reads only; the batch is all-or-nothing.
 std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &batch)
 {
@@ -34,10 +39,10 @@ std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &b
 		if (EntityKindOf(e.field) != ModelEditEntityKind::kJoint) {
 			return "joint '" + e.joint + "' given an actuator field";
 		}
-		if (mj_name2id(&model, mjOBJ_JOINT, e.joint.c_str()) < 0) {
+		if (!FindJointDofSpan(model, e.joint)) {
 			return "unknown joint '" + e.joint + "'";
 		}
-		if (!std::isfinite(e.value) || e.value < 0.0) {
+		if (!IsValidDofValue(e.value)) {
 			return "joint '" + e.joint + "' needs a finite, non-negative value";
 		}
 	}
@@ -135,15 +140,7 @@ std::string ValidateModelEditBatch(const mjModel &model, const ModelEditBatch &b
 std::size_t WriteModelEditBatch(mjModel &model, mjData &data, const ModelEditBatch &batch)
 {
 	for (const auto &e : batch.joint_edits) {
-		const int jnt = mj_name2id(&model, mjOBJ_JOINT, e.joint.c_str());
-		const int dof = model.jnt_dofadr[jnt];
-		const int n   = model.jnt_type[jnt] == mjJNT_FREE ? 6 : model.jnt_type[jnt] == mjJNT_BALL ? 3 : 1;
-		mjtNum *dst   = e.field == ModelEditField::kDofArmature ? model.dof_armature :
-		                e.field == ModelEditField::kDofDamping  ? model.dof_damping :
-		                                                          model.dof_frictionloss;
-		for (int i = 0; i < n; ++i) {
-			dst[dof + i] = e.value;
-		}
+		WriteDofSpan(model, e.field, *FindJointDofSpan(model, e.joint), e.value);
 	}
 	for (const auto &e : batch.actuator_edits) {
 		const int act  = mj_name2id(&model, mjOBJ_ACTUATOR, e.actuator.c_str());
@@ -271,6 +268,16 @@ ModelEditBatchId MiddlewareCore::SubmitModelEditBatch(const ModelEditBatch &batc
 
 	std::lock_guard<std::mutex> lock(model_edit_mutex_);
 	const ModelEditBatchId id = next_model_edit_id_++;
+	// A claimed key has exactly one writer; a batch on it would be a silent second one.
+	for (const auto &claim : dof_claims_) {
+		if (!reject.empty()) {
+			break;
+		}
+		const Key claimed{ ModelEditEntityKind::kJoint, claim.joint, static_cast<int>(claim.field) };
+		if (std::find(keys.begin(), keys.end(), claimed) != keys.end()) {
+			reject = key_text(claimed) + " is claimed by a plugin";
+		}
+	}
 	for (const auto &pending : pending_model_edits_) {
 		if (!reject.empty()) {
 			break;
@@ -339,6 +346,95 @@ void MiddlewareCore::ClearPendingModelEdits(const std::string &reason)
 		model_edit_status_[pending.id] = ModelEditBatchResult{ false, reason, 0 };
 	}
 	pending_model_edits_.clear();
+}
+
+void MiddlewareCore::OpenDofWriteWindow(mjModel &model, ModelGeneration generation, DofWriteWindowKind kind)
+{
+	if (kind == DofWriteWindowKind::kClosed) {
+		throw std::invalid_argument("a DOF write window must be opened as Load or LastStage");
+	}
+	if (write_window_kind_ != DofWriteWindowKind::kClosed) {
+		throw std::logic_error("a DOF write window is already open");
+	}
+	write_model_       = &model;
+	write_generation_  = generation;
+	write_window_kind_ = kind;
+	write_thread_      = std::this_thread::get_id();
+}
+
+void MiddlewareCore::CloseDofWriteWindow()
+{
+	write_window_kind_ = DofWriteWindowKind::kClosed;
+	write_model_       = nullptr;
+	write_thread_      = std::thread::id();
+}
+
+DofParamHandle MiddlewareCore::ClaimDofParam(const std::string &joint, ModelEditField field)
+{
+	if (write_window_kind_ != DofWriteWindowKind::kLoad) {
+		throw std::logic_error("DOF params can only be claimed from plugin Load");
+	}
+	if (write_thread_ != std::this_thread::get_id()) {
+		throw std::logic_error("DOF params can only be claimed on the physics thread");
+	}
+	if (field != ModelEditField::kDofDamping && field != ModelEditField::kDofFrictionloss) {
+		throw std::invalid_argument("only joint damping and frictionloss can be claimed");
+	}
+	const auto span = FindJointDofSpan(*write_model_, joint);
+	if (!span) {
+		throw std::invalid_argument("cannot claim DOF param of unknown joint '" + joint + "'");
+	}
+
+	std::lock_guard<std::mutex> lock(model_edit_mutex_);
+	for (const auto &claim : dof_claims_) {
+		if (claim.joint == joint && claim.field == field) {
+			throw std::logic_error("joint '" + joint + "' " + DofFieldName(field) + " is already claimed");
+		}
+	}
+	for (const auto &pending : pending_model_edits_) {
+		for (const auto &edit : pending.batch.joint_edits) {
+			if (edit.joint == joint && edit.field == field) {
+				throw std::logic_error("joint '" + joint + "' " + DofFieldName(field) +
+				                       " already has a pending model edit");
+			}
+		}
+	}
+
+	DofParamHandle handle;
+	handle.generation_ = write_generation_;
+	handle.field_      = field;
+	handle.span_       = *span;
+	handle.slot_       = static_cast<std::uint32_t>(dof_claims_.size());
+	handle.claim_id_   = next_claim_id_++;
+	dof_claims_.push_back({ joint, field, write_generation_, handle.claim_id_ });
+	return handle;
+}
+
+void MiddlewareCore::SetDofParam(DofParamHandle handle, double value)
+{
+	// Hot path: no lock and no allocation unless it throws. Claims only change on the physics thread, like this.
+	if (write_window_kind_ == DofWriteWindowKind::kClosed) {
+		throw std::logic_error("DOF params can only be set in the Load or LastStage write window");
+	}
+	if (write_thread_ != std::this_thread::get_id()) {
+		throw std::logic_error("DOF params can only be set on the physics thread");
+	}
+	if (handle.generation_ != write_generation_) {
+		throw std::logic_error("DOF param handle belongs to another model generation");
+	}
+	if (handle.slot_ >= dof_claims_.size() || dof_claims_[handle.slot_].claim_id != handle.claim_id_) {
+		throw std::logic_error("DOF param handle is not claimed");
+	}
+	if (!IsValidDofValue(value)) {
+		throw std::invalid_argument("DOF param needs a finite, non-negative value");
+	}
+	// The model write itself (WriteDofSpan on write_model_) lands with the immediate-write step of the claim path.
+}
+
+void MiddlewareCore::ClearDofClaims()
+{
+	std::lock_guard<std::mutex> lock(model_edit_mutex_);
+	dof_claims_.clear();
 }
 
 void MiddlewareCore::AttachPorts(IConfigSource &config_source, ITimePublisher &time_publisher)
@@ -753,10 +849,24 @@ PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *dat
 	if (!plugin_host_) {
 		throw std::logic_error("MiddlewareCore: no plugin factory attached");
 	}
+	// The new plugins claim afresh; a claim never outlives the Plugin Generation that made it.
+	ClearDofClaims();
 	// LoadGeneration quiesces the previous Plugin Generation first; the factory then rebuilds plugins by name.
 	plugin_model_generation_.store(model_generation.value());
 	const auto next = plugin_generation_.fetch_add(1) + 1;
-	return plugin_host_->LoadGeneration(model, data, model_generation, PluginGeneration(next));
+	PluginLoadReport report;
+	try {
+		report = plugin_host_->LoadGeneration(model, data, model_generation, PluginGeneration(next));
+	} catch (...) {
+		ClearDofClaims();
+		throw;
+	}
+	// Claims are not attributed to a plugin, and a failed Load may have claimed before it failed. Dropping every claim
+	// of a generation with a failure frees the keys for batches; surviving plugins then fail loudly on their next `set`.
+	if (!report.failures.empty()) {
+		ClearDofClaims();
+	}
+	return report;
 }
 
 void MiddlewareCore::PrepareRecompile()
@@ -781,6 +891,8 @@ MiddlewareCore::AfterRecompileResult MiddlewareCore::AfterRecompile(mjModel *mod
 
 void MiddlewareCore::QuiescePlugins()
 {
+	// Claims belong to the plugins being destroyed; leaving them would block batches on those keys for good.
+	ClearDofClaims();
 	if (plugin_host_) {
 		plugin_host_->QuiesceAndDestroy();
 	}
@@ -857,3 +969,12 @@ std::vector<PluginHandle> MiddlewareCore::GetPluginHandles() const
 }
 
 } // namespace mujoco_ros::middleware
+
+namespace mujoco_ros {
+
+void DofParamWriter::set(DofParamHandle handle, double value)
+{
+	core_.SetDofParam(handle, value);
+}
+
+} // namespace mujoco_ros
