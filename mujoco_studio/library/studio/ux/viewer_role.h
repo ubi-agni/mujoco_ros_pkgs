@@ -15,6 +15,8 @@ struct ViewerRoleStatus
 {
 	bool active      = false;
 	bool slot_vacant = false;
+	// Occupied by a lower-ranked holder this viewer may displace (the native viewer over an Active Web viewer).
+	bool slot_stealable = false;
 };
 
 // Polled every frame, never cached. Unset means the embedder has no role concept and the UI shows no role bar.
@@ -22,11 +24,11 @@ using ViewerRoleProvider = std::function<ViewerRoleStatus()>;
 // Asks the host to hand this viewer the Active slot. Returns whether the host granted it.
 using TakeControlRequest = std::function<bool()>;
 
-// Offered only to a Passive viewer while the slot is vacant. Occupied means there is nobody to take control from:
-// the host has no steal path.
+// Offered only to a Passive viewer while the slot is vacant, or occupied by a holder the host lets it displace. The
+// host decides what is stealable; an occupied slot that is not stealable has nobody to take control from.
 inline bool CanTakeControl(const ViewerRoleStatus &status)
 {
-	return !status.active && status.slot_vacant;
+	return !status.active && (status.slot_vacant || status.slot_stealable);
 }
 
 inline const char *RoleLabel(const ViewerRoleStatus &status)
@@ -39,7 +41,11 @@ inline const char *TakeControlHint(const ViewerRoleStatus &status)
 	if (status.active) {
 		return "This viewer already holds control.";
 	}
-	return status.slot_vacant ? "Take control of the simulation." : "Another viewer is Active; control cannot be taken.";
+	if (status.slot_vacant) {
+		return "Take control of the simulation.";
+	}
+	return status.slot_stealable ? "A Web viewer is Active; take control from it." :
+	                               "Another viewer is Active; control cannot be taken.";
 }
 
 // Loud, persistent text for the last rejected Take control. Cleared once this viewer is Active.
@@ -55,7 +61,8 @@ inline bool AttemptTakeControl(const ViewerRoleProvider &role, const TakeControl
 {
 	const ViewerRoleStatus status = role ? role() : ViewerRoleStatus{};
 	if (!take || !CanTakeControl(status)) {
-		notice.message = "Take control rejected: the Active slot is occupied. This viewer stays Passive.";
+		notice.message = "Take control rejected: the Active slot is occupied by a viewer that cannot be displaced. "
+		                 "This viewer stays Passive.";
 		return false;
 	}
 	if (!take()) {

@@ -133,9 +133,11 @@ public:
 	// Applies one Web viewer's input and builds its UI. Call inside
 	// WebUiPort::DriveFrame, which makes the port's contexts current; throws
 	// std::logic_error when the native contexts are current or `ctx` is not a
-	// Web context. Native-host features (Picture-in-Picture, the Filament scene
-	// editor, graphics mode, file dialogs, screenshot, print, config files, the
-	// SpecEditor and GuiPlugin windows) are not shown.
+	// Web context. Native-host features (Picture-in-Picture, graphics mode, file
+	// dialogs, screenshot, print, config files) are never shown. The Filament scene
+	// editor, GuiPlugin windows and the SpecEditor are drawn only while the context
+	// is an Active Web viewer (role Active and guard allowing), through the same
+	// code as the native viewer; a Passive Web context never gets them.
 	void BuildWebFrame(ViewerUiContext &ctx);
 
 	// Renders everything (e.g. the simulation and the GUI).
@@ -147,6 +149,10 @@ public:
 	// Height of the content the native viewer submitted to the named window on its last frame; 0 when the window is
 	// absent or empty. Dear ImGui is private to the library, so tests read window content through this.
 	float NativeWindowContentHeight(const char *name) const;
+
+	// Same for the Dear ImGui context that is current right now; call it inside WebUiPort::DriveFrame, after
+	// BuildWebFrame, to see what a Web viewer's last frame submitted.
+	float CurrentWindowContentHeight(const char *name) const;
 
 	// The native window's UI context. It reads and writes the camera, perturb,
 	// visualization options and render flags the physics step and the host
@@ -367,6 +373,16 @@ private:
 	void SetSpeedIndex(int idx);
 
 	static bool IsNative(const ViewerUiContext &ctx) { return ctx.host == ViewerUiContext::Host::kNative; }
+	// A Web context whose viewer holds Active right now: its role says so and the host guard allows. Asked fresh,
+	// never cached, so a demoted Web viewer loses the host-only windows on its next frame.
+	static bool IsActiveWeb(const ViewerUiContext &ctx)
+	{
+		return ctx.host == ViewerUiContext::Host::kWeb && ctx.role && ctx.role().active &&
+		       MutationAllowed(ctx.may_mutate);
+	}
+	// The viewers that may use the host's tooling (GuiPlugins, SpecEditor, Quit): the native window, and a Web viewer
+	// while it is Active. File dialogs, config files, Picture-in-Picture and Graphics Mode stay native-only.
+	static bool HasHostTooling(const ViewerUiContext &ctx) { return IsNative(ctx) || IsActiveWeb(ctx); }
 	// Width over height of the view `ctx` draws the scene in.
 	float AspectRatio(const ViewerUiContext &ctx) const;
 	// Resets a non-native context's model-dependent state where the model load
@@ -379,7 +395,8 @@ private:
 	// must be held.
 	void BuildUi(ViewerUiContext &ctx);
 	// Native-only UI: GuiPlugin windows (menu items live in MainMenuGui).
-	void HostOnlyGui();
+	// `native` also restores window state from the host's settings file; a Web context never touches it.
+	void HostOnlyGui(bool native);
 
 	void HandleWindowEvents();
 	void HandleMouseEvents(ViewerUiContext &ctx);
@@ -444,11 +461,15 @@ private:
 	double fps_ = 0;
 
 	// Pending operations.
+	// Each queued viewer request keeps the guard of the viewer that made it, asked again when it is applied.
 	std::optional<std::string> pending_load_;
+	MutationGuard pending_load_guard_;
 	bool pending_reload_ = false;
+	MutationGuard pending_reload_guard_;
 	// An embedder's reload (SimControl::RequestReload); not gated by the viewer role.
 	std::function<void(std::string)> pending_sim_reload_;
 	bool recompile_spec_ = false;
+	MutationGuard recompile_spec_guard_;
 	std::function<void()> pending_op_;
 	bool preserve_camera_on_load_ = false;
 

@@ -91,7 +91,13 @@ public:
 	/// The role shown in viewer `id`'s UI; with NativeViewerId() it backs LauncherConfig::viewer_role. Reflects the
 	/// registry on every call; a viewer the registry does not know reads as Passive.
 	mujoco::studio::ViewerRoleStatus ViewerRoleStatus(ViewerConnectionId id) const;
-	/// For LauncherConfig::take_control. The registry decides: vacant-only, never a steal.
+	/// For LauncherConfig::on_native_ui_settled. A headless host has no UI anyone can drive, so its native viewer
+	/// leaves the registry and the Active slot stays vacant for the first Web `/ui` (Registering it as a Passive
+	/// native would still count as a native viewer and keep that first `/ui` Passive). A visible native viewer
+	/// keeps the Active role it got at construction.
+	void NativeUiSettled(bool visible);
+	/// For LauncherConfig::take_control. Takes a vacant slot; when an Active Web viewer holds it, steals it (Native
+	/// over Web). The registry decides and never lets Native steal from Native.
 	bool NativeViewerTakeControl();
 	/// Any thread: Studio recompiles its model in place on its next update.
 	void RequestRecompile() { recompile_requested_ = true; }

@@ -507,8 +507,59 @@ TEST_F(StudioServerWebViewer, UiHolderLeavesEndsSession)
 	EXPECT_EQ(Quit(), 0);
 }
 
+// A remote-only host: the headless native window leaves the Active slot open, so the first browser UI becomes Active
+// and its reset reaches the simulation. (UiHolderCannotReset below is the Passive counterpart.)
+TEST_F(StudioServerWebViewer, HeadlessServerFirstUiHolderBecomesActive)
+{
+	web_client::WriteFile(root_ / "fall.xml", R"(<mujoco>
+  <worldbody><body pos="0 0 0"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>)");
+	options_.modelfile       = (root_ / "fall.xml").string();
+	constexpr std::size_t kZ = 3; // time, then the free joint's x, y, z
+	const int port           = LaunchReady();
+	WsClient state(port, "/state");
+	auto read_height = [&state] {
+		const auto payload = state.ReadBinary();
+		if (!payload) {
+			throw std::runtime_error("no state payload");
+		}
+		state.SendText("state_ack");
+		return StateValue(*payload, kZ);
+	};
+	double height = read_height();
+	while (height > -0.5) {
+		height = read_height();
+	}
+
+	auto ui = ClaimUi(port, "holder");
+	ASSERT_TRUE(ui);
+	auto frame = [&ui](const web_client::Bytes &input) {
+		ASSERT_TRUE(ui->SendBinary(input));
+		const auto batch = ReadUiBatch(*ui);
+		ASSERT_FALSE(batch.empty()) << "the holder got no UI frame";
+		ASSERT_TRUE(ui->SendText("ui_ack=" + std::to_string(web_client::DrawFrameIndex(batch.back()))));
+	};
+	const int backspace = ImGuiKey_Backspace - ImGuiKey_NamedKey_BEGIN;
+	frame(web_client::Input());
+	for (int i = 0; i < 5; ++i) {
+		frame(web_client::Input(backspace));
+	}
+	for (int i = 0; i < 3; ++i) {
+		frame(web_client::Input());
+	}
+
+	// A reset puts the body back at height 0; the fall since is far below that.
+	bool reset_seen = false;
+	for (int i = 0; i < 60 && !reset_seen; ++i) {
+		reset_seen = read_height() > -0.2;
+	}
+	EXPECT_TRUE(reset_seen) << "the first UI holder of a headless server is Active, so its reset must reach the sim";
+	EXPECT_EQ(Quit(), 0);
+}
+
 TEST_F(StudioServerWebViewer, UiHolderCannotReset)
 {
+	// Web Active is opted out, so the holder is Passive even though the headless native window left the slot open.
+	options_.allow_web_active = false;
 	// A falling body only goes down; a reset would put it back at its start. Sim time cannot show a reset: without
 	// rewind it stays monotonic across one.
 	web_client::WriteFile(root_ / "fall.xml", R"(<mujoco>
@@ -530,7 +581,7 @@ TEST_F(StudioServerWebViewer, UiHolderCannotReset)
 		last = read_height();
 	}
 
-	// The native viewer is Active, so only the Web holder's own guard can refuse the reset.
+	// The headless native viewer is gone and Web Active is off: only the Web holder's own Passive lease refuses it.
 	auto ui = ClaimUi(port, "holder");
 	ASSERT_TRUE(ui);
 	auto frame = [&ui](const web_client::Bytes &input) {

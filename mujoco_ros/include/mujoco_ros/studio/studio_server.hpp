@@ -107,6 +107,9 @@ struct StudioServerOptions
 	/// The browser viewer. Unset or not enabled: nothing is bound, probed or drawn for it. Enabled: a listener start
 	/// failure fails the server start, and once serving, a web viewer error ends the server with that exception.
 	std::optional<web::WebViewerOptions> web_viewer;
+	/// Whether a browser UI may hold the Active role (default). A headless host, or one with a hidden window, leaves
+	/// the Active slot to the first browser UI claim; false keeps every browser Passive.
+	bool allow_web_active = true;
 
 	// Embedding: the server runs inside a larger process, e.g. on a worker thread of a Python interpreter. Studio's
 	// main thread is the thread that calls RunStudioServer; all three hooks run on it.

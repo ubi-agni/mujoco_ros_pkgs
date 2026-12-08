@@ -1281,6 +1281,124 @@ TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
 	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
 }
 
+TEST(ViewerRoleUi, TakeControlIsAlsoOfferedWhereTheHostLetsTheViewerStealIt)
+{
+	using mujoco::studio::CanTakeControl;
+	using mujoco::studio::ViewerRoleStatus;
+	EXPECT_TRUE(CanTakeControl({ .active = false, .slot_vacant = false, .slot_stealable = true }));
+	EXPECT_FALSE(CanTakeControl({ .active = true, .slot_vacant = false, .slot_stealable = true })) << "already Active";
+	EXPECT_FALSE(CanTakeControl({ .active = false, .slot_vacant = false, .slot_stealable = false }));
+	mujoco::studio::TakeControlNotice notice;
+	EXPECT_TRUE(mujoco::studio::AttemptTakeControl(
+	    [] { return ViewerRoleStatus{ .active = false, .slot_vacant = false, .slot_stealable = true }; },
+	    [] { return true; }, notice));
+	EXPECT_TRUE(notice.message.empty());
+}
+
+// The production adapter: Web Active allowed (the default), no Web viewers registered by the test itself.
+struct DefaultAdapterFixture
+{
+	static constexpr mujoco_ros::studio::ViewerConnectionId kUi = 7;
+
+	mujoco_ros::studio::StudioControlBackend backend{ /*eval_mode=*/false };
+	mujoco_ros::middleware::MiddlewareCore core{ backend };
+	NoConfig no_config;
+	CountingFactory factory;
+	mujoco_ros::rendering::OffscreenHost offscreen{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
+	std::optional<mujoco_ros::studio::StudioAdapter> adapter;
+
+	DefaultAdapterFixture()
+	{
+		core.AttachPorts(no_config, sim_clock);
+		core.AttachPluginFactory(factory);
+		adapter.emplace(core, backend, offscreen, /*sim_time_rewind=*/false);
+	}
+};
+
+// P10 core use case: a remote-only (headless) server. The launcher reports no native UI, so the native viewer must
+// not hold Active forever: the first browser UI claim becomes Active (Decision 5).
+TEST(ViewerRegistryPolicy, HeadlessHostLeavesTheSlotToTheFirstWebUi)
+{
+	using mujoco_ros::studio::ActiveSlotState;
+	using mujoco_ros::studio::ViewerKind;
+	using mujoco_ros::studio::ViewerRole;
+	DefaultAdapterFixture f;
+	auto &adapter = *f.adapter;
+	ASSERT_TRUE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).active) << "Active until the launcher says otherwise";
+
+	adapter.NativeUiSettled(/*visible=*/false);
+	EXPECT_EQ(adapter.Viewers().ActiveSlot(), ActiveSlotState::Vacant);
+	EXPECT_FALSE(adapter.Viewers().Role(adapter.NativeViewerId()).has_value());
+	EXPECT_FALSE(adapter.ViewerMutationGuard(adapter.NativeViewerId())()) << "a headless native viewer never mutates";
+	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "no UI, and nothing for a vanished native viewer to take";
+
+	EXPECT_EQ(adapter.Viewers().Register(f.kUi, ViewerKind::Web), ViewerRole::Active) << "first /ui claim";
+	EXPECT_TRUE(adapter.ViewerMutationGuard(f.kUi)());
+	EXPECT_TRUE(adapter.ViewerRoleStatus(f.kUi).active);
+	EXPECT_EQ(adapter.Viewers().ActiveKind(), std::optional<ViewerKind>(ViewerKind::Web));
+}
+
+TEST(ViewerRegistryPolicy, VisibleNativeKeepsActiveAndFirstWebUiStaysPassive)
+{
+	using mujoco_ros::studio::ViewerKind;
+	using mujoco_ros::studio::ViewerRole;
+	DefaultAdapterFixture f;
+	auto &adapter = *f.adapter;
+	adapter.NativeUiSettled(/*visible=*/true);
+
+	EXPECT_TRUE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).active);
+	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
+	EXPECT_EQ(adapter.Viewers().Register(f.kUi, ViewerKind::Web), ViewerRole::Passive);
+	EXPECT_FALSE(adapter.Viewers().TryStealControl(f.kUi)) << "Web never steals Native";
+	EXPECT_FALSE(adapter.ViewerRoleStatus(f.kUi).slot_stealable) << "the Web viewer's UI offers no steal";
+}
+
+TEST(ViewerRegistryPolicy, NativeTakeControlStealsFromActiveWebButNotFromNative)
+{
+	using mujoco_ros::studio::ViewerKind;
+	using mujoco_ros::studio::ViewerRole;
+	DefaultAdapterFixture f;
+	auto &adapter = *f.adapter;
+	auto &viewers = adapter.Viewers();
+
+	// A Web viewer holds Active while the native window is Passive.
+	adapter.NativeUiSettled(/*visible=*/false);
+	ASSERT_EQ(viewers.Register(f.kUi, ViewerKind::Web), ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), ViewerKind::Native), ViewerRole::Passive);
+
+	auto status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
+	EXPECT_FALSE(status.active);
+	EXPECT_FALSE(status.slot_vacant);
+	EXPECT_TRUE(status.slot_stealable);
+	EXPECT_TRUE(mujoco::studio::CanTakeControl(status));
+	EXPECT_FALSE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
+
+	EXPECT_TRUE(adapter.NativeViewerTakeControl()) << "Native over Web";
+	EXPECT_TRUE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).active);
+	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())());
+	EXPECT_EQ(viewers.Role(f.kUi), std::optional<ViewerRole>(ViewerRole::Passive)) << "demoted, still registered";
+	EXPECT_FALSE(adapter.ViewerMutationGuard(f.kUi)());
+	EXPECT_FALSE(adapter.NativeViewerTakeControl()) << "already Active";
+	EXPECT_FALSE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).slot_stealable);
+}
+
+TEST(ViewerRegistryPolicy, NativeCannotStealFromAnotherNative)
+{
+	using mujoco_ros::studio::ViewerKind;
+	using mujoco_ros::studio::ViewerRole;
+	DefaultAdapterFixture f;
+	auto &adapter = *f.adapter;
+	auto &viewers = adapter.Viewers();
+	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
+	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(viewers.Register(kOther, ViewerKind::Native), ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), ViewerKind::Native), ViewerRole::Passive);
+
+	EXPECT_FALSE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).slot_stealable);
+	EXPECT_FALSE(adapter.NativeViewerTakeControl());
+	EXPECT_EQ(viewers.Role(kOther), std::optional<ViewerRole>(ViewerRole::Active));
+}
+
 struct WebViewerAdapterFixture
 {
 	static constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
@@ -1436,9 +1554,11 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	};
 	EXPECT_EQ(count(" mj_setKeyframe("), 0) << "keyframe writes must use SaveKeyframeIfAllowed";
 	EXPECT_EQ(count("SaveKeyframeIfAllowed("), 2);
-	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, pending_reload_)"), 1);
-	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, pending_load_)"), 1);
-	EXPECT_EQ(count("TakeIfAllowed(may_mutate_, recompile_spec_)"), 1);
+	// Each queued request is applied under the guard of the viewer that made it (native or an Active Web viewer).
+	EXPECT_EQ(count("TakeIfAllowed(pending_reload_guard_, pending_reload_)"), 1);
+	EXPECT_EQ(count("TakeIfAllowed(pending_load_guard_, pending_load_)"), 1);
+	EXPECT_EQ(count("TakeIfAllowed(recompile_spec_guard_, recompile_spec_)"), 1);
+	EXPECT_EQ(count("TakeIfAllowed(may_mutate_"), 0) << "no queued request is judged by the native viewer's guard";
 	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 1);
 	EXPECT_EQ(count("mjv_applyPerturb"), 0) << "perturb must go through ApplyViewerPerturb";
 	EXPECT_EQ(count("GuardSharedModelWrites(ctx.may_mutate"), 2);
@@ -1453,9 +1573,10 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("LoadHistoryFrame(sim_history_"), 1);
 }
 
-// Dear ImGui is private to libmujoco_studio, so whether the SpecEditor window or the Console's host controls were
-// drawn in a Web frame is not observable from here: pin that both are drawn for the native viewer only.
-TEST(ViewerMutationGate, AppDrawsHostWindowsForTheNativeViewerOnly)
+// Dear ImGui is private to libmujoco_studio, so whether the Console's host controls were drawn in a Web frame is not
+// observable from here: pin them native-only, and the SpecEditor / GuiPlugin windows to the native viewer or an
+// Active Web viewer (the runtime behavior is covered by studio_viewer_ui_context_test).
+TEST(ViewerMutationGate, AppDrawsHostWindowsForNativeAndActiveWebOnly)
 {
 	std::ifstream in(TEST_STUDIO_APP_SOURCE);
 	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
@@ -1470,7 +1591,10 @@ TEST(ViewerMutationGate, AppDrawsHostWindowsForTheNativeViewerOnly)
       return n;
 	};
 	EXPECT_EQ(count("SpecEditorGui(ctx);"), 1) << "one site draws the SpecEditor window";
-	EXPECT_EQ(count("if (native && ctx.editor_panel) {"), 1) << "the SpecEditor's guard is the native viewer's";
+	EXPECT_EQ(count("if (host_tooling && ctx.editor_panel) {"), 1) << "SpecEditor: native or Active Web only";
+	EXPECT_EQ(count("const bool host_tooling = native || IsActiveWeb(ctx);"), 2) << "BuildUi and MainMenuGui";
+	EXPECT_EQ(count("HostOnlyGui(native);"), 1);
+	EXPECT_EQ(count("spec_editor_.SetMutationGuard(ctx.may_mutate);"), 1) << "the SpecEditor asks the drawing viewer";
 	EXPECT_EQ(count("Console::Get().WindowGui(/*host_controls=*/native);"), 1);
 }
 
@@ -1494,7 +1618,7 @@ TEST(StudioPluginsMenu, SinglePluginsMenuOwnsFilamentAndGuiPlugins)
 	EXPECT_EQ(count("BeginMainMenuBar()"), 1) << "only MainMenuGui opens the menu bar";
 	EXPECT_EQ(count("BeginMenu(\"Plugins\")"), 1) << "one Plugins menu; HostOnlyGui must not open more";
 	EXPECT_EQ(count("filament_editor"), 0) << "Filament is the GuiPlugin, not a hardcoded App toggle";
-	EXPECT_NE(src.find("if (native && ImGui::BeginMenu(\"Plugins\"))"), std::string::npos);
+	EXPECT_NE(src.find("if (host_tooling && ImGui::BeginMenu(\"Plugins\"))"), std::string::npos);
 	EXPECT_NE(src.find("ForEachPlugin<GuiPlugin>"), std::string::npos);
 }
 

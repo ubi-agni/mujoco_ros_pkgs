@@ -108,9 +108,20 @@ std::function<bool()> StudioAdapter::ViewerMutationGuard(ViewerConnectionId id)
 	};
 }
 
+void StudioAdapter::NativeUiSettled(bool visible)
+{
+	if (visible) {
+		return;
+	}
+	if (viewers_.Unregister(native_viewer_)) {
+		backend_.ControlLogDebug(
+		    "Headless host: native viewer left the registry; the Active slot is open to a Web viewer");
+	}
+}
+
 bool StudioAdapter::NativeViewerTakeControl()
 {
-	const bool granted = viewers_.TryTakeControl(native_viewer_);
+	const bool granted = viewers_.TryTakeControl(native_viewer_) || viewers_.TryStealControl(native_viewer_);
 	if (granted) {
 		backend_.ControlLogDebug("Active lease granted to native viewer");
 	} else {
@@ -125,6 +136,9 @@ mujoco::studio::ViewerRoleStatus StudioAdapter::ViewerRoleStatus(ViewerConnectio
 	mujoco::studio::ViewerRoleStatus status;
 	status.active      = role && *role == ViewerRole::Active;
 	status.slot_vacant = viewers_.ActiveSlot() == ActiveSlotState::Vacant;
+	// Native may displace an Active Web viewer; nothing else is stealable from the UI.
+	status.slot_stealable = id == native_viewer_ && role && *role == ViewerRole::Passive &&
+	                        viewers_.ActiveKind() == std::optional<ViewerKind>(ViewerKind::Web);
 	return status;
 }
 

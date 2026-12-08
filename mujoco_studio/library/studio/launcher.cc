@@ -70,6 +70,10 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 		                 ", hide_window=" + (hide_window ? "true" : "false") + (fallback ? " (auto offscreen)" : ""));
 	}
 
+	if (config.on_native_ui_settled) {
+		config.on_native_ui_settled(!hide_window);
+	}
+
 	// Use config values if they are set (non-default), otherwise use flags.
 	mujoco::studio::App app({
 	    .width                  = config.window_width,

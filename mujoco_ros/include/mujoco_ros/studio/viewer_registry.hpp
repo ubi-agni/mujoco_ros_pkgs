@@ -68,6 +68,8 @@ public:
 
 	std::optional<ViewerRole> Role(ViewerConnectionId id) const;
 	ActiveSlotState ActiveSlot() const;
+	/// Kind of the current Active holder; empty when the slot is vacant.
+	std::optional<ViewerKind> ActiveKind() const;
 
 	/// Vacant-only. False when the slot is occupied, the id is unknown, or Web Active is not allowed.
 	bool TryTakeControl(ViewerConnectionId id);

@@ -60,6 +60,19 @@ ActiveSlotState ViewerRegistry::ActiveSlot() const
 	return active_ ? ActiveSlotState::Occupied : ActiveSlotState::Vacant;
 }
 
+std::optional<ViewerKind> ViewerRegistry::ActiveKind() const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!active_) {
+		return std::nullopt;
+	}
+	auto it = viewers_.find(*active_);
+	if (it == viewers_.end()) {
+		throw std::logic_error("active viewer " + std::to_string(*active_) + " is not registered");
+	}
+	return it->second.kind;
+}
+
 bool ViewerRegistry::TryTakeControl(ViewerConnectionId id)
 {
 	std::lock_guard<std::mutex> lock(mutex_);

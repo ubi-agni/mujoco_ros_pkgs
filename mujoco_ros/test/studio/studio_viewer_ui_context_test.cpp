@@ -173,11 +173,16 @@ struct Harness
 	fs::path ini;
 	std::atomic<bool> native_allowed{ false };
 	std::atomic<bool> web_allowed{ false };
+	// The Web viewer's role as its UI reads it; with web_allowed it makes an Active Web viewer.
+	std::atomic<bool> web_active{ false };
 	std::atomic<bool> reload_world_available{ true };
 	std::atomic<int> reload_world_calls{ 0 };
 	std::string reload_world_error;
 	std::unique_ptr<App> app;
-	ViewerUiContext web{ ViewerUiContext::Host::kWeb, [this] { return web_allowed.load(); }, PassiveRole, {} };
+	ViewerUiContext web{ ViewerUiContext::Host::kWeb,
+		                  [this] { return web_allowed.load(); },
+		                  [this] { return ViewerRoleStatus{ .active = web_active.load(), .slot_vacant = false }; },
+		                  {} };
 	std::unique_ptr<WebUiPort> port;
 
 	Harness()
@@ -255,6 +260,18 @@ struct Harness
 	{
 		ASSERT_TRUE(port->PushInput(Encode(in)));
 		port->DriveFrame([this] { app->BuildWebFrame(web); });
+	}
+
+	// A Web frame that also reports how much content the named window got in it.
+	float WebFrameWindowHeight(const char *window_name)
+	{
+		float height = -1.0f;
+		EXPECT_TRUE(port->PushInput(Encode({})));
+		port->DriveFrame([&] {
+			app->BuildWebFrame(web);
+			height = app->CurrentWindowContentHeight(window_name);
+		});
+		return height;
 	}
 
 	template <typename Fn>
@@ -697,6 +714,38 @@ TEST(StudioViewerUiContext, PassiveNativeIgnoresWindowClose)
 	EXPECT_EQ(mujoco::studio::LaunchStudio(1, argv, config), 0);
 }
 
+// The launcher tells the embedder whether the native window will show a UI once gfx mode and hide_window settled.
+TEST(StudioViewerUiContext, LauncherReportsNativeUiVisibilityAfterGfxSettles)
+{
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco::studio::LauncherConfig config;
+	config.window_width         = 320;
+	config.window_height        = 240;
+	config.model_file           = TEST_MODEL_FILE;
+	config.gfx_mode             = "opengl_headless";
+	config.may_mutate           = [] { return false; };
+	config.viewer_role          = PassiveRole;
+	int settled_calls           = 0;
+	bool settled_visible        = true;
+	bool app_ready              = false;
+	bool settled_first          = false;
+	config.on_native_ui_settled = [&](bool visible) {
+		++settled_calls;
+		settled_visible = visible;
+		settled_first   = !app_ready;
+	};
+	config.on_app_ready = [&](mujoco::studio::SimControl &) {
+		app_ready = true;
+		kill(getpid(), SIGINT);
+	};
+	char arg0[]  = "studio_viewer_ui_context_test";
+	char *argv[] = { arg0, nullptr };
+	EXPECT_EQ(mujoco::studio::LaunchStudio(1, argv, config), 0);
+	EXPECT_EQ(settled_calls, 1);
+	EXPECT_FALSE(settled_visible) << "a headless host has no native UI";
+	EXPECT_TRUE(settled_first) << "before the App runs";
+}
+
 TEST(StudioViewerUiContext, WebPerturbDragAppliesNoForce)
 {
 	Harness h;
@@ -830,7 +879,53 @@ TEST(StudioViewerUiContext, WebUiPortKeepsNativeContextsCurrentNullStart)
 	h.NativeFrame();
 }
 
-TEST(StudioViewerUiContext, WebFrameNeverRunsGuiPlugins)
+constexpr char kSpecEditorWindow[] = "Editor (\xEF\x83\x83)";
+
+// An Active Web viewer (native Passive, as on a remote-only host) draws the GuiPlugin windows and the SpecEditor
+// through the same code as the native viewer.
+TEST(StudioViewerUiContext, ActiveWebFrameRunsGuiPlugins)
+{
+	RegisterCountingGuiPlugin();
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	h.web.editor_panel = true;
+
+	const int before = gui_plugin_updates;
+	for (int i = 0; i < 3; ++i) {
+		h.WebFrame();
+	}
+	EXPECT_EQ(gui_plugin_updates, before + 3) << "the plugin window is drawn in every Active Web frame";
+	EXPECT_GT(h.WebFrameWindowHeight(kSpecEditorWindow), 0.0f) << "the SpecEditor window is drawn";
+}
+
+// Demotion takes the host tooling away on the next frame: the role is read fresh, never cached.
+TEST(StudioViewerUiContext, DemotedWebFrameStopsRunningGuiPlugins)
+{
+	RegisterCountingGuiPlugin();
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	const int active_before = gui_plugin_updates;
+	h.WebFrame();
+	ASSERT_EQ(gui_plugin_updates, active_before + 1);
+
+	h.web_active  = false;
+	h.web_allowed = false;
+	h.WebFrame();
+	h.WebFrame();
+	EXPECT_EQ(gui_plugin_updates, active_before + 1);
+}
+
+// A Web viewer without Active (role or lease missing) never gets plugin windows or the SpecEditor, even when the
+// other half says yes.
+TEST(StudioViewerUiContext, PassiveWebFrameStillSkipsGuiPlugins)
 {
 	RegisterCountingGuiPlugin();
 	Harness h;
@@ -839,10 +934,143 @@ TEST(StudioViewerUiContext, WebFrameNeverRunsGuiPlugins)
 	h.NativeFrame();
 	const int after_native = gui_plugin_updates;
 	ASSERT_GT(after_native, 0) << "the plugin window is open in the native viewer";
-	for (int i = 0; i < 3; ++i) {
+
+	struct Case
+	{
+		const char *what;
+		bool role_active;
+		bool guard_allows;
+	};
+	for (const Case c :
+	     { Case{ "Passive role, guard denies", false, false }, Case{ "Passive role, guard allows", false, true },
+	       Case{ "Active role, guard denies", true, false } }) {
+		SCOPED_TRACE(c.what);
+		h.web_active       = c.role_active;
+		h.web_allowed      = c.guard_allows;
+		h.web.editor_panel = true;
+		for (int i = 0; i < 3; ++i) {
+			h.WebFrame();
+		}
+		EXPECT_EQ(gui_plugin_updates, after_native);
+		EXPECT_EQ(h.WebFrameWindowHeight(kSpecEditorWindow), 0.0f);
+	}
+}
+
+// Unload and Quit pass the host gate for an Active Web viewer only; Unload is applied under that viewer's own lease
+// (the native viewer is Passive and would deny it).
+TEST(StudioViewerUiContext, ActiveWebAllowsUnloadOrQuitGate)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.StartPort();
+	h.WebFrame();
+
+	// Passive Web, or Active role without the host lease: both refused.
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestUnload(h.web); }));
+	h.web_active = true;
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestUnload(h.web); })) << "no lease";
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestQuit(h.web); })) << "no lease";
+	h.web_active  = false;
+	h.web_allowed = true;
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestQuit(h.web); })) << "Passive role";
+	EXPECT_FALSE(AppTestPeer::ShouldExit(*h.app));
+
+	h.web_active      = true;
+	const int threads = AppTestPeer::ThreadCount(*h.app);
+	EXPECT_TRUE(h.Locked([&] { return h.app->SetThreadCount(h.web, threads + 1); }));
+	EXPECT_TRUE(h.Locked([&] { return h.app->SelectKeyframe(h.web, -1); }));
+	const std::uint64_t before = AppTestPeer::ModelChange(*h.app);
+	EXPECT_TRUE(h.Locked([&] { return h.app->RequestUnload(h.web); }));
+	h.NativeFrames(3);
+	EXPECT_GT(AppTestPeer::ModelChange(*h.app), before) << "queued Unload applied for Active Web";
+
+	EXPECT_TRUE(h.Locked([&] { return h.app->RequestQuit(h.web); }));
+	EXPECT_TRUE(AppTestPeer::ShouldExit(*h.app));
+	EXPECT_FALSE(h.Locked([&] { return h.app->RequestWindowClose(h.web); })) << "the native window stays native-only";
+}
+
+// An Unload queued by a Web viewer that loses Active before it is applied is dropped, not replayed.
+TEST(StudioViewerUiContext, QueuedWebUnloadIsDroppedWhenWebLosesActive)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.StartPort();
+	h.web_allowed              = true;
+	h.web_active               = true;
+	const std::uint64_t before = AppTestPeer::ModelChange(*h.app);
+	ASSERT_TRUE(h.Locked([&] { return h.app->RequestUnload(h.web); }));
+	h.web_allowed = false;
+	h.NativeFrames(3);
+	EXPECT_EQ(AppTestPeer::ModelChange(*h.app), before);
+}
+
+// Web never reaches the host's dialogs, screenshot, config file, PiP or Graphics Mode, even when Active. The 3D
+// screenshot is taken by the browser from the view it already renders; the host takes no still for a Web viewer.
+TEST(StudioViewerUiContext, WebScreenshotDoesNotOpenHostFileDialog)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+
+	EXPECT_FALSE(h.Locked([&] { return h.app->OpenFileDialog(h.web, App::FileDialog_SaveScreenshot); }));
+	EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_None);
+	// Ctrl+P is the screenshot shortcut.
+	for (int i = 0; i < 2; ++i) {
+		h.WebFrame({ .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl, ImGuiKey_P } });
 		h.WebFrame();
 	}
-	EXPECT_EQ(gui_plugin_updates, after_native);
+	EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_None);
+
+	std::ifstream in(TEST_APP_SOURCE);
+	ASSERT_TRUE(in) << TEST_APP_SOURCE;
+	const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const std::size_t item = src.find("MenuItem(\"Save Screenshot\"");
+	ASSERT_NE(item, std::string::npos);
+	const std::size_t gate = src.rfind("\n\t\t\tif (", item);
+	ASSERT_NE(gate, std::string::npos);
+	EXPECT_EQ(src.compare(gate, std::string("\n\t\t\tif (native) {").size(), "\n\t\t\tif (native) {"), 0)
+	    << "Save Screenshot is a native-only File menu item";
+	EXPECT_NE(src.find("if (native && tmp_.picture_in_picture) {"), std::string::npos) << "PiP is native-only";
+	EXPECT_NE(src.find("if (native && ImGui::BeginMenu(\"Graphics Mode (Experimental)\"))"), std::string::npos)
+	    << "Graphics Mode is native-only";
+}
+
+// Host files and the host settings file stay out of reach of an Active Web viewer.
+TEST(StudioViewerUiContext, ActiveWebKeepsPermanentDenials)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+
+	for (int kind = App::FileDialog_Load; kind < App::NumFileDialogs; ++kind) {
+		EXPECT_FALSE(h.Locked([&] { return h.app->OpenFileDialog(h.web, static_cast<App::FileDialog>(kind)); }))
+		    << "dialog " << kind;
+	}
+	EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_None);
+	ASSERT_FALSE(fs::exists(h.ini));
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveConfig(h.web); }));
+	EXPECT_FALSE(h.Locked([&] { return h.app->ResetConfig(h.web); }));
+	const fs::path xml = h.dir / "saved.xml";
+	const fs::path mjb = h.dir / "saved.mjb";
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveModel(h.web, xml.string(), App::ModelFormat::kXml); }));
+	EXPECT_FALSE(h.Locked([&] { return h.app->SaveModel(h.web, mjb.string(), App::ModelFormat::kMjb); }));
+	EXPECT_FALSE(fs::exists(xml));
+	EXPECT_FALSE(fs::exists(mjb));
+
+	// Dear ImGui asks for the automatic save once its 5 s ini saving timer runs out after a layout change; the
+	// Active Web frame lays out plugin windows and the editor too.
+	h.web.editor_panel = true;
+	const auto until   = std::chrono::steady_clock::now() + std::chrono::milliseconds(6500);
+	while (std::chrono::steady_clock::now() < until) {
+		h.WebFrame();
+	}
+	EXPECT_FALSE(fs::exists(h.ini)) << "automatic settings save from an Active Web frame";
 }
 
 // The Filament GuiPlugin window is the scene editor: with the plugin active, the native frame must fill it from the

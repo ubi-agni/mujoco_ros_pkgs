@@ -175,7 +175,7 @@ App::App(Config config)
 	native_ui_context_.render_flags = render_flags_;
 	native_ui_context_.theme        = &ui_.theme;
 	native_ui_context_.font_scale   = &ui_.font_scale;
-	// Web contexts never show the SpecEditor.
+	// SpecEditorGui swaps in the guard of the viewer drawing it (native, or an Active Web viewer) for its duration.
 	spec_editor_.SetMutationGuard(may_mutate_);
 	Console::Init();
 	SwitchGraphicsMode(config.width, config.height, config.gfx_mode);
@@ -302,7 +302,8 @@ bool App::RequestModelLoad(ViewerUiContext &ctx, std::string model_file)
 		WarnMutationDenied("model load");
 		return false;
 	}
-	pending_load_ = std::move(model_file);
+	pending_load_       = std::move(model_file);
+	pending_load_guard_ = ctx.may_mutate;
 	return true;
 }
 
@@ -312,7 +313,8 @@ bool App::RequestModelReload(ViewerUiContext &ctx)
 		WarnMutationDenied("model reload");
 		return false;
 	}
-	pending_reload_ = true;
+	pending_reload_       = true;
+	pending_reload_guard_ = ctx.may_mutate;
 	return true;
 }
 
@@ -392,7 +394,8 @@ bool App::RequestUnload(ViewerUiContext &ctx)
 		return false;
 	}
 	// An empty path loads the empty model.
-	pending_load_ = std::string();
+	pending_load_       = std::string();
+	pending_load_guard_ = ctx.may_mutate;
 	return true;
 }
 
@@ -402,7 +405,8 @@ bool App::RequestRecompile(ViewerUiContext &ctx)
 		WarnMutationDenied("spec compile");
 		return false;
 	}
-	recompile_spec_ = true;
+	recompile_spec_       = true;
+	recompile_spec_guard_ = ctx.may_mutate;
 	return true;
 }
 
@@ -418,7 +422,9 @@ bool App::RequestSingleStep(ViewerUiContext &ctx)
 
 bool App::RequestQuit(ViewerUiContext &ctx)
 {
-	if (!IsNative(ctx) || !MutationAllowed(ctx.may_mutate)) {
+	// Ends the host process: the native window, or a Web viewer while it holds Active (the only operator of a
+	// remote-only host).
+	if (!HasHostTooling(ctx) || !MutationAllowed(ctx.may_mutate)) {
 		WarnMutationDenied("quit");
 		return false;
 	}
@@ -1473,15 +1479,16 @@ void App::ProcessPendingLoads()
 		RunSimReload(done);
 	}
 
-	if (TakeIfAllowed(may_mutate_, pending_reload_)) {
+	if (TakeIfAllowed(pending_reload_guard_, pending_reload_)) {
 		if (model_kind_ == kModelFromFile || (model_kind_ == kEmptyModel && !model_path_.empty())) {
 			pending_load_            = model_path_;
+			pending_load_guard_      = pending_reload_guard_;
 			preserve_camera_on_load_ = true;
 		}
 	}
 
 	// Check to see if we need to load a new model.
-	if (auto taken = TakeIfAllowed(may_mutate_, pending_load_)) {
+	if (auto taken = TakeIfAllowed(pending_load_guard_, pending_load_)) {
 		std::string load_data = std::move(*taken);
 
 		if (load_data.empty()) {
@@ -1493,7 +1500,7 @@ void App::ProcessPendingLoads()
 		}
 	}
 
-	if (TakeIfAllowed(may_mutate_, recompile_spec_)) {
+	if (TakeIfAllowed(recompile_spec_guard_, recompile_spec_)) {
 		BuildModel(RecompileFromSpec{});
 	}
 
@@ -1991,6 +1998,12 @@ float App::NativeWindowContentHeight(const char *name) const
 	return window ? window->ContentSize.y : 0.0f;
 }
 
+float App::CurrentWindowContentHeight(const char *name) const
+{
+	const ImGuiWindow *window = ImGui::FindWindowByName(name);
+	return window ? window->ContentSize.y : 0.0f;
+}
+
 float App::AspectRatio(const ViewerUiContext &ctx) const
 {
 	if (IsNative(ctx)) {
@@ -2055,6 +2068,9 @@ void App::BuildUi(ViewerUiContext &ctx)
 	if (ctx.full_screen) {
 		return;
 	}
+	// Asked once per frame, after the full-screen early return (a hidden UI asks the host nothing): the GuiPlugin and
+	// SpecEditor windows follow the viewer's role as it is now.
+	const bool host_tooling = native || IsActiveWeb(ctx);
 
 	if (!ctx.style_editor) {
 		SetupTheme(*ctx.theme);
@@ -2108,8 +2124,8 @@ void App::BuildUi(ViewerUiContext &ctx)
 		ImGui::End();
 	}
 
-	// The SpecEditor's guard is the native viewer's.
-	if (native && ctx.editor_panel) {
+	// The same SpecEditor window for the native viewer and an Active Web viewer; SpecEditorGui uses that viewer's guard.
+	if (host_tooling && ctx.editor_panel) {
 		if (ImGui::Begin("Editor (\xEF\x83\x83)", &ctx.editor_panel)) {
 			SpecEditorGui(ctx);
 		}
@@ -2280,15 +2296,16 @@ void App::BuildUi(ViewerUiContext &ctx)
 		ImGui::End();
 	}
 
-	// The Filament scene editor and GuiPlugins act on the host process, so Web viewers never see them.
-	if (native) {
-		HostOnlyGui();
+	// The Filament scene editor and GuiPlugins act on the host process: the native viewer, and a Web viewer only
+	// while it is Active. A Passive Web viewer never sees them.
+	if (host_tooling) {
+		HostOnlyGui(native);
 	}
 
 	MaybeSaveSettings(ctx);
 }
 
-void App::HostOnlyGui()
+void App::HostOnlyGui(bool native)
 {
 	// Menu items live in MainMenuGui's single Plugins menu. Opening BeginMainMenuBar
 	// here created duplicate top-level Plugins menus (and a second Filament entry
@@ -2305,8 +2322,11 @@ void App::HostOnlyGui()
 
 	// This frame's windows are submitted, so pending state storage can be
 	// restored. Must precede the settings save that follows this call, which
-	// would otherwise write the defaults.
-	ApplyWindowStateStorage();
+	// would otherwise write the defaults. That storage comes from the host's
+	// settings file and belongs to the native windows: a Web frame leaves it be.
+	if (native) {
+		ApplyWindowStateStorage();
+	}
 }
 
 void App::ModelOptionsGui(ViewerUiContext &ctx)
@@ -2601,6 +2621,15 @@ void App::SpecExplorerGui(ViewerUiContext &ctx)
 
 void App::SpecEditorGui(ViewerUiContext &ctx)
 {
+	// Commits are Active-only points of the shared SpecEditor: ask the guard of the viewer drawing it, then hand the
+	// native viewer's guard back so no other caller inherits this viewer's lease.
+	spec_editor_.SetMutationGuard(ctx.may_mutate);
+	struct RestoreGuard
+	{
+		SpecEditor &editor;
+		MutationGuard guard;
+		~RestoreGuard() { editor.SetMutationGuard(std::move(guard)); }
+	} restore{ spec_editor_, may_mutate_ };
 	// Host loads often arrive as .mjb (no mjSpec); the host may supply one. Without it the editor must bail:
 	// expanding Body Tree called mjs_firstElement(nullptr) and SIGSEGV'd.
 	EnsureLiveSpec();
@@ -2962,7 +2991,8 @@ void App::StatusBarGui(ViewerUiContext &ctx)
 
 void App::MainMenuGui(ViewerUiContext &ctx)
 {
-	const bool native = IsNative(ctx);
+	const bool native       = IsNative(ctx);
+	const bool host_tooling = native || IsActiveWeb(ctx);
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
 	                    ImVec2(12.0f * ImGui::GetStyle().FontScaleDpi, ImGui::GetStyle().ItemSpacing.y));
 	if (ImGui::BeginMainMenuBar()) {
@@ -3004,8 +3034,8 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 			}
 			ImGui::EndDisabled();
 #ifndef __EMSCRIPTEN__
-			// Quit ends the host process, so Web viewers never see it.
-			if (native) {
+			// Quit ends the host process: the native viewer, and a Web viewer while it is Active.
+			if (host_tooling) {
 				ImGui::Separator();
 				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 				if (ImGui::MenuItem("Quit", "Ctrl+Q")) {
@@ -3092,7 +3122,7 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 			if (ImGui::MenuItem("Inspector", "Shift+Tab", ctx.inspector_panel)) {
 				ctx.inspector_panel = !ctx.inspector_panel;
 			}
-			if (native && ImGui::MenuItem("Editor (\xEF\x83\x83)", nullptr, ctx.editor_panel)) {
+			if (host_tooling && ImGui::MenuItem("Editor (\xEF\x83\x83)", nullptr, ctx.editor_panel)) {
 				ctx.editor_panel = !ctx.editor_panel;
 				if (ctx.editor_panel) {
 					ctx.inspector_panel = true;
@@ -3177,7 +3207,7 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 			ImGui::EndMenu();
 		}
 
-		if (native && ImGui::BeginMenu("Plugins")) {
+		if (host_tooling && ImGui::BeginMenu("Plugins")) {
 			ForEachPlugin<GuiPlugin>([](auto *plugin) {
 				if (!plugin->update) {
 					return;

@@ -156,7 +156,7 @@ int RunStudioServer(const StudioServerOptions &options)
 		throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
 	}
 	core.AttachPluginFactory(*factory);
-	StudioAdapter adapter(core, backend, offscreen, options.sim_time_rewind);
+	StudioAdapter adapter(core, backend, offscreen, options.sim_time_rewind, options.allow_web_active);
 	// Queued until the first physics update, which drains it before Studio's first step.
 	if (options.start_paused.has_value()) {
 		core.SetPaused(*options.start_paused, false);
@@ -208,10 +208,12 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.quit_requested = [&backend, &options] {
 		return backend.ShutdownRequested() || (options.quit_requested && options.quit_requested());
 	};
-	config.log_debug              = options.log_debug;
-	config.may_mutate             = adapter.ViewerMutationGuard(adapter.NativeViewerId());
-	config.viewer_role            = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
-	config.take_control           = [&adapter] { return adapter.NativeViewerTakeControl(); };
+	config.log_debug    = options.log_debug;
+	config.may_mutate   = adapter.ViewerMutationGuard(adapter.NativeViewerId());
+	config.viewer_role  = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
+	config.take_control = [&adapter] { return adapter.NativeViewerTakeControl(); };
+	// After the launcher settles gfx/hide_window: a headless host must not hold Native Active (P10 remote-only host).
+	config.on_native_ui_settled   = [&adapter](bool visible) { adapter.NativeUiSettled(visible); };
 	config.reload_world_available = [&backend] { return backend.HasWorldReloadSession(); };
 	config.reload_world           = [&](std::function<void(std::string)> report_error) {
       std::lock_guard<std::mutex> lock(reload_world_worker.mutex);

@@ -105,6 +105,11 @@ struct LauncherConfig
 	// them must set an explicit guard such as AllowAllMutations().
 	MutationGuard may_mutate;
 
+	// Called once, right after the graphics mode settled (including an automatic offscreen fallback) and before the App
+	// exists, with whether the native window will show a UI. False for a headless host: nobody can drive that UI, so
+	// the embedder should not let it hold the Active slot.
+	std::function<void(bool native_ui_visible)> on_native_ui_settled;
+
 	// Shows this viewer's Active/Passive role and a Take control button. Both unset: no role bar. The UI only
 	// reflects the host; may_mutate still decides.
 	ViewerRoleProvider viewer_role;
