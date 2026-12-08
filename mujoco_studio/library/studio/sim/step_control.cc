@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <ratio>
@@ -51,7 +52,7 @@ float StepControl::GetSpeed() const
 void StepControl::SetSpeed(float speed_percent_real_time)
 {
 	float prev_speed = speed_;
-	speed_           = std::clamp(speed_percent_real_time, .1f, 100.f);
+	speed_           = std::max(speed_percent_real_time, .1f);
 	if (speed_ != prev_speed) {
 		ForceSync();
 	}
@@ -116,9 +117,11 @@ StepControl::Status StepControl::Advance(mjModel *m, mjData *d)
 	}
 
 	const Clock::time_point start_cpu = clock_fn_();
-	const double slowdown             = 100. / std::clamp<double>(speed_, 0.001, 100.);
-	double elapsed_cpu                = Seconds(start_cpu - sync_cpu_).count();
-	double elapsed_sim                = d->time - sync_sim_;
+	// Infinite speed means unbound: step as fast as the per-call CPU budget allows, with no sync target.
+	const bool unbound    = std::isinf(speed_);
+	const double slowdown = unbound ? 0. : 100. / std::max<double>(speed_, 0.001);
+	double elapsed_cpu    = Seconds(start_cpu - sync_cpu_).count();
+	double elapsed_sim    = d->time - sync_sim_;
 
 	bool resync = false;
 
@@ -140,7 +143,7 @@ StepControl::Status StepControl::Advance(mjModel *m, mjData *d)
 
 	// Resync if the distance from the target simulation time is bigger than
 	// sync_misalign_ (misalignment condition).
-	if (std::abs(elapsed_cpu / slowdown - elapsed_sim) > sync_misalign_) {
+	if (!unbound && std::abs(elapsed_cpu / slowdown - elapsed_sim) > sync_misalign_) {
 		resync = true;
 	}
 
@@ -159,7 +162,7 @@ StepControl::Status StepControl::Advance(mjModel *m, mjData *d)
 			elapsed_sim                     = d->time - sync_sim_;
 
 			// Stop stepping if simulation no longer lags cpu.
-			if (elapsed_sim * slowdown >= elapsed_cpu) {
+			if (!unbound && elapsed_sim * slowdown >= elapsed_cpu) {
 				return Status::kOk;
 			}
 

@@ -87,7 +87,7 @@ parameters.
 
 - Control: `pause()`, `unpause()`, `toggle_paused()`, `is_running`, and
   `step()` (blocking, releases the GIL).
-- Settings: `set_rt_factor()` (Studio's speed presets only; other values raise),
+- Settings: `set_rt_factor()` (multiple of real time; above 1.0 runs faster, 0.0 is unbound; negative values raise),
   `get_gravity()`, `set_gravity()`, and the live `settings` view (`running`,
   `rt_factor`, `gravity` writable; `eval_mode` read-only).
 - Attach/Detach: `attach_from_string()`, `attach_from_path()`,

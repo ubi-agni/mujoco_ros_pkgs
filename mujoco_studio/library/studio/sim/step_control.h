@@ -61,7 +61,7 @@ public:
 	// Gets/sets the desired simulation speed as a percentage of real time.
 	float GetSpeed() const;
 	float GetSpeedMeasured() const;
-	void SetSpeed(float speed); // speed is clamped to [0.1%, 100%]
+	void SetSpeed(float speed); // speed is at least 0.1%; infinity means unbound
 
 	// Gets/sets the control noise parameters applied before stepping.
 	void GetNoiseParameters(float &noise_scale, float &noise_rate) const;

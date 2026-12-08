@@ -44,6 +44,10 @@ public:
 	// the GUI, so the GUI always shows the effective speed.
 	void SetSpeed(float speed);
 
+	// Sets `speed` (percent of real time, may exceed 100 or be infinity for unbound) without snapping to a GUI
+	// preset. The GUI index follows only when `speed` is exactly a preset.
+	void SetExactSpeed(float speed);
+
 private:
 	StepControl *step_control_;
 	int *speed_index_;

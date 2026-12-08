@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -104,10 +105,15 @@ void RunOneEmbeddedServer()
 
 		handle.load()->SetRealTimeFactor(0.5);
 		EXPECT_DOUBLE_EQ(handle.load()->RealTimeFactor(), 0.5);
-		EXPECT_THROW(handle.load()->SetRealTimeFactor(0.0), std::invalid_argument);
-		EXPECT_THROW(handle.load()->SetRealTimeFactor(1.5), std::invalid_argument);
-		EXPECT_THROW(handle.load()->SetRealTimeFactor(0.3), std::invalid_argument);
+		EXPECT_THROW(handle.load()->SetRealTimeFactor(-1.0), std::invalid_argument);
+		EXPECT_THROW(handle.load()->SetRealTimeFactor(0.0001), std::invalid_argument);
+		EXPECT_THROW(handle.load()->SetRealTimeFactor(std::numeric_limits<double>::infinity()), std::invalid_argument);
 		EXPECT_DOUBLE_EQ(handle.load()->RealTimeFactor(), 0.5);
+		handle.load()->SetRealTimeFactor(1.5);
+		EXPECT_NEAR(handle.load()->RealTimeFactor(), 1.5, 1e-6);
+		handle.load()->SetRealTimeFactor(0.0);
+		EXPECT_EQ(handle.load()->RealTimeFactor(), 0.0);
+		handle.load()->SetRealTimeFactor(0.5);
 
 		const double before = clock.last.load();
 		EXPECT_TRUE(core.Step(4, true));

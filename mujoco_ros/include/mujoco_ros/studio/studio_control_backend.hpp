@@ -91,11 +91,11 @@ public:
 	void FinishModelSwap(const char *error);
 
 	// --- Embedding process side (StudioServerHandle) ---
-	/// Off-thread: Studio speed as a fraction of real time, snapped to Studio's GUI presets. Throws
-	/// std::invalid_argument outside (0, 1], std::runtime_error when no physics update applies it in time (it is
-	/// then never applied).
+	/// Off-thread: Studio speed as a multiple of real time (above 1 runs faster than real time, 0 is unbound).
+	/// Throws std::invalid_argument for a negative, non-finite or below-minimum factor, std::runtime_error when no
+	/// physics update applies it in time (it is then never applied).
 	void SetRealTimeFactor(double rt_factor);
-	/// Effective factor as of the last physics update, including GUI changes.
+	/// Effective factor (0 when unbound) as of the last physics update, including GUI changes.
 	double RealTimeFactor() const;
 
 	/// Marks the current thread as running inside a Studio ModelPlugin callback (physics lock held).

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -19,6 +20,12 @@ namespace {
 using PauseState = mujoco::studio::StepControl::PauseState;
 
 constexpr char kLogPrefix[] = "[mujoco_ros studio]";
+
+// Unbound is reported as 0, the same value that selects it.
+double ToRealTimeFactor(float speed_percent)
+{
+	return std::isinf(speed_percent) ? 0.0 : speed_percent / 100.0;
+}
 
 // Long enough for an in-flight physics update to finish; Studio skips physics updates entirely while e.g. a file
 // dialog is open, so waits must be bounded.
@@ -185,7 +192,7 @@ void StudioControlBackend::Drain()
 	for (auto &request : requests) {
 		request(*port);
 	}
-	real_time_factor_.store(port->GetSpeed() / 100.0);
+	real_time_factor_.store(ToRealTimeFactor(port->GetSpeed()));
 
 	// Only port-side changes (GUI, history scrub, divergence) are mirrored, so a pause requested through the Core
 	// but not yet drained is not overwritten by the stale port state.
@@ -285,22 +292,24 @@ void StudioControlBackend::ControlWithPhysicsLock(const std::function<void()> &f
 
 void StudioControlBackend::SetRealTimeFactor(double rt_factor)
 {
-	if (!(rt_factor > 0.0 && rt_factor <= 1.0)) {
-		throw std::invalid_argument("Real-time factor must be in (0, 1], got " + std::to_string(rt_factor));
+	// 0 selects unbound (as fast as possible); anything else is an exact multiple of real time.
+	if (!(rt_factor >= 0.0) || std::isinf(rt_factor)) {
+		throw std::invalid_argument("Real-time factor must be >= 0 (0 = unbound), got " + std::to_string(rt_factor));
 	}
 	auto claimed = std::make_shared<std::atomic<bool>>(false);
 	auto done    = Submit([this, claimed, rt_factor](mujoco::studio::SimControl &port) {
       if (claimed->exchange(true)) {
          return;
       }
-      // Studio snaps to its GUI presets; a caller must never run at a factor it did not ask for.
+      // Studio floors the speed; a caller must never run at a factor it did not ask for.
       const float previous = port.GetSpeed();
-      port.SetSpeed(static_cast<float>(rt_factor * 100.0));
-      const double applied = port.GetSpeed() / 100.0;
-      if (std::abs(applied - rt_factor) > 1e-4 * rt_factor) {
-         port.SetSpeed(previous);
+      port.SetExactSpeed(rt_factor == 0.0 ? std::numeric_limits<float>::infinity() :
+		                                         static_cast<float>(rt_factor * 100.0));
+      const double applied = ToRealTimeFactor(port.GetSpeed());
+      if (rt_factor != 0.0 && std::abs(applied - rt_factor) > 1e-4 * rt_factor) {
+         port.SetExactSpeed(previous);
          throw std::invalid_argument("Real-time factor " + std::to_string(rt_factor) +
-			                               " is not a Studio speed preset; the nearest preset is " + std::to_string(applied));
+			                               " is below the Studio minimum of " + std::to_string(applied));
       }
       real_time_factor_.store(applied);
    });

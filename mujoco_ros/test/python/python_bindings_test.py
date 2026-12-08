@@ -140,13 +140,12 @@ class PythonBindingsTest(unittest.TestCase):
 
             self.assertTrue(env.set_rt_factor(0.5))
             self.assertAlmostEqual(env.sim_info.rt_setting, 0.5)
-            for invalid in (0.0, -1.0, 1.5):
+            for invalid in (-1.0, float("nan"), 0.0001):
                 with self.assertRaises(ValueError):
                     env.set_rt_factor(invalid)
             self.assertAlmostEqual(env.sim_info.rt_setting, 0.5)
-            with self.assertRaisesRegex(ValueError, "preset"):
-                env.set_rt_factor(0.3)
-            self.assertAlmostEqual(env.sim_info.rt_setting, 0.5)
+            self.assertTrue(env.set_rt_factor(0.3))
+            self.assertAlmostEqual(env.sim_info.rt_setting, 0.3)
 
             self.assertTrue(env.set_gravity([0.0, 0.0, -3.21]))
             self.assertVectorAlmostEqual(env.get_gravity(), [0.0, 0.0, -3.21])
@@ -178,6 +177,27 @@ class PythonBindingsTest(unittest.TestCase):
             self.assertTrue(env.step(100))
             self.assertEqual(0, env.sim_info.pending_sim_steps)
             self.assertFalse(env.is_running)
+
+    def test_SetRtFactorAboveOneRunsFasterThanRealtimePreset(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            self.assertTrue(env.set_rt_factor(2.0))
+            self.assertAlmostEqual(env.sim_info.rt_setting, 2.0, places=4)
+            self.assertAlmostEqual(env.settings.rt_factor, 2.0, places=4)
+            # A preset after a non-preset factor must still take effect.
+            self.assertTrue(env.set_rt_factor(1.0))
+            self.assertAlmostEqual(env.sim_info.rt_setting, 1.0, places=4)
+
+    def test_SetRtFactorZeroSelectsUnbound(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            self.assertTrue(env.set_rt_factor(0.0))
+            self.assertEqual(env.sim_info.rt_setting, 0.0)
+            self.assertTrue(env.set_rt_factor(0.5))
+            self.assertAlmostEqual(env.sim_info.rt_setting, 0.5)
+
+    def test_DefaultRtFactorStaysBounded(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            self.assertGreater(env.sim_info.rt_setting, 0.0)
+            self.assertLessEqual(env.sim_info.rt_setting, 1.0)
 
     def test_runtime_settings_proxy_writes_through(self):
         with MujocoEnv(model_path=pendulum_world()) as env:

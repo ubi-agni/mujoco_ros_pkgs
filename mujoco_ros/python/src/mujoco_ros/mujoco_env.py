@@ -568,7 +568,8 @@ class MujocoEnv:
         return self._env.toggle_paused(paused, admin_hash)
 
     def set_rt_factor(self, rt_factor, admin_hash=""):
-        """The factor must be one of Studio's speed presets in (0, 1]; any other value raises ValueError."""
+        """Run at `rt_factor` times real time; values above 1.0 run faster than real time and 0.0 is unbound
+        (as fast as possible). A negative, non-finite or below-minimum (0.001) factor raises ValueError."""
         return self._env.set_rt_factor(rt_factor, admin_hash)
 
     def get_gravity(self):

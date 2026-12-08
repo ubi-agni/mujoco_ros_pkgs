@@ -9,7 +9,9 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <limits>
 
 namespace {
 
@@ -153,6 +155,104 @@ TEST(StudioSimControl, PauseSingleStepAndSpeedThroughPortDriveStudioStepping)
 	EXPECT_TRUE(probe.reported_unpaused);
 	// 40% is the GUI speed preset nearest to 37%.
 	EXPECT_FLOAT_EQ(probe.speed_after_set_37pc, 40.f);
+}
+
+// StepControl against a hand-driven clock: `now` moves only when the test says so, plus `tick` on every read so a
+// free-running Advance can hit its CPU budget.
+struct FakeClock
+{
+	mujoco::studio::Clock::time_point now{ std::chrono::seconds(1) };
+	std::chrono::microseconds tick{ 0 };
+
+	mujoco::studio::ClockFn Fn()
+	{
+		return [this] {
+			const auto t = now;
+			now += tick;
+			return t;
+		};
+	}
+};
+
+class StepControlFakeClock : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		char error[256] = "";
+		model_          = mj_loadXML(TEST_MODEL_FILE, nullptr, error, sizeof(error));
+		ASSERT_NE(model_, nullptr) << error;
+		data_ = mj_makeData(model_);
+	}
+	void TearDown() override
+	{
+		mj_deleteData(data_);
+		mj_deleteModel(model_);
+	}
+
+	// Sim time reached by the Advance that follows a resync step and 50 ms of wall time.
+	double SimTimeAfter50ms(float speed)
+	{
+		FakeClock clock;
+		mujoco::studio::StepControl control(clock.Fn());
+		mj_resetData(model_, data_);
+		control.SetSpeed(speed);
+		EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kOk);
+		clock.now += std::chrono::milliseconds(50);
+		EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kOk);
+		return data_->time;
+	}
+
+	mjModel *model_ = nullptr;
+	mjData *data_   = nullptr;
+};
+
+TEST_F(StepControlFakeClock, BoundedSpeedStopsOnceSimulationCaughtUp)
+{
+	const double t = SimTimeAfter50ms(100.f);
+	EXPECT_NEAR(t, 0.05, 2 * model_->opt.timestep);
+}
+
+TEST_F(StepControlFakeClock, DoubleSpeedAdvancesTwiceAsFastAsRealTime)
+{
+	EXPECT_NEAR(SimTimeAfter50ms(200.f), 2 * SimTimeAfter50ms(100.f), 4 * model_->opt.timestep);
+}
+
+TEST_F(StepControlFakeClock, UnboundStepsUntilCpuBudgetIsSpent)
+{
+	FakeClock clock;
+	clock.tick = std::chrono::milliseconds(1);
+	mujoco::studio::StepControl control(clock.Fn());
+	control.SetSpeed(std::numeric_limits<float>::infinity());
+
+	// The first Advance resyncs and steps once; the next runs free instead of re-syncing to a wall-clock target.
+	EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kOk);
+	EXPECT_EQ(data_->time, model_->opt.timestep);
+	EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kOk);
+	const double steps = data_->time / model_->opt.timestep - 1;
+	// Each clock read costs 1 ms against the 12 ms budget.
+	EXPECT_GE(steps, 10);
+	EXPECT_LE(steps, 13);
+}
+
+TEST_F(StepControlFakeClock, UnboundResyncsToSingleStepAfterPauseThenRunsFree)
+{
+	FakeClock clock;
+	clock.tick = std::chrono::milliseconds(1);
+	mujoco::studio::StepControl control(clock.Fn());
+	control.SetSpeed(std::numeric_limits<float>::infinity());
+	control.Advance(model_, data_);
+	control.Advance(model_, data_);
+
+	control.SetPauseState(mujoco::studio::StepControl::PauseState::kNormalPaused);
+	EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kPaused);
+	control.SetPauseState(mujoco::studio::StepControl::PauseState::kUnpaused);
+
+	const double before = data_->time;
+	EXPECT_EQ(control.Advance(model_, data_), mujoco::studio::StepControl::Status::kOk);
+	EXPECT_EQ(data_->time, before + model_->opt.timestep);
+	control.Advance(model_, data_);
+	EXPECT_GE(data_->time - before, 10 * model_->opt.timestep);
 }
 
 } // namespace

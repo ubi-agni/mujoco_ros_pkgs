@@ -68,4 +68,15 @@ void SimControl::SetSpeed(float speed)
 	SetSpeedIndex(step_control_, *speed_index_, nearest);
 }
 
+void SimControl::SetExactSpeed(float speed)
+{
+	step_control_->SetSpeed(speed);
+	for (int i = 0; i < kPercentRealTime.size(); ++i) {
+		if (std::stof(kPercentRealTime[i]) == step_control_->GetSpeed()) {
+			*speed_index_ = i;
+			return;
+		}
+	}
+}
+
 } // namespace mujoco::studio
