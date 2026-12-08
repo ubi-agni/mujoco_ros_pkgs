@@ -69,9 +69,10 @@ Maintainer / author: David P. Leins.
    fails to load. Studio itself falls back to an empty model after a failed
    load (`App::SetLoadError`), which an embedding executable cannot tell apart
    from an intended empty scene; `App::load_failed()` exposes the distinction.
-4. Explicit headless launches hide the SDL window to keep tests from taking
-   focus. Automatic offscreen rendering still presents frames in a visible
-   window.
+4. Headless graphics modes never show an SDL UI (including Wayland/`DISPLAY=:20`
+   auto-offscreen fallback). `hide_window` also hides a non-headless window.
+   Neither flag force-shows a window. Tests that set explicit headless or
+   `hide_window=true` stay hidden; Present never blits or swaps in those cases.
 5. `LauncherConfig::on_app_created` hands out the `SimControl` right after the
    App is created, before the initial load. Embedders that decide the pause
    state before the first step (start paused) attach there.

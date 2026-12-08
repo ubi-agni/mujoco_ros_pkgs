@@ -124,7 +124,8 @@ Window::Window(std::string_view title, int width, int height, Config config)
 	}
 
 	int window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-	if (config_.hide_window) {
+	// Headless never shows a UI. hide_window also hides a non-headless window. Neither forces show.
+	if (config_.hide_window || offscreen) {
 		window_flags |= SDL_WINDOW_HIDDEN;
 	}
 	if (IsVulkan(config_.gfx_mode)) {
@@ -154,7 +155,6 @@ Window::Window(std::string_view title, int width, int height, Config config)
 	if (!sdl_window_) {
 		mju_error("Error creating window: %s", SDL_GetError());
 	}
-
 	imgui_context_ = InitImGui(sdl_window_, content_scale, config.load_fonts);
 
 	// Filament (except WebGL) manages its own swap chain including when to swap.
@@ -164,12 +164,9 @@ Window::Window(std::string_view title, int width, int height, Config config)
 		SDL_GL_MakeCurrent(sdl_window_, gl_context);
 	}
 
-	// In headless mode, we'll render to a texture and then blit the texture onto
-	// the window surface. In this case, we'll use SDL's software renderer to
-	// perform the blitting. Since we're in charge of the window, we don't need
-	// to get the native window handle for the renderer.
+	// Headless keeps an SDL window only for ImGui/events; no native handle, no surface blit.
 	if (offscreen) {
-		sdl_renderer_ = SDL_CreateRenderer(sdl_window_, -1, SDL_RENDERER_SOFTWARE);
+		sdl_renderer_ = nullptr;
 	} else {
 		SDL_SysWMinfo wmi;
 		SDL_VERSION(&wmi.version);
@@ -185,6 +182,10 @@ Window::Window(std::string_view title, int width, int height, Config config)
 	}
 
 	UpdateDrawableSize();
+	// CreateWindow(HIDDEN), ImGui init, and Resize can still map the window on some X11/SDL builds.
+	if (config_.hide_window || offscreen) {
+		SDL_HideWindow(sdl_window_);
+	}
 }
 
 void Window::UpdateDrawableSize()
@@ -217,6 +218,9 @@ void Window::Resize(int width, int height)
 
 	SDL_GetWindowSize(sdl_window_, &width_, &height_);
 	UpdateDrawableSize();
+	if (config_.hide_window || IsHeadless(config_.gfx_mode)) {
+		SDL_HideWindow(sdl_window_);
+	}
 }
 
 void Window::DisableWindowResizing()
@@ -280,31 +284,13 @@ void Window::EndFrame()
 
 void Window::Present(std::span<const std::byte> pixels)
 {
-	// In headless mode, we assume the caller has renderered the scene to an RGB
-	// buffer of size width_ * height_ * 3.
-	if (IsHeadless(config_.gfx_mode)) {
-		if (pixels.size() != width_ * height_ * 3) {
-			mju_error("Offscreen mode expects RGB buffer of size %d", width_ * height_ * 3);
-		}
-
-		SDL_Surface *surface     = SDL_GetWindowSurface(sdl_window_);
-		const unsigned char *src = reinterpret_cast<const unsigned char *>(pixels.data());
-		unsigned char *dst       = static_cast<unsigned char *>(surface->pixels);
-
-		for (int i = 0; i < height_; ++i) {
-			for (int j = 0; j < width_; ++j) {
-				// Swap the RGB channels and add an alpha value of 1.0
-				dst[0] = src[2];
-				dst[1] = src[1];
-				dst[2] = src[0];
-				dst[3] = 0xff;
-				dst += 4;
-				src += 3;
-			}
-		}
-
-		SDL_RenderPresent(sdl_renderer_);
-	} else if (config_.gfx_mode != GraphicsMode::FilamentVulkan && config_.gfx_mode != GraphicsMode::FilamentOpenGl) {
+	// Headless never presents to an SDL window (Filament already rendered offscreen).
+	// hide_window also skips present so surface/swap APIs cannot map a hidden window.
+	(void)pixels;
+	if (IsHeadless(config_.gfx_mode) || config_.hide_window) {
+		return;
+	}
+	if (config_.gfx_mode != GraphicsMode::FilamentVulkan && config_.gfx_mode != GraphicsMode::FilamentOpenGl) {
 		SDL_GL_SwapWindow(sdl_window_);
 	}
 }
@@ -312,6 +298,11 @@ void Window::Present(std::span<const std::byte> pixels)
 GraphicsMode Window::GetGraphicsMode() const
 {
 	return config_.gfx_mode;
+}
+
+bool Window::IsSdlHidden() const
+{
+	return sdl_window_ != nullptr && (SDL_GetWindowFlags(sdl_window_) & SDL_WINDOW_HIDDEN) != 0;
 }
 
 } // namespace mujoco::studio

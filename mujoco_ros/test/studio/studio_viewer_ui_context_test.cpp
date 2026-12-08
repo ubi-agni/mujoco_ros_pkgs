@@ -83,6 +83,7 @@ struct AppTestPeer
 	{
 		app.step_control_.SetPauseState(mujoco::studio::StepControl::PauseState::kNormalPaused);
 	}
+	static bool SdlWindowHidden(App &app) { return app.window_ && app.window_->IsSdlHidden(); }
 };
 
 } // namespace mujoco::studio
@@ -210,12 +211,12 @@ struct Harness
 		config.viewer_role = [this] { return ViewerRoleStatus{ .active = native_allowed.load(), .slot_vacant = false }; };
 		config.reload_world_available = [this] { return reload_world_available.load(); };
 		config.reload_world           = [this](std::function<void(std::string)> report_error) {
-      ++reload_world_calls;
-      if (!reload_world_error.empty()) {
-         report_error(reload_world_error);
-      }
+         ++reload_world_calls;
+         if (!reload_world_error.empty()) {
+            report_error(reload_world_error);
+         }
 		};
-		app                           = std::make_unique<App>(std::move(config));
+		app = std::make_unique<App>(std::move(config));
 		app->LoadModelFromFile(TEST_MODEL_FILE);
 		if (app->load_failed()) {
 			throw std::runtime_error("test model failed to load: " + app->load_error());
@@ -647,6 +648,28 @@ TEST(StudioViewerUiContext, WebCameraResetsWhereNativeDoes)
 		EXPECT_NE(h.web.camera->lookat[0], 12.5) << "a model load resets the camera";
 		EXPECT_EQ(h.web.perturb->select, 0);
 	});
+}
+
+TEST(StudioViewerUiContext, HeadlessWindowStaysHiddenAfterPresent)
+{
+	Harness h;
+	h.native_allowed = true;
+	mujoco::studio::RegisterProviders();
+	App::Config config;
+	config.width    = 640;
+	config.height   = 480;
+	config.ini_path = h.ini.string();
+	config.gfx_mode = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+	// Headless must stay hidden even when hide_window is left false (B: headless ⇒ no UI).
+	config.hide_window = false;
+	config.may_mutate  = [&] { return h.native_allowed.load(); };
+	config.viewer_role = [&] { return ViewerRoleStatus{ .active = h.native_allowed.load(), .slot_vacant = false }; };
+	h.app              = std::make_unique<App>(std::move(config));
+	h.app->LoadModelFromFile(TEST_MODEL_FILE);
+	ASSERT_FALSE(h.app->load_failed()) << h.app->load_error();
+	EXPECT_TRUE(AppTestPeer::SdlWindowHidden(*h.app)) << "headless create must set SDL_WINDOW_HIDDEN";
+	h.NativeFrames(3);
+	EXPECT_TRUE(AppTestPeer::SdlWindowHidden(*h.app)) << "Present must not map a headless window";
 }
 
 TEST(StudioViewerUiContext, PassiveNativeIgnoresWindowClose)

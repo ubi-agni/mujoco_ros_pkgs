@@ -114,6 +114,9 @@ public:
 	// Returns the handle to the underlying native window.
 	void *GetNativeWindowHandle() { return native_window_; }
 
+	// True when the SDL window carries SDL_WINDOW_HIDDEN (headless or hide_window).
+	bool IsSdlHidden() const;
+
 private:
 	void InitOffscreenEglContext();
 

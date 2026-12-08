@@ -49,10 +49,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 
 	mujoco::studio::RegisterProviders();
 
-	auto gfx_mode = GraphicsModeFromString(config.gfx_mode, GraphicsMode::FilamentOpenGl);
-	// Offscreen rendering can still present frames to a visible SDL window. Compute hide_window before any
-	// Wayland/:20 auto-offscreen fallback so that fallback keeps the window visible (hide_window=false).
-	const bool hide_window      = IsHeadless(gfx_mode);
+	auto gfx_mode               = GraphicsModeFromString(config.gfx_mode, GraphicsMode::FilamentOpenGl);
 	bool fallback               = false;
 	const char *display         = std::getenv("DISPLAY");
 	const char *session_type    = std::getenv("XDG_SESSION_TYPE");
@@ -66,6 +63,8 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 		          "Restart with a different graphics mode, or login using X11.",
 		          config.gfx_mode.c_str());
 	}
+	// Headless never shows a UI (including auto-fallback). hide_window follows the final gfx mode.
+	const bool hide_window = IsHeadless(gfx_mode);
 	if (config.log_debug) {
 		config.log_debug("Studio launch: gfx_mode=" + std::string(GraphicsModeToString(gfx_mode)) +
 		                 ", hide_window=" + (hide_window ? "true" : "false") + (fallback ? " (auto offscreen)" : ""));
