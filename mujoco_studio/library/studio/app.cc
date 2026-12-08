@@ -1541,6 +1541,9 @@ void App::ProcessPendingLoads()
 	// Allow plugins to edit the spec as well.
 	ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
 		if (plugin->pre_compile) {
+			if (plugin->wants_spec && plugin->wants_spec(plugin)) {
+				EnsureLiveSpec();
+			}
 			if (plugin->pre_compile(plugin, spec(), model(), data(), &camera_)) {
 				if (BuildModel(RecompileModel{}) && plugin->post_compile) {
 					plugin->post_compile(plugin, spec(), model(), data());

@@ -108,8 +108,21 @@ public:
 		Seed(3.0 * mju_sqrt(model->stat.extent * g), &speed_, &speed_seed_);
 	}
 
+	// A pending Launch needs the model's spec; the host attaches it first when it can.
+	bool WantsSpec() const { return active_; }
+
 	bool UpdateSpecPreCompile(mjSpec *spec, const mjModel *model, const mjData *data, const mjvCamera *camera)
 	{
+		// The host found no spec to attach (e.g. a hand-loaded .mjb); every mjs_* call below would dereference null.
+		if (!spec) {
+			objects_.clear(); // their bodies belong to a model that is gone
+			if (active_) {
+				active_ = false;
+				mju_warning("ObjectLauncher: Launch ignored, this model has no mjSpec (loaded from a compiled model)");
+			}
+			return false;
+		}
+
 		// Objects live on [creation_time, expiration]: drop them when the lifetime
 		// elapses, or when the sim rewinds before launch (so a reset clears them).
 		auto it = std::remove_if(objects_.begin(), objects_.end(), [&](const ObjectInfo &o) {
@@ -285,6 +298,9 @@ mjPLUGIN_LIB_INIT(object_launcher)
 	mujoco::studio::SpecEditorPlugin spec_editor;
 	spec_editor.data        = &plugin;
 	spec_editor.name        = mujoco::studio::kObjectLauncherName;
+	spec_editor.wants_spec  = [](mujoco::studio::SpecEditorPlugin *self) {
+		return static_cast<mujoco::studio::ObjectLauncher *>(self->data)->WantsSpec();
+	};
 	spec_editor.pre_compile = [](mujoco::studio::SpecEditorPlugin *self, mjSpec *spec, const mjModel *model,
 	                             const mjData *data, const mjvCamera *camera) {
 		auto *plugin = static_cast<mujoco::studio::ObjectLauncher *>(self->data);

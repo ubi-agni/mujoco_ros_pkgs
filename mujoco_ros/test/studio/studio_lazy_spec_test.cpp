@@ -19,6 +19,7 @@
 #include <studio/launcher.h>
 #include <studio/sim/model_holder.h>
 #include <studio/sim/step_control.h>
+#include <studio/ux/plugin.h>
 #include <studio/ux/viewer_role.h>
 
 #include <unistd.h>
@@ -27,6 +28,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -481,6 +483,69 @@ TEST_F(LazySpec, SpecEditorPaintAttachesTheSameSpec)
 	Frames(2);
 	EXPECT_EQ(AppTestPeer::Spec(*app_), attached) << "SpecExplorer and SpecEditor share one spec";
 	EXPECT_EQ(host_spec_requests_, 1);
+}
+
+// Opens the ObjectLauncher window and fires its Enter binding, the way a Launch press arms the plugin.
+void PressObjectLauncherLaunch()
+{
+	bool armed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
+}
+
+void CloseObjectLauncher()
+{
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
+}
+
+// Launch on a description-bundle (.mjb) model attaches the spec by itself: no spec panel was ever opened.
+TEST_F(LazySpec, ObjectLauncherLaunchAttachesSpecAndAddsProjectile)
+{
+	ASSERT_EQ(AppTestPeer::Spec(*app_), nullptr);
+	ASSERT_EQ(host_spec_requests_, 0);
+	const int nbody_before = model()->nbody;
+
+	PressObjectLauncherLaunch();
+	Frames(3);
+	CloseObjectLauncher();
+
+	EXPECT_EQ(host_spec_requests_, 1) << "Launch asked the host for the spec";
+	EXPECT_NE(AppTestPeer::Spec(*app_), nullptr);
+	EXPECT_TRUE(app_->load_error().empty()) << app_->load_error();
+	EXPECT_EQ(model()->nbody, nbody_before + 1) << "the projectile was compiled in";
+	EXPECT_GE(mj_name2id(model(), mjOBJ_BODY, "projectile0"), 0);
+}
+
+// When the host cannot rebuild the spec, Launch is refused loudly and the process survives.
+TEST_F(LazySpec, ObjectLauncherLaunchRefusedWhenSpecUnavailable)
+{
+	WriteWorld(World(kCrate)); // the compose inputs no longer match the live model
+	const int nbody_before = model()->nbody;
+
+	PressObjectLauncherLaunch();
+	Frames(3);
+	CloseObjectLauncher();
+
+	EXPECT_EQ(AppTestPeer::Spec(*app_), nullptr);
+	EXPECT_FALSE(app_->load_error().empty()) << "the failed attach is shown";
+	EXPECT_EQ(model()->nbody, nbody_before) << "no projectile without a spec";
 }
 
 TEST_F(LazySpec, EnsureLiveSpecHashMismatchFailsLoud)

@@ -16,14 +16,17 @@
 #include <studio/io/resources.h>
 #include <studio/launcher.h>
 #include <studio/sim/step_control.h>
+#include <studio/ux/plugin.h>
 #include <studio/ux/spec_editor.h>
 #include <studio/ux/viewer_role.h>
 
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -39,6 +42,7 @@ struct AppTestPeer
 {
 	static SpecEditor &Editor(App &app) { return app.spec_editor_; }
 	static void Pause(App &app) { app.step_control_.SetPauseState(StepControl::PauseState::kNormalPaused); }
+	static bool HasSpec(App &app) { return app.has_spec(); }
 	static mjModel *Model(App &app) { return app.model(); }
 	static mjData *Data(App &app) { return app.data(); }
 	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
@@ -341,6 +345,86 @@ TEST_F(SpecEditorCompile, SpecEditorCompileRebindsPluginsOnce)
 	Frames(3);
 	EXPECT_EQ(plugin_loads.load() - loads_before, 1) << "After rebinds once; DoUpdate does not rebind again";
 	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+}
+
+// ObjectLauncher edits the Spec from its pre_compile hook. A model loaded from a compiled .mjb has no mjSpec, so
+// Launch there must be refused without taking the process down.
+TEST_F(SpecEditorCompile, ObjectLauncherLaunchDoesNotAbort)
+{
+	{
+		std::array<char, 1000> error{};
+		mjSpec *spec = mj_parseXMLString(kArmXml, nullptr, error.data(), error.size());
+		ASSERT_NE(spec, nullptr) << error.data();
+		mjModel *compiled = mj_compile(spec, nullptr);
+		ASSERT_NE(compiled, nullptr) << mjs_getError(spec);
+		mj_saveModel(compiled, (dir_ / "arm.mjb").string().c_str(), nullptr, 0);
+		mj_deleteModel(compiled);
+		mj_deleteSpec(spec);
+	}
+	app_->LoadModelFromFile((dir_ / "arm.mjb").string());
+	Frames(3);
+	ASSERT_FALSE(app_->load_failed()) << app_->load_error();
+	ASSERT_FALSE(AppTestPeer::HasSpec(*app_)) << "a compiled .mjb carries no mjSpec";
+	const int nbody_before = model()->nbody;
+
+	bool armed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
+
+	Frames(3);
+	EXPECT_EQ(model()->nbody, nbody_before) << "no projectile without a Spec";
+
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
+}
+
+// With a live Spec the same Launch compiles a projectile in through the shared recompile seam.
+TEST_F(SpecEditorCompile, ObjectLauncherLaunchAddsProjectile)
+{
+	const int nbody_before = model()->nbody;
+	bool armed             = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
+
+	Frames(3);
+	EXPECT_TRUE(app_->load_error().empty()) << app_->load_error();
+	EXPECT_EQ(model()->nbody, nbody_before + 1) << "the projectile was compiled in";
+	EXPECT_GE(mj_name2id(model(), mjOBJ_BODY, "projectile0"), 0);
+
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
 }
 
 } // namespace

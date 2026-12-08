@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): ModelPlugin post_reset callback; SpecEditorPlugin take_model_swap, take_spec_swap.
+// Changed by us (David P. Leins): ModelPlugin post_reset callback; SpecEditorPlugin take_model_swap, take_spec_swap,
+// wants_spec.
 
 #ifndef MUJOCO_STUDIO_UX_PLUGIN_H_
 #define MUJOCO_STUDIO_UX_PLUGIN_H_
@@ -153,6 +154,12 @@ struct SpecEditorPlugin final
 
 	// Callback that is called after the spec has been recompiled.
 	PostCompileFn post_compile = nullptr;
+
+	// Polled before `pre_compile`. Returning true asks the host to attach the model's spec first if it has none (a
+	// model loaded from a compiled .mjb), so a plugin pays the spec rebuild only when it is about to edit it. When
+	// the host cannot provide one, `pre_compile` still runs and receives a null spec.
+	using WantsSpecFn      = bool (*)(SpecEditorPlugin *self);
+	WantsSpecFn wants_spec = nullptr;
 
 	// Called with the SpecEditor's active spec right before the SpecEditor window's Compile. Throwing aborts the
 	// compile and keeps the prior model.
