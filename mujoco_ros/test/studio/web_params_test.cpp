@@ -1,8 +1,11 @@
 // Checks how the server parameters turn into WebViewerOptions: through the real ROS parameter reader of the flavor
 // being built. Parameter values here are test input; nothing is asserted against the shipped defaults except that
-// the listener is off, and that enabling it alone listens on loopback only.
+// the listener is off, that enabling it alone listens on loopback only, and that Web Active is allowed unless opted
+// out.
 
 #include "web_viewer_params.hpp"
+
+#include <mujoco_ros/studio/viewer_registry.hpp>
 
 #include <gtest/gtest.h>
 
@@ -46,7 +49,7 @@ public:
 	static void TearDownTestSuite() { ros::shutdown(); }
 	void TearDown() override { ros::NodeHandle("~").deleteParam("web_viewer"); }
 
-	static WebViewerOptions Read(std::initializer_list<Param> params)
+	static ros::NodeHandle Configure(std::initializer_list<Param> params)
 	{
 		ros::NodeHandle nh("~");
 		// Parameters outlive a call, so each read starts from a clean server.
@@ -54,21 +57,44 @@ public:
 		for (const auto &[key, value] : params) {
 			std::visit([&](const auto &v) { nh.setParam("web_viewer/" + key, v); }, value);
 		}
-		return mujoco_ros::studio::ReadWebViewerOptions(nh);
+		return nh;
+	}
+	static WebViewerOptions Read(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadWebViewerOptions(Configure(params));
+	}
+	static bool ReadAllowActive(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadAllowWebActive(Configure(params));
+	}
+	static mujoco_ros::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadStudioServerOptions(Configure(params), "");
 	}
 #else
 	static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
 	static void TearDownTestSuite() { rclcpp::shutdown(); }
 
-	static WebViewerOptions Read(std::initializer_list<Param> params)
+	static rclcpp::Node::SharedPtr Configure(std::initializer_list<Param> params)
 	{
 		rclcpp::NodeOptions node_options;
 		node_options.automatically_declare_parameters_from_overrides(true);
 		for (const auto &[key, value] : params) {
 			std::visit([&](const auto &v) { node_options.append_parameter_override("web_viewer." + key, v); }, value);
 		}
-		rclcpp::Node node("web_params_test", node_options);
-		return mujoco_ros::studio::ReadWebViewerOptions(node);
+		return std::make_shared<rclcpp::Node>("web_params_test", node_options);
+	}
+	static WebViewerOptions Read(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadWebViewerOptions(*Configure(params));
+	}
+	static bool ReadAllowActive(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadAllowWebActive(*Configure(params));
+	}
+	static mujoco_ros::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
+	{
+		return mujoco_ros::studio::ReadStudioServerOptions(*Configure(params), "");
 	}
 #endif
 };
@@ -140,6 +166,44 @@ TEST_F(WebParams, PortOutOfRangeThrows)
 {
 	EXPECT_THROW(Read({ { "port", -1 } }), std::runtime_error);
 	EXPECT_THROW(Read({ { "port", 65536 } }), std::runtime_error);
+}
+
+// The opt-out key feeds ViewerRegistry: a Web viewer holds Active unless the key is false.
+TEST_F(WebParams, AllowWebActiveDefaultsOn)
+{
+	using namespace mujoco_ros::studio;
+	ViewerRegistry registry(ReadAllowActive({}));
+	EXPECT_EQ(registry.Register(1, ViewerKind::Web), ViewerRole::Active);
+}
+
+TEST_F(WebParams, AllowWebActiveOptOutKeepsWebPassive)
+{
+	using namespace mujoco_ros::studio;
+	ViewerRegistry registry(ReadAllowActive({ { "allow_active", false } }));
+	EXPECT_EQ(registry.Register(1, ViewerKind::Web), ViewerRole::Passive);
+	EXPECT_FALSE(registry.TryTakeControl(1));
+}
+
+// The whole production path: parameters -> server params -> StudioServerOptions, which the host hands to the adapter's
+// ViewerRegistry. A dropped assignment would leave Web Active allowed, so the opt-out is pinned end to end.
+TEST_F(WebParams, ServerOptionsAllowWebActiveByDefault)
+{
+	EXPECT_TRUE(ReadServerOptions({}).allow_web_active);
+}
+
+TEST_F(WebParams, ServerOptionsOptOutKeepsWebPassive)
+{
+	const auto options = ReadServerOptions({ { "enable", true }, { "allow_active", false } });
+	EXPECT_FALSE(options.allow_web_active);
+	ASSERT_TRUE(options.web_viewer.has_value());
+	EXPECT_TRUE(options.web_viewer->enable);
+	mujoco_ros::studio::ViewerRegistry registry(options.allow_web_active);
+	EXPECT_EQ(registry.Register(1, mujoco_ros::studio::ViewerKind::Web), mujoco_ros::studio::ViewerRole::Passive);
+}
+
+TEST_F(WebParams, AllowWebActiveWrongTypeThrows)
+{
+	EXPECT_THROW(ReadAllowActive({ { "allow_active", std::string("no") } }), WrongTypeError);
 }
 
 std::string LocalHostname()

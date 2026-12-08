@@ -110,7 +110,10 @@ Optional browser viewer
 Install ``mujoco-studio==4.0.1`` and ``mujoco-studio-wasm==4.0.1``, then launch
 with ``web_viewer:=true``. Open the address from the ``Web viewer ready`` log
 line. Pass ``web_viewer_port:=<port>`` to pick the port (``0`` chooses a free
-one). Browsers stay Passive in this release. Full steps:
+one). A browser can take control of the simulation; pass
+``web_viewer_allow_active:=false`` to keep browsers view-only, and keep the
+default loopback bind unless you trust everyone who can reach the port. Full
+steps:
 :doc:`/ros_api/mujoco_server_options/mujoco_server_options`.
 
 .. warning::

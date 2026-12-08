@@ -75,6 +75,7 @@ struct ServerParams
 	std::string modelfile;
 	std::map<std::string, std::string> bundle;
 	web::WebViewerOptions web_viewer;
+	bool allow_web_active = true;
 	// Configured features the Studio host cannot honor yet.
 	bool has_initial_state = false;
 };
@@ -208,6 +209,7 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 	options.admin_hash            = admin_hash;
 	options.sim_time_rewind       = params.sim_time_rewind;
 	options.web_viewer            = params.web_viewer;
+	options.allow_web_active      = params.allow_web_active;
 	options.log_debug             = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
 	options.web_viewer->log_debug = options.log_debug;
 	return options;
@@ -348,6 +350,13 @@ web::WebViewerOptions ReadWebViewerOptions(const ros::NodeHandle &nh)
 	return web;
 }
 
+bool ReadAllowWebActive(const ros::NodeHandle &nh)
+{
+	bool allow = true;
+	ReadStrict(nh, "web_viewer/allow_active", allow);
+	return allow;
+}
+
 namespace {
 
 ServerParams ReadParams(const ros::NodeHandle &nh)
@@ -378,13 +387,19 @@ ServerParams ReadParams(const ros::NodeHandle &nh)
 			p.bundle[canonical] = value;
 		}
 	}
-	p.web_viewer = ReadWebViewerOptions(nh);
+	p.web_viewer       = ReadWebViewerOptions(nh);
+	p.allow_web_active = ReadAllowWebActive(nh);
 	p.has_initial_state =
 	    nh.hasParam("initial_joint_positions/joint_map") || nh.hasParam("initial_joint_velocities/joint_map");
 	return p;
 }
 
 } // namespace
+
+StudioServerOptions ReadStudioServerOptions(const ros::NodeHandle &nh, const std::string &admin_hash)
+{
+	return ToServerOptions(ReadParams(nh), admin_hash);
+}
 
 int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const RosStudioEmbedding *embedding)
 {
@@ -496,6 +511,13 @@ web::WebViewerOptions ReadWebViewerOptions(const rclcpp::Node &node)
 	return web;
 }
 
+bool ReadAllowWebActive(const rclcpp::Node &node)
+{
+	bool allow = true;
+	ReadParam(node, "web_viewer.allow_active", allow);
+	return allow;
+}
+
 namespace {
 
 ServerParams ReadParams(const rclcpp::Node &node)
@@ -525,11 +547,17 @@ ServerParams ReadParams(const rclcpp::Node &node)
 		}
 	}
 	p.web_viewer        = ReadWebViewerOptions(node);
+	p.allow_web_active  = ReadAllowWebActive(node);
 	p.has_initial_state = !node.list_parameters({ "initial_joint_states", "initial_joint_velocities" }, 0).names.empty();
 	return p;
 }
 
 } // namespace
+
+StudioServerOptions ReadStudioServerOptions(const rclcpp::Node &node, const std::string &admin_hash)
+{
+	return ToServerOptions(ReadParams(node), admin_hash);
+}
 
 int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_ptr<rclcpp::Executor> &executor,
                        const std::string &admin_hash, const RosStudioEmbedding *embedding)

@@ -1499,8 +1499,9 @@ void WebViewerListener::Start()
 	}
 	if (!address.is_loopback()) {
 		LogWarning("the web viewer listens on the non-loopback address " + core.options.bind_address +
-		           ". It has no authentication: anyone who can reach the port can watch, and the UI holder can pause, "
-		           "resume and set the speed of the simulation.");
+		           ". It has no authentication: anyone who can reach the port can watch and, unless "
+		           "web_viewer.allow_active is false, take control of the simulation: edit the model, load files, "
+		           "change settings and quit the server.");
 	}
 	const tcp::endpoint endpoint(address, static_cast<unsigned short>(core.options.port));
 	core.acceptor.open(endpoint.protocol(), ec);

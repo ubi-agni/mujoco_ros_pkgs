@@ -37,6 +37,7 @@
 
   <arg name="web_viewer"           default="false" doc="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer/*)." />
   <arg name="web_viewer_port"      default=""      doc="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
+  <arg name="web_viewer_allow_active" default="true" doc="Whether a browser UI may take control of the simulation. Set false to keep every browser view-only." />
 
   <arg name="use_sim_time" />
 
@@ -70,6 +71,7 @@
     <param name="realtime"             value="$(arg realtime)" />
     <param name="num_mj_threads"       value="$(arg mujoco_threads)" />
     <param name="web_viewer/enable"    value="$(arg web_viewer)" />
+    <param name="web_viewer/allow_active" value="$(arg web_viewer_allow_active)" />
     <param if="$(eval arg('web_viewer_port') != '')" name="web_viewer/port" value="$(arg web_viewer_port)" type="int" />
     <param if="$(eval arg('urdf_source') != '')" name="urdf/source" value="$(arg urdf_source)" />
     <param if="$(eval arg('urdf_path') != '')" name="urdf/path" value="$(arg urdf_path)" />

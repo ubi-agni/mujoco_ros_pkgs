@@ -38,6 +38,7 @@
 
   <arg name="web_viewer"           default="false" description="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer.*)." />
   <arg name="web_viewer_port"      default=""      description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
+  <arg name="web_viewer_allow_active" default="true" description="Whether a browser UI may take control of the simulation. Set false to keep every browser view-only." />
 
   <arg name="use_sim_time" />
 
@@ -80,6 +81,7 @@
       <param name="realtime"             value="$(var realtime)" />
       <param name="num_mj_threads"       value="$(var mujoco_threads)" />
       <param name="web_viewer.enable"    value="$(var web_viewer)" />
+      <param name="web_viewer.allow_active" value="$(var web_viewer_allow_active)" />
       <!-- Empty strings treated as unset by parameter_interface (ROS 2 param has no if=). -->
       <param name="urdf.source"          value="$(var urdf_source)" />
       <param name="urdf.path"            value="$(var urdf_path)" />
@@ -110,6 +112,7 @@
       <param name="realtime"             value="$(var realtime)" />
       <param name="num_mj_threads"       value="$(var mujoco_threads)" />
       <param name="web_viewer.enable"    value="$(var web_viewer)" />
+      <param name="web_viewer.allow_active" value="$(var web_viewer_allow_active)" />
       <param name="web_viewer.port"      value="$(var web_viewer_port)" type="int" />
       <!-- Empty strings treated as unset by parameter_interface (ROS 2 param has no if=). -->
       <param name="urdf.source"          value="$(var urdf_source)" />

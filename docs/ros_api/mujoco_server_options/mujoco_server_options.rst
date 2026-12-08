@@ -189,8 +189,8 @@ Web Viewer
 The server can serve the stock MuJoCo Studio browser client from inside the
 Studio host. It is off by default: a disabled listener binds no port and runs
 no probe. It is configured with private parameters of the server node, read
-once at startup. The launch files expose the two you need most as launch
-arguments, ``web_viewer`` and ``web_viewer_port``.
+once at startup. The launch files expose the ones you need most as launch
+arguments: ``web_viewer``, ``web_viewer_port`` and ``web_viewer_allow_active``.
 
 ``web_viewer/enable`` (ROS 2: ``web_viewer.enable``)
   Starts the listener when ``true``. Defaults to ``false``.
@@ -198,7 +198,8 @@ arguments, ``web_viewer`` and ``web_viewer_port``.
 ``web_viewer/bind_address`` (ROS 2: ``web_viewer.bind_address``)
   IPv4 or IPv6 address to listen on. Defaults to ``127.0.0.1`` (loopback only).
   A non-loopback address logs a warning, because the viewer has no
-  authentication.
+  authentication and any browser that can reach it may take control of the
+  simulation (see :ref:`web-viewer-network-exposure`).
 
 ``web_viewer/port`` (ROS 2: ``web_viewer.port``)
   TCP port in ``[0, 65535]``. Defaults to ``8080``. ``0`` picks a free port.
@@ -206,6 +207,12 @@ arguments, ``web_viewer`` and ``web_viewer_port``.
   ``Web viewer ready: open http://127.0.0.1:8080/ in a browser to watch the simulation``.
   A wildcard bind address (``0.0.0.0`` or ``::``) cannot be opened as such, so
   the logged address uses the hostname of the machine instead.
+
+``web_viewer/allow_active`` (ROS 2: ``web_viewer.allow_active``)
+  Whether a browser may take control of the simulation, that is, become the
+  **Active** viewer. Defaults to ``true``. Set it to ``false`` (launch argument
+  ``web_viewer_allow_active:=false``) to keep every browser view-only for pause,
+  resume and speed. A value that is not a bool stops the server at startup.
 
 ``web_viewer/dist_dir`` (ROS 2: ``web_viewer.dist_dir``)
   Directory with the browser client (``index.html``, ``web_client.wasm``),
@@ -267,25 +274,40 @@ server with that error. Building the server needs Boost (Beast) and zlib.
 What a browser can do
 ^^^^^^^^^^^^^^^^^^^^^
 
-Browsers are always **Passive** viewers. They never take the Active role, and
-the Active slot of the native viewer is unaffected.
+Every browser is a viewer with a role, **Active** or **Passive**, held by at most
+one viewer at a time. By default a browser may become Active. With
+``web_viewer_allow_active:=false`` every browser stays Passive.
 
-* Every browser sees the simulation. Up to eight browsers can watch next to
-  the one that holds the UI.
+* Every browser sees the simulation and has its own free camera. Up to eight
+  browsers can watch next to the one that holds the UI.
 * One browser holds the UI slot and sees Studio's UI. Other browsers view only.
-  When the holder leaves, the slot is vacant. A viewing browser can then
-  request it with the **Request control** button, which is granted only while
-  the slot is vacant. **Steal control** does nothing: the server ignores it.
-  The **Take control** button in the holder's UI is always rejected, because
-  browsers are Passive and never become Active.
-* The UI holder can pause, resume and change the speed, and use its own camera
-  and display settings.
-* Passive viewers (the native window too) can no longer unload the model,
-  change the thread count, write the keyframe index, open file dialogs, save
-  the Studio config, or single-step while paused. Quit is host-only: a browser
-  never quits the server.
-* The browser UI hides the SpecEditor, GuiPlugin windows, file dialogs,
-  picture-in-picture, screenshot and print, and the graphics mode menu.
+  When the holder leaves, the slot is vacant, and a viewing browser can request
+  it with the **Request control** button.
+* **Who becomes Active.** On a server with no visible native window (headless,
+  or a hidden window), the first browser that gets the UI slot becomes Active
+  by itself. While a visible native window is open, it is the Active viewer and
+  browsers start Passive. A vacant Active slot is only filled when a viewer asks
+  for it with **Take control**; nobody is promoted when the Active viewer
+  leaves.
+* **Taking control from another viewer.** There is no control queue. The native
+  window can take control from an Active browser. A browser can take control
+  from another Active browser. A browser cannot take control from the native
+  window: the request is ignored. The viewer that lost control stays connected
+  as Passive and keeps the UI slot if it had one.
+* A Passive UI holder can pause, resume and change the speed, and use its own
+  camera and display settings. Passive viewers (the native window too) can not
+  unload the model, change the thread count, write the keyframe index, open file
+  dialogs, save the Studio config, or single-step while paused.
+* An Active browser UI also shows the SpecEditor, the GuiPlugin windows (such as
+  the Filament editor and the object launcher), and the Plugins menu. It can
+  change the thread count, write the keyframe index, unload the model, and quit
+  the server. A browser that loses control loses these at once.
+* Dragging a body with the mouse to push it (perturb) is not available in the
+  browser. Use the native window for that.
+* A browser never gets the picture-in-picture window, the graphics mode menu,
+  host file dialogs, or the host's Studio config files (save, reset and the
+  automatic save). Its display preferences stay in the browser. **Save
+  Screenshot** is taken by the browser from the view it draws.
 * Only the Active UI holder can drop files on the page. The drop follows the
   stock viewer's rules: it picks the root model among ``.xml``, ``.urdf``,
   ``.mjb``, ``.mjz`` and ``.zip`` files, and the server loads it as a hand-load.
@@ -309,11 +331,19 @@ the Active slot of the native viewer is unaffected.
   description-bundle parameters (``urdf_source:=topic``) and the Control API
   *Reload world* for that.
 
+.. _web-viewer-network-exposure:
+
 Network exposure
 ^^^^^^^^^^^^^^^^
 
-The listener has no authentication. Keep it on loopback and reach it with an
-SSH tunnel:
+The listener has no authentication, no token and no allow-list. Whoever can
+reach the port can watch the simulation and, unless you set
+``web_viewer_allow_active:=false``, can take control of it: edit the model,
+send files that the server loads, change simulation settings and quit the
+server. Treat network access to the port as trust in that person. The
+default bind address is loopback (``127.0.0.1``), which only local processes can
+reach. Binding a non-loopback address is your responsibility and logs a
+warning. Keep it on loopback and reach it with an SSH tunnel:
 
 .. code-block:: bash
 

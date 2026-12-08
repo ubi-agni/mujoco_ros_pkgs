@@ -48,6 +48,7 @@ def _launch_setup(context, *args, **kwargs):
         'num_mj_threads': LaunchConfiguration('mujoco_threads'),
         'log_level': log_level,
         'web_viewer.enable': LaunchConfiguration('web_viewer'),
+        'web_viewer.allow_active': LaunchConfiguration('web_viewer_allow_active'),
     }
     web_viewer_port = LaunchConfiguration('web_viewer_port').perform(context)
     if web_viewer_port:
@@ -285,6 +286,12 @@ def generate_launch_description():
                 'web_viewer_port',
                 default_value='',
                 description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port.",
+            ),
+            DeclareLaunchArgument(
+                'web_viewer_allow_active',
+                default_value='true',
+                description='Whether a browser UI may take control of the simulation. '
+                'Set false to keep every browser view-only.',
             ),
             DeclareLaunchArgument('use_sim_time'),
             SetEnvironmentVariable(
