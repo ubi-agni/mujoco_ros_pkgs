@@ -249,8 +249,7 @@ void RegisterBasename(std::map<std::string, std::string> &basename_to_dir, const
 
 // A multi-color GLB becomes one <visual> per color part (MuJoCo meshes carry one color per geom).
 // Part 0 reuses the original <visual>; the others are clones inserted right after it.
-void EmitUntexturedGlbParts(tinyxml2::XMLElement *mesh_element, const std::filesystem::path &glb_abs,
-                            const GlbVisualExtractResult &extracted,
+void EmitUntexturedGlbParts(tinyxml2::XMLElement *mesh_element, const GlbVisualExtractResult &extracted,
                             std::map<std::string, std::string> &basename_to_dir,
                             std::vector<GlbVisualBinding> &glb_visual_bindings)
 {
@@ -274,9 +273,12 @@ void EmitUntexturedGlbParts(tinyxml2::XMLElement *mesh_element, const std::files
 
 		GlbVisualBinding binding;
 		binding.mesh_basename = base;
-		binding.material_name = "glb_mat_" + glb_abs.stem().string() + "_p" + std::to_string(i);
+		// Part OBJ basenames are unique (path/content hash + part index), so same-stem GLBs never share a name.
+		binding.material_name = "glb_mat_" + abs.stem().string();
 		binding.has_rgba      = part.has_rgba;
 		binding.rgba          = part.rgba;
+		binding.metallic      = part.metallic;
+		binding.roughness     = part.roughness;
 		glb_visual_bindings.push_back(std::move(binding));
 	}
 }
@@ -307,16 +309,14 @@ void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std:
 			if (context == MeshContext::Visual && IsGlbExtension(abs)) {
 				const std::filesystem::path glb_abs = abs;
 				const auto extracted                = ExtractGlbVisual(glb_abs);
-				const std::string material_name     = "glb_mat_" + glb_abs.stem().string();
 
 				if (extracted.kind == GlbVisualKind::TexturedObj) {
 					abs = extracted.obj_path;
 					PendingGlbBinding pending;
-					pending.binding.material_name = material_name;
-					pending.png_abs               = extracted.png_path;
-					pending_binding               = std::move(pending);
+					pending.png_abs = extracted.png_path;
+					pending_binding = std::move(pending);
 				} else if (extracted.kind == GlbVisualKind::UntexturedObj) {
-					EmitUntexturedGlbParts(child, glb_abs, extracted, basename_to_dir, glb_visual_bindings);
+					EmitUntexturedGlbParts(child, extracted, basename_to_dir, glb_visual_bindings);
 					continue;
 				} else {
 					abs = ResolveStlForGlb(glb_abs);
@@ -343,6 +343,8 @@ void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std:
 
 			if (pending_binding) {
 				pending_binding->binding.mesh_basename = base;
+				// Cached OBJ basename carries the path/content hash, so same-stem GLBs get distinct names.
+				pending_binding->binding.material_name = "glb_mat_" + abs.stem().string();
 				if (pending_binding->png_abs) {
 					const std::string png_base = pending_binding->png_abs->filename().string();
 					const std::string png_dir  = pending_binding->png_abs->parent_path().string() + "/";

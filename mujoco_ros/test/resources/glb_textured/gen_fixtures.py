@@ -129,7 +129,9 @@ def write_textured_tri(path: Path) -> None:
     write_glb(path, gltf, bin_data)
 
 
-def write_factor_only(path: Path) -> None:
+def write_factor_only(
+    path: Path, metallic: float | None = None, roughness: float | None = None
+) -> None:
     positions = pack_f32(TETRA_POSITIONS)
     indices = pack_u16(TETRA_INDICES)
     bin_data = positions + indices
@@ -150,6 +152,11 @@ def write_factor_only(path: Path) -> None:
             {
                 "pbrMetallicRoughness": {
                     "baseColorFactor": [0.2, 0.4, 0.6, 1.0],
+                    **(
+                        {}
+                        if metallic is None
+                        else {"metallicFactor": metallic, "roughnessFactor": roughness}
+                    ),
                 }
             }
         ],
@@ -267,6 +274,7 @@ def main() -> None:
     stems = ("textured_tri", "factor_only", "no_uv", "two_colors")
     write_textured_tri(OUT_DIR / "textured_tri.glb")
     write_factor_only(OUT_DIR / "factor_only.glb")
+    write_factor_only(OUT_DIR / "pbr_factors.glb", metallic=0.5, roughness=0.25)
     write_no_uv(OUT_DIR / "no_uv.glb")
     write_two_colors(OUT_DIR / "two_colors.glb")
     for stem in stems:

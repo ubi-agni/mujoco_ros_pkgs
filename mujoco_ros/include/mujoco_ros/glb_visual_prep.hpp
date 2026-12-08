@@ -49,6 +49,8 @@ struct GlbVisualBinding
 	std::string material_name; // unique material name for post-parse
 	bool has_rgba = false;
 	std::array<float, 4> rgba{ { 1.f, 1.f, 1.f, 1.f } };
+	float metallic  = -1.f; // glTF metallicFactor; < 0 = unset (renderer keeps its Phong path)
+	float roughness = -1.f; // glTF roughnessFactor; < 0 = unset
 };
 
 enum class GlbVisualKind
@@ -65,6 +67,8 @@ struct GlbVisualPart
 	std::filesystem::path obj_path;
 	bool has_rgba = false;
 	std::array<float, 4> rgba{ { 1.f, 1.f, 1.f, 1.f } };
+	float metallic  = -1.f; // glTF metallicFactor of the part's shared material; < 0 = unset
+	float roughness = -1.f; // glTF roughnessFactor; < 0 = unset
 };
 
 struct GlbVisualExtractResult

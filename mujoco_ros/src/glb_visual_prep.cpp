@@ -76,7 +76,7 @@ std::string CacheDirName(const std::filesystem::path &path)
 
 	// Salt bumps invalidate stale OBJ caches when extract rules change.
 	std::ostringstream key;
-	key << "uv_vflip1_untex_colorparts1" << '\0' << abs.string() << '\0' << size << '\0' << HashFileContents(path);
+	key << "uv_vflip1_untex_colorparts2_pbr" << '\0' << abs.string() << '\0' << size << '\0' << HashFileContents(path);
 	const auto digest = std::hash<std::string>{}(key.str());
 
 	std::ostringstream hex;
@@ -293,20 +293,43 @@ std::array<float, 4> PrimitiveBaseColor(const cgltf_primitive &prim)
 	return c;
 }
 
-// 8-bit quantization: materials that differ below display precision share one part.
-uint32_t QuantizeRgba(const std::array<float, 4> &c)
+// Negative = no material on the primitive: left unset so the renderer keeps its non-PBR default.
+struct PbrFactors
 {
-	uint32_t key = 0;
-	for (float v : c) {
-		const float clamped = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
-		key                 = (key << 8) | static_cast<uint32_t>(std::lround(clamped * 255.f));
+	float metallic  = -1.f;
+	float roughness = -1.f;
+};
+
+PbrFactors PrimitivePbrFactors(const cgltf_primitive &prim)
+{
+	PbrFactors f;
+	if (prim.material && prim.material->has_pbr_metallic_roughness) {
+		f.metallic  = prim.material->pbr_metallic_roughness.metallic_factor;
+		f.roughness = prim.material->pbr_metallic_roughness.roughness_factor;
 	}
-	return key;
+	return f;
+}
+
+// 8-bit quantization: materials that differ below display precision share one part.
+uint64_t QuantizeMaterial(const std::array<float, 4> &c, const PbrFactors &pbr)
+{
+	uint64_t key         = 0;
+	const auto quantize8 = [](float v) {
+		const float clamped = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+		return static_cast<uint64_t>(std::lround(clamped * 255.f));
+	};
+	// Unset (no material) gets its own code 256 so it never merges with an explicit 0.
+	const auto quantize_factor = [&](float v) { return v < 0.f ? uint64_t{ 256 } : quantize8(v); };
+	for (float v : c)
+		key = (key << 8) | quantize8(v);
+	key = (key << 9) | quantize_factor(pbr.metallic);
+	return (key << 9) | quantize_factor(pbr.roughness);
 }
 
 struct ColorGroup
 {
 	std::array<float, 4> rgba;
+	PbrFactors pbr;
 	std::vector<std::pair<const cgltf_primitive *, size_t>> members; // primitive, MeshInstance index
 };
 
@@ -314,7 +337,7 @@ struct ColorGroup
 std::vector<ColorGroup> GroupPrimitivesByColor(const std::vector<MeshInstance> &instances)
 {
 	std::vector<ColorGroup> groups;
-	std::vector<uint32_t> keys;
+	std::vector<uint64_t> keys;
 	for (size_t ii = 0; ii < instances.size(); ++ii) {
 		const cgltf_mesh &mesh = *instances[ii].mesh;
 		for (cgltf_size pi = 0; pi < mesh.primitives_count; ++pi) {
@@ -326,7 +349,8 @@ std::vector<ColorGroup> GroupPrimitivesByColor(const std::vector<MeshInstance> &
 			if (!FindAttribute(prim, cgltf_attribute_type_position))
 				continue;
 			const auto color   = PrimitiveBaseColor(prim);
-			const uint32_t key = QuantizeRgba(color);
+			const auto pbr     = PrimitivePbrFactors(prim);
+			const uint64_t key = QuantizeMaterial(color, pbr);
 			size_t group_index = keys.size();
 			for (size_t k = 0; k < keys.size(); ++k)
 				if (keys[k] == key) {
@@ -335,7 +359,7 @@ std::vector<ColorGroup> GroupPrimitivesByColor(const std::vector<MeshInstance> &
 				}
 			if (group_index == keys.size()) {
 				keys.push_back(key);
-				groups.push_back({ color, {} });
+				groups.push_back({ color, pbr, {} });
 			}
 			groups[group_index].members.emplace_back(&prim, ii);
 		}
@@ -421,9 +445,11 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 		r.kind = GlbVisualKind::UntexturedObj;
 		for (size_t i = 0; i < groups.size(); ++i) {
 			GlbVisualPart part;
-			part.obj_path = part_path(i);
-			part.has_rgba = true;
-			part.rgba     = groups[i].rgba;
+			part.obj_path  = part_path(i);
+			part.has_rgba  = true;
+			part.rgba      = groups[i].rgba;
+			part.metallic  = groups[i].pbr.metallic;
+			part.roughness = groups[i].pbr.roughness;
 			r.parts.push_back(std::move(part));
 		}
 		r.obj_path = r.parts.front().obj_path;

@@ -36,6 +36,8 @@
 
 #include <gtest/gtest.h>
 #include <fstream>
+#include <functional>
+#include <sstream>
 #include <string>
 
 #include <mujoco_ros/glb_visual_prep.hpp>
@@ -76,6 +78,57 @@ TEST(GlbVisualPrep, FactorOnlyWritesUntexturedObjAndRgba)
 	EXPECT_NEAR(r.rgba[0], 0.2f, 1e-3);
 	EXPECT_NEAR(r.rgba[1], 0.4f, 1e-3);
 	EXPECT_NEAR(r.rgba[2], 0.6f, 1e-3);
+}
+
+TEST(GlbVisualPrep, MetallicRoughnessFactorsReachTheParts)
+{
+	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "pbr_factors.glb";
+	auto r   = mujoco_ros::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.parts.size(), 1u);
+	EXPECT_NEAR(r.parts[0].metallic, 0.5f, 1e-3);
+	EXPECT_NEAR(r.parts[0].roughness, 0.25f, 1e-3);
+}
+
+TEST(GlbVisualPrep, MateriallessPrimitiveLeavesPbrUnset)
+{
+	auto r = mujoco_ros::ExtractGlbVisual(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb");
+	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.parts.size(), 1u);
+	EXPECT_LT(r.parts[0].metallic, 0.f);
+	EXPECT_LT(r.parts[0].roughness, 0.f);
+}
+
+TEST(GlbVisualPrep, PrePbrCacheEntryIsNotReused)
+{
+	// A part cache written before metallic/roughness were extracted would be served without the
+	// factors. Rebuild the pre-PBR cache location and require extraction to ignore it.
+	auto tmp_dir = fs::temp_directory_path() / "glb_pre_pbr_cache";
+	fs::remove_all(tmp_dir);
+	fs::create_directories(tmp_dir);
+	auto glb = tmp_dir / "pbr_stale.glb";
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "pbr_factors.glb", glb);
+
+	std::ifstream in(glb, std::ios::binary);
+	std::stringstream bytes;
+	bytes << in.rdbuf();
+	std::ostringstream legacy_key;
+	legacy_key << "uv_vflip1_untex_colorparts1" << '\0' << fs::absolute(glb).string() << '\0' << fs::file_size(glb)
+	           << '\0' << std::hash<std::string>{}(bytes.str());
+	std::ostringstream legacy_hex;
+	legacy_hex << std::hex << std::hash<std::string>{}(legacy_key.str());
+
+	const fs::path legacy_dir = fs::path("/tmp/mujoco_ros_glb_cache") / legacy_hex.str();
+	fs::create_directories(legacy_dir);
+	const fs::path legacy_part = legacy_dir / ("pbr_stale_" + legacy_hex.str() + "_p0.obj");
+	std::ofstream(legacy_part) << "v 0 0 0\n";
+
+	auto r = mujoco_ros::ExtractGlbVisual(glb);
+	fs::remove_all(legacy_dir);
+	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.parts.size(), 1u);
+	EXPECT_NE(r.parts[0].obj_path, legacy_part);
+	EXPECT_NEAR(r.parts[0].metallic, 0.5f, 1e-3);
 }
 
 TEST(GlbVisualPrep, NoUvWritesUntexturedObj)

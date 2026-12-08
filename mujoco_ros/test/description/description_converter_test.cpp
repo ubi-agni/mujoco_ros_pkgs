@@ -819,6 +819,214 @@ TEST_F(DescriptionConverterTest, TexturedGlbAppliesMaterialAndTextureToVisualGeo
 	mj_deleteSpec(result.spec);
 }
 
+TEST_F(DescriptionConverterTest, FactorOnlyGlbEmitsPbrMaterialOnVisualGeom)
+{
+	const fs::path fixture = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "pbr_factors.glb";
+	ASSERT_TRUE(fs::exists(fixture)) << "missing pbr_factors fixture; run gen_fixtures.py";
+
+	auto root = fs::temp_directory_path() / "converter_glb_pbr_factors";
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(fixture, root / "meshes" / "visual" / "pbr_factors.glb", fs::copy_options::overwrite_existing);
+
+	const fs::path urdf_path = root / "pbr_glb_robot.urdf";
+	{
+		std::ofstream out(urdf_path);
+		out << R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/pbr_factors.glb"/></geometry></visual></link></robot>)";
+	}
+
+	auto result = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_FALSE(result.glb_visual_bindings.empty());
+	EXPECT_TRUE(result.glb_visual_bindings.front().texture_basename.empty());
+
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+
+	const std::string material_name = result.glb_visual_bindings.front().material_name;
+	const int material_id           = mj_name2id(model, mjOBJ_MATERIAL, material_name.c_str());
+	ASSERT_NE(material_id, -1) << "factor-only PBR part must register material '" << material_name << "'";
+	EXPECT_NEAR(model->mat_metallic[material_id], 0.5f, 1e-3);
+	EXPECT_NEAR(model->mat_roughness[material_id], 0.25f, 1e-3);
+	EXPECT_NEAR(model->mat_rgba[4 * material_id + 0], 0.2f, 1e-3);
+	EXPECT_NEAR(model->mat_rgba[4 * material_id + 2], 0.6f, 1e-3);
+
+	bool saw_material_on_visual = false;
+	for (int i = 0; i < model->ngeom; ++i) {
+		if (model->geom_contype[i] == 0 && model->geom_conaffinity[i] == 0 && model->geom_matid[i] == material_id)
+			saw_material_on_visual = true;
+	}
+	EXPECT_TRUE(saw_material_on_visual) << "visual geom must reference the PBR material";
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, MateriallessGlbDoesNotEmitPbrMaterial)
+{
+	auto root = fs::temp_directory_path() / "converter_glb_materialless";
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb", root / "meshes" / "visual" / "no_uv.glb",
+	              fs::copy_options::overwrite_existing);
+	const fs::path urdf_path = root / "materialless_glb_robot.urdf";
+	{
+		std::ofstream out(urdf_path);
+		out << R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/no_uv.glb"/></geometry></visual></link></robot>)";
+	}
+
+	auto result = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_FALSE(result.glb_visual_bindings.empty());
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+	const std::string material_name = result.glb_visual_bindings.front().material_name;
+	EXPECT_EQ(mj_name2id(model, mjOBJ_MATERIAL, material_name.c_str()), -1);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
+namespace {
+// Two links each referencing the same GLB, so the converter sees the same material name twice.
+fs::path WriteTwoLinkGlbRobot(const std::string &dir_name, const std::string &glb_fixture)
+{
+	auto root = fs::temp_directory_path() / dir_name;
+	fs::remove_all(root);
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / glb_fixture, root / "meshes" / "visual" / glb_fixture,
+	              fs::copy_options::overwrite_existing);
+	const fs::path urdf_path = root / "two_link_glb_robot.urdf";
+	std::ofstream out(urdf_path);
+	out << R"(<robot name="r"><link name="a"><visual><geometry><mesh filename="meshes/visual/)" << glb_fixture
+	    << R"("/></geometry></visual></link><joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>)"
+	    << R"(<link name="b"><visual><geometry><mesh filename="meshes/visual/)" << glb_fixture
+	    << R"("/></geometry></visual></link></robot>)";
+	return urdf_path;
+}
+
+int CountVisualGeomsWithMaterial(const mjModel *model, int material_id)
+{
+	int n = 0;
+	for (int i = 0; i < model->ngeom; ++i)
+		if (model->geom_contype[i] == 0 && model->geom_conaffinity[i] == 0 && model->geom_matid[i] == material_id)
+			++n;
+	return n;
+}
+} // namespace
+
+TEST_F(DescriptionConverterTest, SameFactorOnlyGlbOnTwoVisualsRegistersMaterialOnce)
+{
+	const auto urdf_path = WriteTwoLinkGlbRobot("converter_glb_pbr_twice", "pbr_factors.glb");
+	auto result          = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_EQ(result.glb_visual_bindings.size(), 2u);
+
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+
+	const std::string material_name = result.glb_visual_bindings.front().material_name;
+	int named_materials             = 0;
+	for (int i = 0; i < model->nmat; ++i)
+		if (material_name == mj_id2name(model, mjOBJ_MATERIAL, i))
+			++named_materials;
+	EXPECT_EQ(named_materials, 1);
+	const int material_id = mj_name2id(model, mjOBJ_MATERIAL, material_name.c_str());
+	ASSERT_NE(material_id, -1);
+	EXPECT_EQ(CountVisualGeomsWithMaterial(model, material_id), 2);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, SameTexturedGlbOnTwoVisualsRegistersMaterialAndTextureOnce)
+{
+	const auto urdf_path = WriteTwoLinkGlbRobot("converter_glb_textured_twice", "textured_tri.glb");
+	auto result          = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_EQ(result.glb_visual_bindings.size(), 2u);
+
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+
+	const std::string material_name = result.glb_visual_bindings.front().material_name;
+	const int material_id           = mj_name2id(model, mjOBJ_MATERIAL, material_name.c_str());
+	ASSERT_NE(material_id, -1);
+	EXPECT_NE(mj_name2id(model, mjOBJ_TEXTURE, (material_name + "_tex").c_str()), -1);
+	EXPECT_EQ(model->nmat, 1);
+	EXPECT_EQ(model->ntex, 1);
+	EXPECT_EQ(CountVisualGeomsWithMaterial(model, material_id), 2);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, DifferentGlbsSharingAStemLoadWithDistinctMaterials)
+{
+	auto root = fs::temp_directory_path() / "converter_glb_stem_clash";
+	fs::remove_all(root);
+	fs::create_directories(root / "meshes" / "a");
+	fs::create_directories(root / "meshes" / "b");
+	const fs::path glb_dir = fs::path(TEST_RESOURCES_DIR) / "glb_textured";
+	fs::copy_file(glb_dir / "pbr_factors.glb", root / "meshes" / "a" / "part.glb");
+	fs::copy_file(glb_dir / "factor_only.glb", root / "meshes" / "b" / "part.glb");
+	const fs::path urdf_path = root / "stem_clash_robot.urdf";
+	{
+		std::ofstream out(urdf_path);
+		out << R"(<robot name="r"><link name="a"><visual><geometry><mesh filename="meshes/a/part.glb"/></geometry></visual></link>)"
+		    << R"(<joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>)"
+		    << R"(<link name="b"><visual><geometry><mesh filename="meshes/b/part.glb"/></geometry></visual></link></robot>)";
+	}
+
+	auto result = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_EQ(result.glb_visual_bindings.size(), 2u);
+	const auto &first  = result.glb_visual_bindings[0];
+	const auto &second = result.glb_visual_bindings[1];
+	EXPECT_NE(first.material_name, second.material_name);
+
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+	const int first_id  = mj_name2id(model, mjOBJ_MATERIAL, first.material_name.c_str());
+	const int second_id = mj_name2id(model, mjOBJ_MATERIAL, second.material_name.c_str());
+	ASSERT_NE(first_id, -1);
+	ASSERT_NE(second_id, -1);
+	EXPECT_NE(first_id, second_id);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, GlbPbrBlockWithoutFactorsTakesGltfDefaults)
+{
+	// glTF defaults metallicFactor and roughnessFactor to 1 when the PBR block omits them; factor_only.glb
+	// authors only baseColorFactor.
+	auto root = fs::temp_directory_path() / "converter_glb_pbr_defaults";
+	fs::create_directories(root / "meshes" / "visual");
+	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "factor_only.glb",
+	              root / "meshes" / "visual" / "factor_only.glb", fs::copy_options::overwrite_existing);
+	const fs::path urdf_path = root / "defaults_glb_robot.urdf";
+	{
+		std::ofstream out(urdf_path);
+		out << R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/factor_only.glb"/></geometry></visual></link></robot>)";
+	}
+
+	auto result = mju::ConvertDescription(urdf_path.string(), "");
+	ASSERT_NE(result.spec, nullptr);
+	ASSERT_FALSE(result.glb_visual_bindings.empty());
+	EXPECT_NEAR(result.glb_visual_bindings.front().metallic, 1.f, 1e-3);
+	EXPECT_NEAR(result.glb_visual_bindings.front().roughness, 1.f, 1e-3);
+
+	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
+	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
+	const int material_id =
+	    mj_name2id(model, mjOBJ_MATERIAL, result.glb_visual_bindings.front().material_name.c_str());
+	ASSERT_NE(material_id, -1);
+	EXPECT_NEAR(model->mat_metallic[material_id], 1.f, 1e-3);
+	EXPECT_NEAR(model->mat_roughness[material_id], 1.f, 1e-3);
+
+	mj_deleteModel(model);
+	mj_deleteSpec(result.spec);
+}
+
 TEST_F(DescriptionConverterTest, CollisionOnlyRobotUsesGroup1)
 {
 	auto result = mju::ConvertDescription(Resource("collision_only_robot/collision_only_robot.urdf"), "");

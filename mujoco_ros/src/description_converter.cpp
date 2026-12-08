@@ -49,6 +49,7 @@
 #include <optional>
 #include <sstream>
 #include <set>
+#include <map>
 #include <stdexcept>
 
 #include <mujoco_ros/extended_params.hpp>
@@ -668,6 +669,12 @@ void ApplyMimicEqualityConstraints(mjSpec *spec, const std::string &urdf_text)
 
 namespace {
 
+// Both factors are set together from one glTF material; either one means the part carries PBR.
+bool HasGlbPbrFactors(const GlbVisualBinding &binding)
+{
+	return binding.metallic >= 0.f || binding.roughness >= 0.f;
+}
+
 bool GlbBindingMatchesGeomMesh(const GlbVisualBinding &binding, const char *geom_mesh_name)
 {
 	if (geom_mesh_name == nullptr || geom_mesh_name[0] == '\0')
@@ -690,20 +697,54 @@ void ApplyGlbVisualMaterials(mjSpec *robot_spec, const std::vector<GlbVisualBind
 		return;
 	}
 
+	// One GLB used by several visuals yields identical bindings; MuJoCo names are unique, so each
+	// material/texture is registered once. Same name with different content would silently render
+	// the wrong appearance, so it fails loud.
+	std::map<std::string, const GlbVisualBinding *> registered;
+	const auto same_material = [](const GlbVisualBinding &a, const GlbVisualBinding &b) {
+		return a.texture_basename == b.texture_basename && a.rgba == b.rgba && a.metallic == b.metallic &&
+		       a.roughness == b.roughness;
+	};
+	const auto set_name = [](mjsElement *element, const std::string &name) {
+		if (mjs_setName(element, name.c_str()) != 0)
+			throw std::runtime_error("GLB visual materials: cannot name asset '" + name + "' (name already in use)");
+	};
+
 	for (const auto &binding : bindings) {
-		if (binding.texture_basename.empty()) {
+		const bool textured = !binding.texture_basename.empty();
+		// Factor-only part: a PBR material (rgba + metallic/roughness) makes the renderer pick its
+		// metallic-roughness path instead of Phong. Without it the geom keeps plain rgba.
+		if (!textured && !HasGlbPbrFactors(binding))
+			continue;
+
+		if (const auto it = registered.find(binding.material_name); it != registered.end()) {
+			if (!same_material(*it->second, binding))
+				throw std::runtime_error("GLB visual materials: material '" + binding.material_name +
+				                         "' is requested with conflicting parameters by meshes '" +
+				                         it->second->mesh_basename + "' and '" + binding.mesh_basename + "'");
+			continue;
+		}
+		registered.emplace(binding.material_name, &binding);
+
+		if (!textured) {
+			mjsMaterial *mat = mjs_addMaterial(robot_spec, nullptr);
+			set_name(mat->element, binding.material_name);
+			for (int i = 0; i < 4; ++i)
+				mat->rgba[i] = binding.rgba[i];
+			mat->metallic  = binding.metallic;
+			mat->roughness = binding.roughness;
 			continue;
 		}
 
 		const std::string tex_name = binding.material_name + "_tex";
 
 		mjsTexture *tex = mjs_addTexture(robot_spec, nullptr);
-		mjs_setName(tex->element, tex_name.c_str());
+		set_name(tex->element, tex_name);
 		tex->type = mjTEXTURE_2D;
 		mjs_setString(tex->file, binding.texture_basename.c_str());
 
 		mjsMaterial *mat = mjs_addMaterial(robot_spec, nullptr);
-		mjs_setName(mat->element, binding.material_name.c_str());
+		set_name(mat->element, binding.material_name);
 		mjs_setInStringVec(mat->textures, mjTEXROLE_RGB, tex_name.c_str());
 	}
 
@@ -731,12 +772,13 @@ void ApplyGlbVisualMaterials(mjSpec *robot_spec, const std::vector<GlbVisualBind
 			// failing compilation with "mesh volume is too small".
 			if (mjsElement *mesh_element = mjs_findElement(robot_spec, mjOBJ_MESH, mesh_name))
 				mjs_asMesh(mesh_element)->inertia = mjMESH_INERTIA_SHELL;
-			if (!binding.texture_basename.empty()) {
-				mjs_setString(geom->material, binding.material_name.c_str());
-			} else if (binding.has_rgba) {
+			if (binding.has_rgba) {
 				for (int i = 0; i < 4; ++i) {
 					geom->rgba[i] = binding.rgba[i];
 				}
+			}
+			if (!binding.texture_basename.empty() || HasGlbPbrFactors(binding)) {
+				mjs_setString(geom->material, binding.material_name.c_str());
 			}
 			break;
 		}
