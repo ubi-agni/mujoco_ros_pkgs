@@ -41,9 +41,11 @@ automatically.
 The Python bindings run a Studio-hosted Simulation Server in-process. Studio
 owns the model, the physics loop, and the window. The Python `MujocoEnv` class
 (and `pymujoco_ros`) attaches to that host; it does not own a model or a physics
-loop. The model is fixed for the env lifetime. Owner-only surfaces such as
-`load_*`, `reset()`, `env.model`, `env.data`, and the old `mujoco_ros.rendering`
-camera helpers are removed or raise `NotImplementedError`. For details, see
+loop. `env.model` / `env.data` are live write-gated views (reads copy under a
+short physics hold; stores need `lock()` or `batch_edit()`). `reset()`,
+`reload()`, and `reload_world()` go through the Control API. Owner-only
+surfaces such as `load_*`, the old viewer helpers, and `mujoco_ros.rendering`
+still raise `NotImplementedError`. For details, see
 [python/README.md](python/README.md) and the Sphinx Python binding docs.
 
 ## Plugins

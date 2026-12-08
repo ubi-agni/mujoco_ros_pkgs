@@ -86,7 +86,10 @@ parameters.
 ## Supported API
 
 - Control: `pause()`, `unpause()`, `toggle_paused()`, `is_running`, and
-  `step()` (blocking, releases the GIL).
+  `step()` (blocking, releases the GIL; refused at once while `lock()` is held).
+- Reset/reload: `reset()`, `reload()`, and `reload_world()` through the Control
+  API. `reload_world()` on a non-description-bundle model falls back to a stock
+  reload with a warning.
 - Settings: `set_rt_factor()` (multiple of real time; above 1.0 runs faster, 0.0 is unbound; negative values raise),
   `get_gravity()`, `set_gravity()`, and the live `settings` view (`running`,
   `rt_factor`, `gravity` writable; `eval_mode` read-only).
@@ -105,14 +108,23 @@ viewer. The owner-only surfaces (`load_*`, `attach_viewer()`,
 `env.data` are live views of Studio's model and data: each access
 reads the current Model Generation, so the same view objects survive recompiles
 and attaches. Each read takes the physics hold and returns a detached, read-only
-copy of that field. Stores raise unless they run inside `with env.lock():`, which
-holds Studio's physics thread for the whole body (time does not advance, no model
-swap) and applies each whole-attribute assignment (`env.data.qpos = values`) on
-the physics thread at once. Values need the field's exact shape and finite
-numbers; sizes, counters and solver arena arrays are not writable. Reads inside
-`lock()` are coherent: `model.nq` and `len(data.qpos)` agree. Other Control API
-calls and Studio's window wait while the lock is held, and fail with a timeout
-after 2 s, so keep the body short.
+copy of that field. Stores raise unless they run inside `with env.lock():` or
+`with env.batch_edit():`.
+
+- `lock()` holds Studio's physics thread for the whole body (time does not
+  advance, no model swap) and applies each whole-attribute assignment
+  (`env.data.qpos = values`) on the physics thread at once. Model edits stay
+  pending until a recompile (attach/detach/`reload_world()`). Other Control API
+  calls and Studio's window wait while the lock is held, and fail with a timeout
+  after 2 s, so keep the body short.
+- `batch_edit()` does not hold physics. It stages `env.data` writes, applies them
+  together on a clean exit, and refuses model edits (use `lock()`). It cannot nest
+  or mix with `lock()`.
+
+Values need the field's exact shape and finite numbers; sizes, counters, solver
+arena arrays, `model.opt`, and `model.stat` are not writable (`opt` goes through
+`apply_runtime_options`). Reads inside `lock()` are coherent: `model.nq` and
+`len(data.qpos)` agree.
 
 Not exposed yet: names and named accessors (`model.body("x")`), `model.vis`, and
 the `contact`, `solver`, `warning` and `timer` fields of `env.data` (`contact`
