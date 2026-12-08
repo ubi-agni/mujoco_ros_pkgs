@@ -145,6 +145,8 @@ int RunStudioServer(const StudioServerOptions &options)
 	std::unique_ptr<IPluginAdapterFactory> factory;
 	middleware::MiddlewareCore core(backend);
 	core.AttachPorts(*options.config_source, *options.time_publisher);
+	// Before the plugin factory exists, so no plugin can load without it.
+	core.SetDescriptionSnapshot(load.description);
 	core.SetAdminHash(options.admin_hash);
 	if (options.runtime_options) {
 		core.SetPendingRuntimeOptionsPatch(*options.runtime_options);

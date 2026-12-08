@@ -2,8 +2,12 @@
 // driven through the lent Core, stopped through quit_requested instead of a signal, twice in one process. Then with
 // the web viewer enabled, against fixture client files and loopback browsers.
 
+#include <mujoco_ros/description_text_inject.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/ros_version.hpp>
+#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_ros/server_context.hpp>
 #include <mujoco_ros/studio/studio_server.hpp>
 #if MJR_ROS_VERSION == ROS_2
 #include <mujoco_ros/studio/ros_studio_server.hpp>
@@ -177,6 +181,153 @@ TEST(StudioServerEmbedding, CoreRequestShutdownEndsTheHost)
 	worker.join();
 	EXPECT_EQ(exited.get(), 0);
 	EXPECT_TRUE(shutdown_returned.load());
+}
+
+// What a plugin sees through its ServerContext from Load on.
+struct DescriptionSeen
+{
+	std::mutex mutex;
+	bool loaded = false;
+	std::shared_ptr<const mujoco_ros::DescriptionSnapshot> description;
+};
+
+class NoTfContext final : public mujoco_ros::ServerContext
+{
+public:
+	using ServerContext::ServerContext;
+
+protected:
+	void PublishStaticTransforms(const std::vector<mujoco_ros::StaticTransform> &,
+	                             const mujoco_ros::StaticTransform &) override
+	{
+	}
+};
+
+class DescriptionProbeAdapter final : public mujoco_ros::IPluginAdapter
+{
+public:
+	DescriptionProbeAdapter(mujoco_ros::ServerContext &context, DescriptionSeen &seen) : context_(context), seen_(seen)
+	{
+	}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		std::lock_guard<std::mutex> lock(seen_.mutex);
+		seen_.description = context_.description();
+		seen_.loaded      = true;
+		return true;
+	}
+	void Control(const mjModel *, mjData *) override {}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	mujoco_ros::PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	mujoco_ros::ServerContext &context_;
+	DescriptionSeen &seen_;
+	std::string name_ = "description_probe";
+	std::string type_ = "test/DescriptionProbe";
+};
+
+class DescriptionProbeFactory final : public mujoco_ros::IPluginAdapterFactory
+{
+public:
+	DescriptionProbeFactory(mujoco_ros::middleware::MiddlewareCore &core, DescriptionSeen &seen)
+	    : context_("srv", "/srv", core, sensors_, nullptr), seen_(seen)
+	{
+	}
+	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<DescriptionProbeAdapter>(context_, seen_));
+		return adapters;
+	}
+
+private:
+	mujoco_ros::SensorHub sensors_;
+	NoTfContext context_;
+	DescriptionSeen &seen_;
+};
+
+// Runs the real server until the probe plugin has loaded, then stops it. Returns what the plugin saw.
+void RunUntilProbeLoaded(StudioServerOptions options, DescriptionSeen &seen)
+{
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	AtomicTimePublisher clock;
+	std::atomic<bool> quit{ false };
+
+	options.gfx_mode       = "opengl_headless";
+	options.start_paused   = true;
+	options.config_source  = &config;
+	options.time_publisher = &clock;
+	options.handle_signals = false;
+	options.quit_requested = [&quit] { return quit.load(); };
+	options.plugin_factory = [&seen](mujoco_ros::middleware::MiddlewareCore &core,
+	                                 mujoco_ros::rendering::OffscreenHost &) {
+		return std::make_unique<DescriptionProbeFactory>(core, seen);
+	};
+
+	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	auto exited = task.get_future();
+	std::thread worker(std::move(task));
+
+	const bool loaded = WaitUntil(
+	    [&] {
+		    std::lock_guard<std::mutex> lock(seen.mutex);
+		    return seen.loaded;
+	    },
+	    20s);
+	quit.store(true);
+	if (exited.wait_for(20s) != std::future_status::ready) {
+		worker.detach();
+		FAIL() << "Studio did not quit through quit_requested";
+	}
+	worker.join();
+	ASSERT_TRUE(loaded) << "the probe plugin never loaded";
+	EXPECT_EQ(exited.get(), 0);
+}
+
+// A description bundle's post-inject texts reach a plugin's Load through the server, not only through the converter.
+TEST(StudioServerEmbedding, PluginLoadSeesTheDescriptionOfABundleModel)
+{
+	mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+	mujoco_ros::RegisterUrdfInjectHandler([](std::string text) { return text + "<!-- injected -->"; });
+
+	StudioServerOptions options;
+	mujoco_ros::DescriptionBundle bundle;
+	bundle.urdf.kind     = mujoco_ros::DescriptionSource::Kind::kFile;
+	bundle.urdf.path     = std::string(TEST_RESOURCES_DIR) + "/two_link_robot.urdf";
+	bundle.base_mode     = mujoco_ros::BaseMode::kFixed;
+	bundle.attach_prefix = "r0_";
+	options.bundle       = bundle;
+
+	DescriptionSeen seen;
+	RunUntilProbeLoaded(options, seen);
+	mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+
+	ASSERT_NE(seen.description, nullptr);
+	EXPECT_NE(seen.description->urdf_text.find("<!-- injected -->"), std::string::npos);
+	EXPECT_NE(seen.description->urdf_text.find("two_link_robot"), std::string::npos);
+	EXPECT_FALSE(seen.description->srdf_text.has_value());
+	EXPECT_EQ(seen.description->attach_prefix, "r0_");
+}
+
+TEST(StudioServerEmbedding, PluginLoadSeesNoDescriptionForAPlainMjcfModel)
+{
+	StudioServerOptions options;
+	options.modelfile = TEST_MODEL_FILE;
+
+	DescriptionSeen seen;
+	RunUntilProbeLoaded(options, seen);
+
+	EXPECT_EQ(seen.description, nullptr);
 }
 
 // ---- Web viewer: the real listener inside the server, over loopback ----

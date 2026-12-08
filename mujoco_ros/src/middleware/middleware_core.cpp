@@ -724,6 +724,16 @@ PluginHost &MiddlewareCore::RequirePluginHost() const
 	return *plugin_host_;
 }
 
+void MiddlewareCore::SetDescriptionSnapshot(std::shared_ptr<const DescriptionSnapshot> snapshot)
+{
+	description_ = std::move(snapshot);
+}
+
+std::shared_ptr<const DescriptionSnapshot> MiddlewareCore::description() const
+{
+	return description_;
+}
+
 void MiddlewareCore::AttachPluginFactory(IPluginAdapterFactory &factory)
 {
 	if (plugin_host_) {

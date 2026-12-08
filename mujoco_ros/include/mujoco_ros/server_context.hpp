@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mujoco_ros/description_snapshot.hpp>
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/model_edit_batch.hpp>
 #include <mujoco_ros/plugin_control_api.hpp>
@@ -91,6 +92,13 @@ public:
 	PluginControlApi &control_api() { return control_api_; }
 	std::string admin_hash() const;
 	bool eval_mode() const;
+	/// The URDF/SRDF (after inject handlers) and attach prefix of the session's startup description, or null when the
+	/// session did not start from a description bundle. Valid from `Load` of the current Model Generation; needs no
+	/// lock and is not refreshed by a world reload or a spec recompile. It is also not cleared when a viewer later
+	/// loads a different model by hand, so a plugin that cares must check the live model (for example joint names)
+	/// before trusting it. Holds regardless of a robot-cache hit, so never rely on
+	/// ExtendedParams handlers having run to learn the description; parse your own tags from these texts.
+	std::shared_ptr<const DescriptionSnapshot> description() const;
 	/// Queues a name-keyed batch of compiled-model edits; never blocks and never touches the model. Core applies it
 	/// atomically on the physics thread between steps (also while paused). Not gated on an Active viewer.
 	ModelEditBatchId SubmitModelEditBatch(const ModelEditBatch &batch);

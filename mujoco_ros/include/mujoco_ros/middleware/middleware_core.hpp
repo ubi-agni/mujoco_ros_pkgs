@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mujoco_ros/description_snapshot.hpp>
 #include <mujoco_ros/generation.hpp>
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/detail/i_control_backend.hpp>
@@ -140,6 +141,13 @@ public:
 	/// PHYSICS THREAD ONLY, serialized with ApplyPendingModelEdits.
 	void ClearPendingModelEdits(const std::string &reason);
 
+	// --- Resolved description ---
+	/// Records the description the live model was converted from (null: not from a description bundle). The host
+	/// calls it before the plugins of that model bind; it is not synchronized, so never while plugins can read it.
+	void SetDescriptionSnapshot(std::shared_ptr<const DescriptionSnapshot> snapshot);
+	/// Null when the live model is not from a description bundle. Plugins read it from `Load` on.
+	std::shared_ptr<const DescriptionSnapshot> description() const;
+
 	// --- Plugin Host (explore/load/execute/dispatch) ---
 	/// Creates the Plugin Host over the flavor-private factory. The factory must outlive the Core.
 	void AttachPluginFactory(IPluginAdapterFactory &factory);
@@ -235,6 +243,7 @@ private:
 	RuntimeOptionsPatch pending_runtime_options_;
 	bool has_pending_runtime_options_ = false;
 	std::optional<RuntimeOptionsSnapshot> last_applied_runtime_options_;
+	std::shared_ptr<const DescriptionSnapshot> description_;
 
 	// Plugin Host. Declared last so plugins are destroyed first.
 	IPluginAdapterFactory *plugin_factory_ = nullptr;

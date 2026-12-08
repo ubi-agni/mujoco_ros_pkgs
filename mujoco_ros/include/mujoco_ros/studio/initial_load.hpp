@@ -1,10 +1,12 @@
 #pragma once
 
 #include <mujoco_ros/description_bundle.hpp>
+#include <mujoco_ros/description_snapshot.hpp>
 
 #include <mujoco/mujoco.h>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -41,6 +43,9 @@ struct InitialLoad
 	/// Set when a description bundle was converted and its robot cache entry is usable; unset otherwise (no
 	/// description, or a cache-less conversion), where Reload world is unavailable.
 	std::optional<WorldReloadSession> world_reload;
+	/// The post-inject URDF/SRDF and attach prefix the model was converted from; null when no description bundle
+	/// was converted. Set on a robot-cache hit too.
+	std::shared_ptr<const DescriptionSnapshot> description;
 };
 
 /**

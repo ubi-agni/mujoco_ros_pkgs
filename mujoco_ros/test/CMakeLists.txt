@@ -735,6 +735,7 @@ if(TARGET studio_server_embed_test)
   )
   target_compile_definitions(studio_server_embed_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
   )
   target_link_libraries(studio_server_embed_test mujoco_ros_studio Boost::headers ZLIB::ZLIB project_option)

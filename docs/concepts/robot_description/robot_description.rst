@@ -77,6 +77,33 @@ A throwing handler aborts the load. Topic vs file resolution for each of URDF an
 SRDF is independent; see the Description Bundle section in
 :doc:`../../ros_api/mujoco_server_options/mujoco_server_options`.
 
+Resolved description for plugins
+--------------------------------
+
+A plugin reads the description its model was converted from through
+``ServerContext::description()``. It returns a
+``std::shared_ptr<const mujoco_ros::DescriptionSnapshot>`` holding the URDF text,
+the optional SRDF text (both **after** the inject handlers above), and the
+``attach_prefix`` the conversion applied. It is null when the model is not from a
+description bundle (plain MJCF) at session start.
+
+The snapshot is available from the plugin's ``Load`` on, needs no lock, and can be
+read from any thread. It is taken from the texts handed to the converter, so a
+robot-cache hit exposes the same texts as a miss. Core does not parse the texts;
+a plugin reads its own tags (for example its ``extended_params`` children) from
+them. The snapshot is not refreshed by **Reload world** or a SpecEditor
+recompile: both keep the robot the session already converted.
+
+The snapshot belongs to the description the session started with. It is not cleared
+when a viewer later loads a different model by hand (for example an MJCF file), so
+``description()`` can keep describing the startup robot while the live model is
+another one. A plugin that depends on it must also check the model, for example its
+joint names, before trusting the snapshot.
+
+Extended Params handlers run only while the robot is converted, so a robot-cache
+hit skips them (the Studio host passes no ``ConverterExtensionContext``). A plugin
+must not rely on them having run; read ``ServerContext::description()`` instead.
+
 Extended Params
 ---------------
 

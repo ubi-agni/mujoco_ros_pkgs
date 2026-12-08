@@ -130,6 +130,111 @@ TEST(ServerContext, PluginLoadSeesItsOwnGenerations)
 	core.QuiescePlugins();
 }
 
+// Reads description() from inside Load, where plugins first see it.
+class DescriptionProbeAdapter final : public IPluginAdapter
+{
+public:
+	DescriptionProbeAdapter(ServerContext &context, std::shared_ptr<const DescriptionSnapshot> &seen, bool &loaded)
+	    : context_(context), seen_(seen), loaded_(loaded)
+	{
+	}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override
+	{
+		seen_   = context_.description();
+		loaded_ = true;
+		return true;
+	}
+	void Control(const mjModel *, mjData *) override {}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	ServerContext &context_;
+	std::shared_ptr<const DescriptionSnapshot> &seen_;
+	bool &loaded_;
+	std::string name_ = "description_probe";
+	std::string type_ = "test/DescriptionProbe";
+};
+
+class DescriptionProbeFactory final : public IPluginAdapterFactory
+{
+public:
+	DescriptionProbeFactory(ServerContext &context, std::shared_ptr<const DescriptionSnapshot> &seen, bool &loaded)
+	    : context_(context), seen_(seen), loaded_(loaded)
+	{
+	}
+	std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<DescriptionProbeAdapter>(context_, seen_, loaded_));
+		return adapters;
+	}
+
+private:
+	ServerContext &context_;
+	std::shared_ptr<const DescriptionSnapshot> &seen_;
+	bool &loaded_;
+};
+
+TEST(ServerContext, DescriptionIsNullUnlessTheHostRecordedOne)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	std::shared_ptr<const DescriptionSnapshot> seen = std::make_shared<DescriptionSnapshot>();
+	bool loaded                                     = false;
+	DescriptionProbeFactory factory(context, seen, loaded);
+	core.AttachPluginFactory(factory);
+
+	EXPECT_EQ(context.description(), nullptr);
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+	ASSERT_TRUE(loaded);
+	EXPECT_EQ(seen, nullptr) << "a plain MJCF model has no description";
+	core.QuiescePlugins();
+}
+
+TEST(ServerContext, PluginLoadSeesTheRecordedDescription)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	std::shared_ptr<const DescriptionSnapshot> seen;
+	bool loaded = false;
+	DescriptionProbeFactory factory(context, seen, loaded);
+	core.AttachPluginFactory(factory);
+
+	auto snapshot           = std::make_shared<DescriptionSnapshot>();
+	snapshot->urdf_text     = "<robot name=\"r\"/>";
+	snapshot->srdf_text     = "<robot name=\"r\"><x/></robot>";
+	snapshot->attach_prefix = "r0_";
+	core.SetDescriptionSnapshot(snapshot);
+
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+	ASSERT_TRUE(loaded);
+	ASSERT_NE(seen, nullptr);
+	EXPECT_EQ(seen->urdf_text, "<robot name=\"r\"/>");
+	EXPECT_EQ(seen->srdf_text, std::optional<std::string>("<robot name=\"r\"><x/></robot>"));
+	EXPECT_EQ(seen->attach_prefix, "r0_");
+
+	// A later generation of the same session (world reload, recompile) keeps it; the host may also clear it.
+	seen.reset();
+	core.RebindPlugins(nullptr, nullptr, ModelGeneration(2));
+	EXPECT_EQ(seen, snapshot);
+	core.SetDescriptionSnapshot(nullptr);
+	EXPECT_EQ(context.description(), nullptr);
+	core.QuiescePlugins();
+}
+
 TEST(ServerContext, ControlApiAndRuntimeFlagsComeFromTheCore)
 {
 	FakeControlBackend backend;
@@ -303,8 +408,7 @@ TEST(ServerContext, OffscreenCameraHandleSetVisualFlag)
 	EXPECT_THROW(handle->SetGeomGroup(-1, true), std::out_of_range);
 
 	// A second consumer with other options on the same camera fails loud instead of sharing pixels.
-	EXPECT_THROW(context.open_offscreen_camera("cam", std::chrono::nanoseconds(1), PlaneMask::kRgb),
-	             std::logic_error);
+	EXPECT_THROW(context.open_offscreen_camera("cam", std::chrono::nanoseconds(1), PlaneMask::kRgb), std::logic_error);
 
 	sim.data->time = 0.001;
 	ASSERT_TRUE(host.Submit(*sim.data).ok());

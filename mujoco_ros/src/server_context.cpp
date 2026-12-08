@@ -31,7 +31,7 @@ void OffscreenCameraHandle::SetVisualFlag(int flag, bool enable)
 	if (flag < 0 || flag >= mjNVISFLAG) {
 		throw std::out_of_range("visual flag index out of range");
 	}
-	auto options = host_.VisualOptions(consumer_);
+	auto options        = host_.VisualOptions(consumer_);
 	options.flags[flag] = enable ? 1 : 0;
 	SetVisualOptions(options);
 }
@@ -41,7 +41,7 @@ void OffscreenCameraHandle::SetGeomGroup(int group, bool enable)
 	if (group < 0 || group >= mjNGROUP) {
 		throw std::out_of_range("geom group index out of range");
 	}
-	auto options = host_.VisualOptions(consumer_);
+	auto options             = host_.VisualOptions(consumer_);
 	options.geomgroup[group] = enable ? 1 : 0;
 	SetVisualOptions(options);
 }
@@ -90,6 +90,11 @@ std::string ServerContext::admin_hash() const
 bool ServerContext::eval_mode() const
 {
 	return core_.eval_mode();
+}
+
+std::shared_ptr<const DescriptionSnapshot> ServerContext::description() const
+{
+	return core_.description();
 }
 
 std::unique_ptr<OffscreenCameraHandle> ServerContext::open_offscreen_camera(const std::string &camera_name,
