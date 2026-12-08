@@ -13,7 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
-// guarded viewer actions and the Web UI frame.
+// guarded viewer actions and the Web UI frame; embedder reset and reload hook; speed init re-applies the preset.
 
 #include "studio/app.h"
 

@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by us (David P. Leins): speed above 100% and unbound (infinite) speed in Advance.
 
 #include "studio/sim/step_control.h"
 

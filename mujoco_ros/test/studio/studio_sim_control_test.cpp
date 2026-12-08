@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 
@@ -253,6 +254,31 @@ TEST_F(StepControlFakeClock, UnboundResyncsToSingleStepAfterPauseThenRunsFree)
 	EXPECT_EQ(data_->time, before + model_->opt.timestep);
 	control.Advance(model_, data_);
 	EXPECT_GE(data_->time - before, 10 * model_->opt.timestep);
+}
+
+// Unbound or exact speeds leave the GUI index on a preset the speed does not match; choosing that preset must still
+// apply it, or the GUI cannot undo the speed with one click.
+TEST(StudioSimControl, ChoosingTheCurrentPresetAgainReappliesItAfterAnUnboundSpeed)
+{
+	FakeClock clock;
+	mujoco::studio::StepControl control(clock.Fn());
+	int speed_index = 0; // the "100%" preset
+	SimControl port(&control, &speed_index);
+	ASSERT_FLOAT_EQ(port.GetSpeed(), 100.f);
+
+	port.SetExactSpeed(std::numeric_limits<float>::infinity());
+	ASSERT_TRUE(std::isinf(port.GetSpeed()));
+	ASSERT_EQ(speed_index, 0) << "the index stays on the preset the unbound speed did not move off";
+
+	// SetSpeed snaps to the nearest preset, which is the index already selected.
+	port.SetSpeed(100.f);
+	EXPECT_FLOAT_EQ(port.GetSpeed(), 100.f);
+	EXPECT_EQ(speed_index, 0);
+
+	port.SetExactSpeed(250.f);
+	ASSERT_FLOAT_EQ(port.GetSpeed(), 250.f);
+	port.SetSpeed(100.f);
+	EXPECT_FLOAT_EQ(port.GetSpeed(), 100.f);
 }
 
 } // namespace

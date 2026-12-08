@@ -13,7 +13,8 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): the keyframe combo, the Threads slider and Step Fwd's single step write shared
-// state only through the caller's callbacks.
+// state only through the caller's callbacks; SetSpeedIndex re-applies a preset whose index matches but whose speed
+// differs.
 
 #include "studio/ux/gui.h"
 
@@ -451,12 +452,18 @@ void StepControlGui(StepControl *step_control, int &speed_index)
 
 void SetSpeedIndex(StepControl *step_control, int &speed_index, int request_idx)
 {
-	if (!step_control || request_idx == speed_index || kPercentRealTime.empty()) {
+	if (!step_control || kPercentRealTime.empty()) {
 		return;
 	}
 
-	speed_index = std::clamp<int>(request_idx, 0, kPercentRealTime.size() - 1);
-	float speed = std::stof(kPercentRealTime[speed_index]);
+	const int index   = std::clamp<int>(request_idx, 0, kPercentRealTime.size() - 1);
+	const float speed = std::stof(kPercentRealTime[index]);
+	// An embedder's exact or unbound speed leaves the index on a preset it does not match, so the index alone cannot
+	// tell that the preset is already in effect.
+	if (index == speed_index && step_control->GetSpeed() == speed) {
+		return;
+	}
+	speed_index = index;
 	step_control->SetSpeed(speed);
 }
 

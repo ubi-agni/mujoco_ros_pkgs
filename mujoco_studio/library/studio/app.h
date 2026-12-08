@@ -13,7 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
-// guarded viewer actions and the Web UI frame.
+// guarded viewer actions and the Web UI frame; embedder reset and reload hook.
 
 #ifndef MUJOCO_STUDIO_APP_H_
 #define MUJOCO_STUDIO_APP_H_

@@ -52,9 +52,13 @@ Maintainer / author: David P. Leins.
 
 
 1. `mujoco::studio::SimControl` (`studio/sim/sim_control.h`): pause get/set,
-   `RequestSingleStep`, speed get/set. `SetSpeed` snaps to the GUI's speed
-   presets so the GUI shows the effective speed. `App::sim_control()` returns
-   it; `LauncherConfig::on_app_ready` hands it to the `LaunchStudio` caller.
+   `RequestSingleStep`, speed get/set, `RequestReset` and `RequestReload`.
+   `SetSpeed` snaps to the GUI's speed presets so the GUI shows the effective
+   speed; `SetExactSpeed` applies a speed as given (above 100% or infinity for
+   unbound) and moves the GUI index only onto an exact preset. The reset and
+   reload run through hooks the `App` installs (`App::RunSimReload`), not gated
+   by the viewer role. `App::sim_control()` returns it;
+   `LauncherConfig::on_app_ready` hands it to the `LaunchStudio` caller.
    `launcher.h` no longer pulls in `app.h` (C++20, Filament headers).
 2. The build produces `libmujoco_studio.so` with Studio's static dependencies
    linked in and only `mujoco::studio` symbols exported
@@ -122,6 +126,21 @@ Maintainer / author: David P. Leins.
    the joints and actuators of those subtrees (and actuators on tendons through
    them) may vanish, every other live joint and actuator still needs a
    counterpart.
+
+13. `StepControl` (`studio/sim/step_control.*`) no longer clamps the speed to
+   100%: it is at least 0.1%, and infinity means unbound, which steps as fast
+   as the per-call CPU budget allows with no sync target. Studio's own GUI
+   still offers presets up to 100% only.
+
+14. `ux::SetSpeedIndex` (`studio/ux/gui.cc`) skips a request only when the index
+   matches and `StepControl::GetSpeed()` already equals the preset. After an
+   exact or unbound speed from an embedder the index can match a preset the
+   speed does not, and a click on that preset (or the model's default speed on
+   load) must still apply it.
+
+15. `ModelHolder::PostInit` (`studio/sim/model_holder.cc`) sets a load error when
+   a compiled (`.mjb`) model fails to load, instead of dereferencing a null
+   model.
 
 ## Install
 

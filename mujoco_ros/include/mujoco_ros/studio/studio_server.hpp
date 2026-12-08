@@ -47,9 +47,10 @@ public:
 	middleware::MiddlewareCore &core() const { return core_; }
 	/// The port the web viewer listens on; 0 when it is disabled.
 	int WebViewerPort() const { return web_viewer_ != nullptr ? web_viewer_->Port() : 0; }
-	/// Studio's own speed setting, which the Core does not cover. Studio snaps it to its GUI presets, so the
-	/// effective factor is in (0, 1]. Throws std::invalid_argument outside (0, 1], std::runtime_error when Studio's
-	/// physics thread does not apply it in time.
+	/// Studio's own speed setting, which the Core does not cover. The factor is applied as given: above 1 runs faster
+	/// than real time, 0.0 is unbound (as fast as the per-frame CPU budget allows). Throws std::invalid_argument for a
+	/// negative, non-finite or below-minimum (0.001) factor, std::runtime_error when Studio's physics thread does not
+	/// apply it in time.
 	void SetRealTimeFactor(double rt_factor);
 	double RealTimeFactor() const;
 	/// Runs `body` on the physics thread with the live model and data of the current Model Generation; they must not
