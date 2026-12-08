@@ -66,6 +66,30 @@ bool ViewerRegistry::TryTakeControl(ViewerConnectionId id)
 	return true;
 }
 
+bool ViewerRegistry::TryStealControl(ViewerConnectionId id)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	auto it = viewers_.find(id);
+	if (it == viewers_.end() || !active_ || *active_ == id) {
+		return false;
+	}
+	if (it->second.kind == ViewerKind::Web && !allow_web_active_) {
+		return false;
+	}
+	auto holder = viewers_.find(*active_);
+	if (holder == viewers_.end()) {
+		throw std::logic_error("active viewer " + std::to_string(*active_) + " is not registered");
+	}
+	// Only a Web holder can be displaced: Native Active is never stolen, whether by Web or by another Native viewer.
+	if (holder->second.kind != ViewerKind::Web) {
+		return false;
+	}
+	holder->second.role = ViewerRole::Passive;
+	it->second.role     = ViewerRole::Active;
+	active_             = id;
+	return true;
+}
+
 ActiveOperation ViewerRegistry::TryAcquireActiveOperation(ViewerConnectionId id) const
 {
 	std::lock_guard<std::mutex> lock(mutex_);

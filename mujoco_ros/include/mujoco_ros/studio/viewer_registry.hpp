@@ -43,14 +43,15 @@ private:
 
 /**
  * Host authority for Active/Passive viewer roles. Exactly one Active viewer at a time.
- * The Active slot only changes hands through TryTakeControl on a vacant slot: no stealing and no promotion
- * when the Active viewer disconnects. Web connections stay Passive unless the host explicitly allows Web Active.
- * Thread-safe.
+ * A vacant slot is only filled by an explicit TryTakeControl: nobody is promoted when the Active viewer disconnects.
+ * An occupied slot only changes hands through TryStealControl, and only upward: Native may take it from Web, Web may
+ * take it from Web, Web never takes it from Native, and Native never takes it from Native. There is no queue.
+ * Web viewers may hold Active by default; pass false for a Passive-only Web host. Thread-safe.
  */
 class ViewerRegistry
 {
 public:
-	explicit ViewerRegistry(bool allow_web_active = false) : allow_web_active_(allow_web_active) {}
+	explicit ViewerRegistry(bool allow_web_active = true) : allow_web_active_(allow_web_active) {}
 
 	/// Active only when the slot is vacant and no Native viewer is registered; otherwise Passive.
 	/// Throws std::invalid_argument if the id is already registered.
@@ -64,6 +65,11 @@ public:
 
 	/// Vacant-only. False when the slot is occupied, the id is unknown, or Web Active is not allowed.
 	bool TryTakeControl(ViewerConnectionId id);
+
+	/// Takes an occupied slot from a lower-ranked holder (Native over Web, Web over Web). The prior holder stays
+	/// registered as Passive. False for an unknown id, an id that is already Active, a vacant slot (use
+	/// TryTakeControl), a Web id when Web Active is not allowed, or a holder the matrix does not let `id` displace.
+	bool TryStealControl(ViewerConnectionId id);
 
 	/// Empty unless `id` currently holds the Active role.
 	ActiveOperation TryAcquireActiveOperation(ViewerConnectionId id) const;

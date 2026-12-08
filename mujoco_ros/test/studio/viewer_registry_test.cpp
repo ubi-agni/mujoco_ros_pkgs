@@ -56,7 +56,7 @@ TEST(ViewerRegistry, TakeControlOnlyWhenVacant)
 
 TEST(ViewerRegistry, WebNeverActiveWhenPolicyOff)
 {
-	ViewerRegistry r;
+	ViewerRegistry r(false);
 	EXPECT_EQ(r.Register(1, ViewerKind::Web), ViewerRole::Passive);
 	EXPECT_EQ(r.ActiveSlot(), ActiveSlotState::Vacant);
 	EXPECT_FALSE(r.TryTakeControl(1));
@@ -87,4 +87,87 @@ TEST(ViewerRegistry, ActiveOperationOnlyForActive)
 	EXPECT_FALSE(r.TryAcquireActiveOperation(42));
 	r.Unregister(1);
 	EXPECT_FALSE(r.TryAcquireActiveOperation(1));
+}
+
+TEST(ViewerRegistry, DefaultAllowsWebActiveTakeWhenVacant)
+{
+	ViewerRegistry r;
+	r.Register(1, ViewerKind::Native);
+	EXPECT_EQ(r.Register(2, ViewerKind::Web), ViewerRole::Passive);
+	EXPECT_FALSE(r.TryTakeControl(2)); // occupied
+	r.Unregister(1);
+	EXPECT_TRUE(r.TryTakeControl(2));
+	EXPECT_EQ(r.Role(2), ViewerRole::Active);
+	EXPECT_TRUE(r.TryAcquireActiveOperation(2));
+}
+
+TEST(ViewerRegistry, WebCannotStealNativeActive)
+{
+	ViewerRegistry r;
+	r.Register(1, ViewerKind::Native);
+	r.Register(2, ViewerKind::Web);
+	EXPECT_FALSE(r.TryStealControl(2));
+	EXPECT_EQ(r.Role(1), ViewerRole::Active);
+	EXPECT_EQ(r.Role(2), ViewerRole::Passive);
+	EXPECT_TRUE(r.TryAcquireActiveOperation(1));
+}
+
+TEST(ViewerRegistry, NativeCanStealWebActive)
+{
+	ViewerRegistry r;
+	ASSERT_EQ(r.Register(1, ViewerKind::Web), ViewerRole::Active);
+	ASSERT_EQ(r.Register(2, ViewerKind::Native), ViewerRole::Passive);
+	EXPECT_TRUE(r.TryStealControl(2));
+	EXPECT_EQ(r.Role(2), ViewerRole::Active);
+	EXPECT_EQ(r.Role(1), ViewerRole::Passive);
+}
+
+TEST(ViewerRegistry, WebCanStealWebActive)
+{
+	ViewerRegistry r;
+	ASSERT_EQ(r.Register(1, ViewerKind::Web), ViewerRole::Active);
+	ASSERT_EQ(r.Register(2, ViewerKind::Web), ViewerRole::Passive);
+	EXPECT_TRUE(r.TryStealControl(2));
+	EXPECT_EQ(r.Role(2), ViewerRole::Active);
+	EXPECT_EQ(r.Role(1), ViewerRole::Passive);
+}
+
+TEST(ViewerRegistry, StealVacatesPriorActiveRole)
+{
+	ViewerRegistry r;
+	r.Register(1, ViewerKind::Web);
+	r.Register(2, ViewerKind::Web);
+	ASSERT_TRUE(r.TryStealControl(2));
+	EXPECT_EQ(r.ActiveSlot(), ActiveSlotState::Occupied);
+	EXPECT_FALSE(r.TryAcquireActiveOperation(1));
+	EXPECT_TRUE(r.TryAcquireActiveOperation(2));
+	// The demoted viewer stays registered; leaving the new holder vacates without promoting it back.
+	EXPECT_TRUE(r.Unregister(2));
+	EXPECT_EQ(r.ActiveSlot(), ActiveSlotState::Vacant);
+	EXPECT_EQ(r.Role(1), ViewerRole::Passive);
+}
+
+TEST(ViewerRegistry, StealRefusedWhenNothingToSteal)
+{
+	ViewerRegistry r;
+	r.Register(1, ViewerKind::Native);
+	r.Register(2, ViewerKind::Native);
+	EXPECT_FALSE(r.TryStealControl(2)); // Native never steals Native
+	EXPECT_FALSE(r.TryStealControl(1)); // already Active
+	EXPECT_FALSE(r.TryStealControl(42)); // unknown id
+	r.Unregister(1);
+	EXPECT_FALSE(r.TryStealControl(2)); // vacant: only TryTakeControl fills it
+	EXPECT_EQ(r.ActiveSlot(), ActiveSlotState::Vacant);
+}
+
+TEST(ViewerRegistry, WebCannotStealWhenPolicyOff)
+{
+	ViewerRegistry r(false);
+	r.Register(1, ViewerKind::Native);
+	r.Register(2, ViewerKind::Web);
+	EXPECT_FALSE(r.TryStealControl(2));
+	r.Unregister(1);
+	r.Register(3, ViewerKind::Native);
+	EXPECT_FALSE(r.TryStealControl(2));
+	EXPECT_EQ(r.Role(2), ViewerRole::Passive);
 }

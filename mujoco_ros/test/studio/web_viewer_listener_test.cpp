@@ -190,7 +190,7 @@ protected:
 
 	fs::path root_;
 	WebViewerOptions options_;
-	ViewerRegistry registry_;
+	ViewerRegistry registry_{ false };
 	std::unique_ptr<WebUiPort> ui_port_;
 	std::unique_ptr<WebViewerListener> listener_;
 };

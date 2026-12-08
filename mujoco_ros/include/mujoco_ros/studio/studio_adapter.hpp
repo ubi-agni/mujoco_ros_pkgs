@@ -122,7 +122,8 @@ private:
 	static void ControlInStep(const mjModel *model, mjData *data);
 
 	static constexpr ViewerConnectionId native_viewer_ = 1;
-	ViewerRegistry viewers_;
+	// Passive-only Web until the Web listener grants Active itself; SessionTable refuses an Active Web viewer.
+	ViewerRegistry viewers_{ false };
 
 	middleware::MiddlewareCore &core_;
 	StudioControlBackend &backend_;

@@ -33,7 +33,7 @@ TEST(WebSession, RosterRoleFollowsHolder)
 	EXPECT_EQ(RosterLine(3, true, 8), "viewers=3;role=controller;queue_pos=0;queue_len=0;max_spectators=8");
 	EXPECT_EQ(RosterLine(1, false, 0), "viewers=1;role=spectator;queue_pos=0;queue_len=0;max_spectators=0");
 
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto a = table.Connect("a", kT0);
 	const auto b = table.Connect("b", kT0);
@@ -101,7 +101,7 @@ TEST(WebSession, SendWindowResendsAfterAckTimeout)
 
 TEST(WebSession, ConnectRegistersWebPassive)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	registry.Register(1, ViewerKind::Native);
 	SessionTable table(registry);
 	const auto admit = table.Connect("a", kT0);
@@ -115,7 +115,7 @@ TEST(WebSession, ConnectRegistersWebPassive)
 
 TEST(WebSession, DisconnectUnregisters)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto a = table.Connect("a", kT0);
 	const auto b = table.Connect("b", kT0);
@@ -129,7 +129,7 @@ TEST(WebSession, DisconnectUnregisters)
 
 TEST(WebSession, DestructionUnregistersRemainingSessions)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	ViewerConnectionId id = 0;
 	{
 		SessionTable table(registry);
@@ -141,7 +141,7 @@ TEST(WebSession, DestructionUnregistersRemainingSessions)
 
 TEST(WebSession, SameSidReplaces)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry, 0);
 	const auto first = table.Connect("a", kT0);
 	ASSERT_TRUE(first.ok);
@@ -161,7 +161,7 @@ TEST(WebSession, SameSidReplaces)
 
 TEST(WebSession, CapRejectsBeyondSpectatorsPlusHolder)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry, 8);
 	for (int i = 0; i < 9; ++i) {
 		const auto admit = table.Connect("s" + std::to_string(i), kT0);
@@ -182,7 +182,7 @@ TEST(WebSession, CapRejectsBeyondSpectatorsPlusHolder)
 
 TEST(WebSession, WebNeverActiveEvenWhenSlotVacant)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	ASSERT_EQ(registry.ActiveSlot(), ActiveSlotState::Vacant);
 	const auto a = table.Connect("a", kT0);
@@ -201,7 +201,7 @@ TEST(WebSession, WebNeverActiveEvenWhenSlotVacant)
 
 TEST(WebSession, RegistryFailureRejectsSession)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	registry.Register(SessionTable::kFirstConnectionId, ViewerKind::Native);
 	SessionTable table(registry);
 	EXPECT_THROW(table.Connect("a", kT0), std::invalid_argument);
@@ -215,7 +215,7 @@ TEST(WebSession, RegistryFailureRejectsSession)
 
 TEST(WebSession, RegistryFailureOnReconnectDropsSession)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	registry.Register(SessionTable::kFirstConnectionId + 1, ViewerKind::Native);
 	SessionTable table(registry);
 	const auto first = table.Connect("a", kT0);
@@ -230,7 +230,7 @@ TEST(WebSession, RegistryFailureOnReconnectDropsSession)
 
 TEST(WebSession, LostRegistrationThrowsAndDropsSession)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto a = table.Connect("a", kT0);
 	const auto b = table.Connect("b", kT0);
@@ -247,7 +247,7 @@ TEST(WebSession, LostRegistrationThrowsAndDropsSession)
 
 TEST(WebSession, ReservationSurvivesReconnect)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	table.Connect("a", kT0);
 	table.Connect("b", kT0);
@@ -260,7 +260,7 @@ TEST(WebSession, ReservationSurvivesReconnect)
 
 TEST(WebSession, UiClaimOnlyWhenVacant)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	EXPECT_TRUE(table.ClaimUi("a", kT0)); // /ui may open before /state
 	EXPECT_FALSE(table.ClaimUi("b", kT0));
@@ -271,7 +271,7 @@ TEST(WebSession, UiClaimOnlyWhenVacant)
 
 TEST(WebSession, UiReleaseVacatesSlot)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto a = table.Connect("a", kT0);
 	ASSERT_TRUE(table.ClaimUi("a", kT0));
@@ -286,7 +286,7 @@ TEST(WebSession, UiReleaseVacatesSlot)
 
 TEST(WebSession, ReserveOnlyWhenVacant)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	table.Connect("a", kT0);
 	table.Connect("b", kT0);
@@ -300,7 +300,7 @@ TEST(WebSession, ReserveOnlyWhenVacant)
 
 TEST(WebSession, SecondReserveFails)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	table.Connect("a", kT0);
 	table.Connect("b", kT0);
@@ -311,7 +311,7 @@ TEST(WebSession, SecondReserveFails)
 
 TEST(WebSession, ReservedSlotRejectsOtherClaim)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto a = table.Connect("a", kT0);
 	table.Connect("b", kT0);
@@ -328,7 +328,7 @@ TEST(WebSession, ReservedSlotRejectsOtherClaim)
 
 TEST(WebSession, ReservationExpiresAfter5s)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	table.Connect("a", kT0);
 	table.Connect("b", kT0);
@@ -343,7 +343,7 @@ TEST(WebSession, ReservationExpiresAfter5s)
 
 TEST(WebSession, ReapsAfter300sSilence)
 {
-	ViewerRegistry registry;
+	ViewerRegistry registry(false);
 	SessionTable table(registry);
 	const auto holder = table.Connect("h", kT0);
 	const auto quiet  = table.Connect("q", kT0);
