@@ -83,7 +83,7 @@ public:
 	bool CancelManualSteps(ManualStepToken token = 0);
 	void AcknowledgeManualStep(ManualStepToken token);
 	void Reset();
-	/// False, with an error log, when the host does not support the request (its backend throws std::logic_error).
+	/// False, with an error log, when the host does not support or fails the request (its backend throws). Never throws.
 	bool RequestReset();
 	bool RequestReload();
 	/// Reloads only the world of a description-bundle session, keeping the robot and the running dynamics. Returns

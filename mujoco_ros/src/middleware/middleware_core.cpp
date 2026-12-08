@@ -495,7 +495,7 @@ bool MiddlewareCore::RequestReset()
 	auto &backend = Backend();
 	try {
 		backend.ControlRequestReset();
-	} catch (const std::logic_error &e) {
+	} catch (const std::exception &e) {
 		backend.ControlLogError(std::string("Reset request rejected: ") + e.what());
 		return false;
 	}
@@ -507,7 +507,7 @@ bool MiddlewareCore::RequestReload()
 	auto &backend = Backend();
 	try {
 		backend.ControlRequestReload();
-	} catch (const std::logic_error &e) {
+	} catch (const std::exception &e) {
 		backend.ControlLogError(std::string("Reload request rejected: ") + e.what());
 		return false;
 	}

@@ -8,9 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace mujoco_ros::studio {
@@ -490,14 +492,74 @@ void StudioControlBackend::ControlAcknowledgeManualStep(ManualStepToken token)
 	control_state_.AcknowledgeManualStep(token);
 }
 
+// Resets to the selected keyframe or the model defaults, as Studio's Reset does, on the physics thread. Returns once
+// it ran.
 void StudioControlBackend::ControlRequestReset()
 {
-	ThrowUnsupported("Reset");
+	if (in_physics_callback) {
+		throw std::logic_error("Reset cannot run inside a physics callback: it waits for the physics thread");
+	}
+	if (port_.load() == nullptr) {
+		throw std::logic_error("Reset needs a running Studio host");
+	}
+	auto claimed = std::make_shared<std::atomic<bool>>(false);
+	auto done    = Submit([claimed](mujoco::studio::SimControl &port) {
+      if (!claimed->exchange(true)) {
+         port.RequestReset();
+      }
+   });
+	if (done.wait_for(kPhysicsTimeout) != std::future_status::ready && !claimed->exchange(true)) {
+		throw std::runtime_error("Timed out waiting for the Studio physics thread to reset");
+	}
+	done.get();
 }
 
+// Reloads the model file Studio loaded, keeping nothing of the running state (a stock reload). Returns once the new
+// model is bound; throws std::runtime_error when the file no longer loads (Studio then holds an empty model).
 void StudioControlBackend::ControlRequestReload()
 {
-	ThrowUnsupported("Reload");
+	if (in_physics_callback) {
+		throw std::logic_error("Reload cannot run inside a physics callback: it waits for the physics thread");
+	}
+	if (port_.load() == nullptr) {
+		throw std::logic_error("Reload needs a running Studio host");
+	}
+	const std::uint64_t generation_before = model_generation_.load();
+	auto outcome                          = std::make_shared<std::promise<std::string>>();
+	auto result                           = outcome->get_future();
+	// Whoever flips `claimed` first decides: Studio starts the reload, or the timed-out caller abandons it, so an
+	// abandoned reload never runs late.
+	auto claimed = std::make_shared<std::atomic<bool>>(false);
+	auto queued  = Submit([claimed, outcome](mujoco::studio::SimControl &port) {
+      if (!claimed->exchange(true)) {
+         port.RequestReload([outcome](std::string error) { outcome->set_value(std::move(error)); });
+      }
+   });
+	if (queued.wait_for(kPhysicsTimeout) != std::future_status::ready && !claimed->exchange(true)) {
+		throw std::runtime_error("Timed out waiting for the Studio physics thread to start the reload; nothing was "
+		                         "reloaded");
+	}
+	queued.get();
+	if (result.wait_for(kModelSwapTimeout) != std::future_status::ready) {
+		throw std::runtime_error("Timed out waiting for Studio to reload the model; the reload may still complete");
+	}
+	std::string error;
+	try {
+		error = result.get();
+	} catch (const std::future_error &) {
+		throw std::runtime_error("Reload abandoned: the Studio host shut down");
+	}
+	if (!error.empty()) {
+		throw std::runtime_error("Reload failed: " + error);
+	}
+	// post_model_loaded has run; the model is usable once the next update has rebound the plugins.
+	const auto deadline = std::chrono::steady_clock::now() + kPhysicsTimeout;
+	while (model_generation_.load() == generation_before) {
+		if (std::chrono::steady_clock::now() > deadline) {
+			throw std::runtime_error("Timed out waiting for Studio to bind the reloaded model");
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
 }
 
 void StudioControlBackend::SetWorldReloadSession(WorldReloadSession session)
@@ -563,13 +625,20 @@ void StudioControlBackend::ControlRequestReloadWorld()
 	}
 	std::function<std::string()> compose_world;
 	std::function<std::string()> hash_inputs;
+	bool has_session = false;
 	{
 		std::lock_guard<std::mutex> lock(world_reload_mutex_);
-		if (!world_reload_session_.has_value()) {
-			throw std::logic_error("Reload world needs a description bundle session: nothing to compose into a world");
+		has_session = world_reload_session_.has_value();
+		if (has_session) {
+			compose_world = world_reload_session_->compose_world;
+			hash_inputs   = world_reload_session_->hash_compose_inputs;
 		}
-		compose_world = world_reload_session_->compose_world;
-		hash_inputs   = world_reload_session_->hash_compose_inputs;
+	}
+	if (!has_session) {
+		// A model loaded from a plain file has no world to recompose; the stock reload is the nearest equivalent.
+		ControlLogWarn("Reload world: no description bundle session, doing a stock reload of the model file instead");
+		ControlRequestReload();
+		return;
 	}
 	{
 		std::lock_guard<std::mutex> lock(queue_mutex_);

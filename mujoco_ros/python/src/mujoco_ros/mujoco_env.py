@@ -597,6 +597,28 @@ class MujocoEnv:
         """Removes a body and its subtree. Raises RuntimeError and keeps the model when the body is unknown."""
         self._env.detach_body(body_name, admin_hash)
 
+    def reset(self, admin_hash=""):
+        """Resets the simulation to the selected keyframe, or the model defaults, as Studio's Reset does.
+
+        Blocks until Studio ran it. Raises RuntimeError when refused (wrong admin hash, no running host).
+        """
+        self._env.reset(admin_hash)
+
+    def reload(self, admin_hash=""):
+        """Reloads the model file Studio loaded; the running state is discarded and `model` / `data` retarget.
+
+        Blocks until the new model is bound. Raises RuntimeError when refused or when the file no longer loads.
+        """
+        self._env.reload(admin_hash)
+
+    def reload_world(self, admin_hash=""):
+        """Recomposes only the world of a description-bundle model, keeping the robot and the running dynamics.
+
+        A model without a description-bundle session (for example a plain .mjb) gets a stock reload() plus a warning
+        in the host log. Raises RuntimeError when refused or failed; the prior model is kept where possible.
+        """
+        self._env.reload_world(admin_hash)
+
     @property
     def runtime_options(self):
         return self._env.runtime_options
@@ -648,9 +670,6 @@ class MujocoEnv:
 
     def load_model_from_string(self, model_or_path):
         raise _studio_owned("Loading another model", _NEW_ENV)
-
-    def reset(self):
-        raise _studio_owned("reset()", "The Studio host cannot reset the simulation yet.")
 
     def lock(self):
         """Context manager that holds Studio's physics thread for the whole ``with`` body.

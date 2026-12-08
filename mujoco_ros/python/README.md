@@ -100,7 +100,7 @@ parameters.
   `plugin_stats`, `sensors`, and `handle_namespace`.
 
 Showing Studio's window with `headless=False` replaces the former Python
-viewer. The owner-only surfaces (`load_*`, `reset()`, `attach_viewer()`,
+viewer. The owner-only surfaces (`load_*`, `attach_viewer()`,
 `mujoco_ros.viewer.launch*()`) raise `NotImplementedError`. `env.model` and
 `env.data` are live views of Studio's model and data: each access
 reads the current Model Generation, so the same view objects survive recompiles

@@ -382,6 +382,7 @@ private:
 	void HandleKeyboardEvents(ViewerUiContext &ctx);
 
 	void ProcessPendingLoads();
+	void RunSimReload(const std::function<void(std::string)> &done);
 
 	void MainMenuGui(ViewerUiContext &ctx);
 	void ViewerRoleGui(ViewerUiContext &ctx);
@@ -441,6 +442,8 @@ private:
 	// Pending operations.
 	std::optional<std::string> pending_load_;
 	bool pending_reload_ = false;
+	// An embedder's reload (SimControl::RequestReload); not gated by the viewer role.
+	std::function<void(std::string)> pending_sim_reload_;
 	bool recompile_spec_ = false;
 	std::function<void()> pending_op_;
 	bool preserve_camera_on_load_ = false;

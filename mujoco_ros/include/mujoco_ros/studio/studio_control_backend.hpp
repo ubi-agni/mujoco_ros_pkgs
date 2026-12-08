@@ -29,7 +29,10 @@ namespace mujoco_ros::studio {
  * Off-thread waits on the physics thread are bounded: ControlWithPhysicsLock throws std::runtime_error when Studio
  * runs no physics update in time (the abandoned work is never run later).
  *
- * Model reset, reload and string loads are not available on the Studio host yet and throw std::logic_error.
+ * Model string loads are not available on the Studio host yet and throw std::logic_error.
+ * Reset and reload wait for Studio to run them on the physics thread (a reload returns once the new model is bound);
+ * inside a physics callback they throw std::logic_error. Reload world without a session is a stock reload plus a
+ * warning.
  * Attach from an MJCF string is: the calling thread parses it and queues a request, the physics thread stages it
  * (a copy of the live spec with the child attached), Studio compiles the copy and installs it with the running
  * dynamics mapped by joint and actuator name (TakeAttachRequest / StageSpecChange / FinishModelSwap, driven by the

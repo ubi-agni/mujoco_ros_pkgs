@@ -94,6 +94,11 @@ void ModelHolder::PostInit()
 			warning_ += mjs_getWarning(spec_, i);
 		}
 	}
+	if (!model_) {
+		// A compiled model that fails to load (missing or corrupt file) sets no error of its own.
+		SetLoadError("Could not load the compiled model");
+		return;
+	}
 	data_ = mj_makeData(model_);
 	if (!data_) {
 		SetLoadError("Error making data for model.");

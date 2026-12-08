@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 import pymujoco_ros
@@ -276,7 +277,6 @@ class PythonBindingsTest(unittest.TestCase):
                 lambda: env.load_from_path(pendulum_world()),
                 lambda: env.load_from_string("<mujoco/>"),
                 lambda: env.load_model_from_string(str(pendulum_world())),
-                env.reset,
                 env.attach_viewer,
                 lambda: viewer.launch(env),
                 lambda: viewer.launch_passive(env),
@@ -375,8 +375,7 @@ class PythonBindingsTest(unittest.TestCase):
                 data.qpos[0] = 1.0
 
     def test_EnvModelDataRetargetAfterReload(self):
-        # reload() is not available on the Studio host yet; an attach recompiles the model into a new Model
-        # Generation, which is the same retarget path.
+        # Attach, detach and reload each install a new Model Generation: one retarget path.
         with MujocoEnv(model_path=pendulum_world()) as env:
             model, data = env.model, env.data
             nq_before = model.nq
@@ -394,6 +393,124 @@ class PythonBindingsTest(unittest.TestCase):
             env.detach_body("ball")
             self.assertEqual(nq_before, model.nq)
             self.assertEqual(nq_before, len(data.qpos))
+            generation = env.binding.model_generation
+            env.reload()
+            self.assertGreater(env.binding.model_generation, generation)
+            self.assertEqual(nq_before, model.nq)
+            self.assertEqual(nq_before, len(data.qpos))
+            self.assertFalse(qpos_held.flags.writeable)
+
+    def test_ResetViaPython(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            initial = data.qpos.copy()
+            with env.lock():
+                data.qpos = initial + 0.5
+            self.assertFalse(np.allclose(initial, data.qpos))
+            env.reset()
+            np.testing.assert_allclose(initial, data.qpos)
+            np.testing.assert_allclose(0.0, data.qvel)
+
+    def test_ReloadViaPython(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            initial = data.qpos.copy()
+            generation = env.binding.model_generation
+            with env.lock():
+                data.qpos = initial + 0.5
+            env.reload()
+            self.assertGreater(env.binding.model_generation, generation)
+            self.assertTrue(env.model_valid)
+            np.testing.assert_allclose(initial, data.qpos)
+            self.assertTrue(env.step(2))
+
+    def test_ReloadWorldWithoutSessionWarnsAndStockReloads(self):
+        import os
+
+        import mujoco
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mjb = Path(tmp) / "pendulum_world.mjb"
+            mujoco.mj_saveModel(mujoco.MjModel.from_xml_path(str(pendulum_world())), str(mjb))
+            with MujocoEnv(model_path=mjb) as env:
+                nq = env.model.nq
+                generation = env.binding.model_generation
+                with tempfile.TemporaryFile(mode="w+b") as captured:
+                    saved = os.dup(2)
+                    os.dup2(captured.fileno(), 2)
+                    try:
+                        env.reload_world()
+                    finally:
+                        os.dup2(saved, 2)
+                        os.close(saved)
+                    captured.seek(0)
+                    log = captured.read().decode(errors="replace")
+                self.assertIn("WARN", log)
+                self.assertIn("stock reload", log)
+                self.assertGreater(env.binding.model_generation, generation)
+                self.assertEqual(nq, env.model.nq)
+                self.assertTrue(env.model_valid)
+
+    def test_ResetReloadWhilePhysicsHeldFailLoudWithoutHanging(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            holding = threading.Event()
+            release = threading.Event()
+
+            def holder():
+                with env.lock():
+                    holding.set()
+                    release.wait(timeout=30.0)
+
+            thread = threading.Thread(target=holder)
+            thread.start()
+            try:
+                self.assertTrue(holding.wait(timeout=10.0))
+                generation = env.binding.model_generation
+                for call in (env.reset, env.reload, env.reload_world):
+                    started = time.monotonic()
+                    with self.assertRaisesRegex(RuntimeError, "refused"):
+                        call()
+                    self.assertLess(time.monotonic() - started, 10.0, "must time out, not hang")
+            finally:
+                release.set()
+                thread.join(timeout=10.0)
+            self.assertFalse(thread.is_alive())
+            # An abandoned request never runs late once physics is free again.
+            time.sleep(0.5)
+            self.assertEqual(generation, env.binding.model_generation)
+            env.reload()
+            self.assertGreater(env.binding.model_generation, generation)
+
+    def test_ReloadOfAFileThatNoLongerLoadsFailsLoudAndRecovers(self):
+        import mujoco
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mjb = Path(tmp) / "pendulum_world.mjb"
+            model = mujoco.MjModel.from_xml_path(str(pendulum_world()))
+            mujoco.mj_saveModel(model, str(mjb))
+            good = mjb.read_bytes()
+            with MujocoEnv(model_path=mjb) as env:
+                mjb.write_bytes(b"not a model")
+                with self.assertRaisesRegex(RuntimeError, "refused"):
+                    env.reload()
+                self.assertEqual(0, env.model.nq, "a failed load leaves Studio on an empty model")
+                mjb.write_bytes(good)
+                env.reload()
+                self.assertTrue(env.model_valid)
+                self.assertEqual(model.nq, env.model.nq)
+
+    def test_ResetReloadRefuseWrongAdminHashInEvalMode(self):
+        with MujocoEnv(
+            model_path=pendulum_world(), admin_hash="secret", parameters={"eval_mode": True}
+        ) as env:
+            for call in (env.reset, env.reload, env.reload_world):
+                with self.assertRaisesRegex(RuntimeError, "Unauthorized"):
+                    call()
+            env.reset(admin_hash="secret")
 
     def test_EnvModelDataStoresLeaveLiveStateUnchanged(self):
         with MujocoEnv(model_path=pendulum_world()) as env:

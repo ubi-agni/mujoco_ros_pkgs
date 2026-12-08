@@ -12,10 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): pause, single-step and speed port for embedders.
+// Changed by us (David P. Leins): pause, single-step, speed, reset and reload port for embedders.
 
 #ifndef MUJOCO_STUDIO_SIM_SIM_CONTROL_H_
 #define MUJOCO_STUDIO_SIM_SIM_CONTROL_H_
+
+#include <functional>
+#include <string>
 
 #include "studio/sim/step_control.h"
 
@@ -48,7 +51,25 @@ public:
 	// preset. The GUI index follows only when `speed` is exactly a preset.
 	void SetExactSpeed(float speed);
 
+	// What the App does for an embedder's reset and reload. Set once by the App that owns this port.
+	struct Hooks
+	{
+		std::function<void()> reset;
+		std::function<void(std::function<void(std::string)>)> reload;
+	};
+	void SetHooks(Hooks hooks);
+
+	// Resets the simulation to the selected keyframe (or the model defaults), as the GUI's Reset does. Not gated by
+	// the viewer role: the embedder is the authority.
+	void RequestReset();
+
+	// Reloads the model file at the App's next frame, as the GUI's Reload does, then calls `done` with an empty
+	// string on success or the failure text. `done` runs on the App's UI thread under the physics lock. A
+	// request still pending when another arrives is answered with a "superseded" failure.
+	void RequestReload(std::function<void(std::string)> done);
+
 private:
+	Hooks hooks_;
 	StepControl *step_control_;
 	int *speed_index_;
 };

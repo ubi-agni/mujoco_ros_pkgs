@@ -161,6 +161,14 @@ App::App(Config config)
     , native_ui_context_(ViewerUiContext::Host::kNative, may_mutate_, std::move(config.viewer_role),
                          std::move(config.take_control))
 {
+	sim_control_.SetHooks({ .reset = [this] { ResetPhysics(); },
+	                        .reload =
+	                            [this](std::function<void(std::string)> done) {
+		                            if (pending_sim_reload_) {
+			                            pending_sim_reload_("superseded by a newer reload request");
+		                            }
+		                            pending_sim_reload_ = std::move(done);
+	                            } });
 	native_ui_context_.camera       = &camera_;
 	native_ui_context_.perturb      = &perturb_;
 	native_ui_context_.vis_options  = &vis_options_;
@@ -1414,6 +1422,27 @@ void App::InitModelScene()
 	}
 }
 
+// Same load as a stock reload, but the embedder is the authority, so the viewer role does not gate it. A failed
+// load leaves the empty model (as the GUI does) and is reported to `done`.
+void App::RunSimReload(const std::function<void(std::string)> &done)
+{
+	if (model_kind_ != kModelFromFile && !(model_kind_ == kEmptyModel && !model_path_.empty())) {
+		done("the model was not loaded from a file, so there is nothing to reload");
+		return;
+	}
+	const std::string path   = model_path_;
+	preserve_camera_on_load_ = true;
+	if (!last_buffer_.empty()) {
+		const std::vector<std::byte> buffer = last_buffer_;
+		const std::string content_type      = last_content_type_;
+		BuildModel(BufferModel{ buffer, content_type, path });
+	} else {
+		BuildModel(FileModel(path));
+	}
+	preserve_camera_on_load_ = false;
+	done(load_failed_ ? (load_error_.empty() ? std::string("the model failed to load") : load_error_) : std::string());
+}
+
 void App::ProcessPendingLoads()
 {
 	std::optional<std::string> posted_error;
@@ -1424,6 +1453,12 @@ void App::ProcessPendingLoads()
 	}
 	if (posted_error) {
 		RecordLoadError(*posted_error);
+	}
+
+	if (pending_sim_reload_) {
+		const auto done     = std::move(pending_sim_reload_);
+		pending_sim_reload_ = nullptr;
+		RunSimReload(done);
 	}
 
 	if (TakeIfAllowed(may_mutate_, pending_reload_)) {

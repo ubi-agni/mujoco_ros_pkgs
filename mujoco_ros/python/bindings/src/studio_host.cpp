@@ -689,6 +689,25 @@ public:
 		lease.core().DetachBody(body_name, admin_hash);
 	}
 
+	// Reset, Reload and ReloadWorld block until Studio ran them; every refusal or failure throws std::runtime_error
+	// (RuntimeError in Python), so a caller never mistakes it for success. Reload and ReloadWorld replace the model:
+	// views taken earlier retarget to the new Model Generation.
+	void Reset(const std::string &admin_hash)
+	{
+		RunRequest("reset", admin_hash, [](middleware::MiddlewareCore &core) { return core.RequestReset(); });
+	}
+
+	void Reload(const std::string &admin_hash)
+	{
+		RunRequest("reload", admin_hash, [](middleware::MiddlewareCore &core) { return core.RequestReload(); });
+	}
+
+	void ReloadWorld(const std::string &admin_hash)
+	{
+		RunRequest("reload_world", admin_hash,
+		           [](middleware::MiddlewareCore &core) { return core.RequestReloadWorld(); });
+	}
+
 	PhysicsLock Lock() const { return { state_ }; }
 	BatchEditContext BatchEdit() const { return { state_ }; }
 	LiveView Model() const { return { state_, ViewKind::kModel }; }
@@ -814,6 +833,19 @@ private:
 	{
 		Lease lease(*state_);
 		return lease.core().GetControlSnapshot();
+	}
+
+	template <typename Request>
+	void RunRequest(const char *name, const std::string &admin_hash, Request request)
+	{
+		py::gil_scoped_release release;
+		Lease lease(*state_);
+		if (!Authorized(lease, admin_hash)) {
+			throw std::runtime_error(std::string("Unauthorized ") + name + " request: wrong admin hash");
+		}
+		if (!request(lease.core())) {
+			throw std::runtime_error(std::string("The ") + name + " request was refused; see the host log for the reason");
+		}
 	}
 
 	static bool Authorized(const Lease &lease, const std::string &admin_hash)
@@ -1171,6 +1203,9 @@ void InitStudioHost(py::module_ &module)
 	    .def("attach_from_spec", &StudioHost::AttachFromSpec, py::arg("spec"), py::arg("parent_name"),
 	         py::arg("admin_hash") = "")
 	    .def("detach_body", &StudioHost::DetachBody, py::arg("body_name"), py::arg("admin_hash") = "")
+	    .def("reset", &StudioHost::Reset, py::arg("admin_hash") = "")
+	    .def("reload", &StudioHost::Reload, py::arg("admin_hash") = "")
+	    .def("reload_world", &StudioHost::ReloadWorld, py::arg("admin_hash") = "")
 	    .def("lock", &StudioHost::Lock)
 	    .def("batch_edit", &StudioHost::BatchEdit)
 	    .def_property_readonly("model", &StudioHost::Model)

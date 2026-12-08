@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): pause, single-step and speed port for embedders.
+// Changed by us (David P. Leins): pause, single-step, speed, reset and reload port for embedders.
 
 #include "studio/sim/sim_control.h"
 
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include <mujoco/mujoco.h>
 #include "studio/sim/step_control.h"
@@ -43,6 +44,28 @@ void SimControl::SetPauseState(StepControl::PauseState state)
 void SimControl::RequestSingleStep()
 {
 	step_control_->RequestSingleStep();
+}
+
+void SimControl::SetHooks(Hooks hooks)
+{
+	hooks_ = std::move(hooks);
+}
+
+void SimControl::RequestReset()
+{
+	if (!hooks_.reset) {
+		mju_error("SimControl::RequestReset: the App installed no reset hook");
+	}
+	hooks_.reset();
+}
+
+void SimControl::RequestReload(std::function<void(std::string)> done)
+{
+	if (!hooks_.reload) {
+		done("the App installed no reload hook");
+		return;
+	}
+	hooks_.reload(std::move(done));
 }
 
 float SimControl::GetSpeed() const

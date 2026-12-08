@@ -880,7 +880,7 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_EQ(result.models_after_bad, result.models_before_bad);
 }
 
-// Reset and reload are not wired on the Studio host yet; callers (plugins through PluginControlApi)
+// Without a running Studio there is nothing to reset or reload; callers (plugins through PluginControlApi)
 // get a refusal, not an exception.
 TEST(StudioAdapter, PluginResetAndReloadRequestsAreRefusedWithoutThrowing)
 {
@@ -1311,8 +1311,10 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("RunIfAllowed(ctx.may_mutate"), 2) << "viewer reset and keyframe selection must be gated";
 	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 11) << "gated GUI sections";
 	EXPECT_EQ(count("MutationAllowed(may_mutate_)"), 0) << "UI sites read the guard of the viewer being drawn";
-	EXPECT_EQ(count("ResetPhysics();"), 5)
-	    << "only LoadKeyframe API, autoreset, ViewerReset and SelectKeyframe may call it raw";
+	EXPECT_EQ(count("ResetPhysics();"), 6)
+	    << "only LoadKeyframe API, autoreset, ViewerReset, SelectKeyframe and the embedder's SimControl reset hook may "
+	       "call it raw";
+	EXPECT_EQ(count("pending_sim_reload_ = std::move(done)"), 1) << "the embedder's reload is the one ungated reload";
 	EXPECT_EQ(count("LoadHistoryFrame(sim_history_"), 1);
 }
 

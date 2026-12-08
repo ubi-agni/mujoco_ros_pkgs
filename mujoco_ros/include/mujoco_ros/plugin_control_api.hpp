@@ -19,8 +19,8 @@ class MiddlewareCore;
  * and writes run under the physics lock, inline when the caller already is a physics callback, and follow the Loading
  * Window rules.
  *
- * Reset and reload are not wired on the Studio host yet: there RequestReset() and
- * RequestReload() log an error and return false, and nothing is queued.
+ * RequestReset(), RequestReload() and RequestReloadWorld() are the exception on the Studio host: they wait for the
+ * physics thread, so from inside a physics callback they log an error and return false without queuing anything.
  *
  * Plugin Host lifecycle and dispatch (rebind, quiesce, attach, dispatch, plugin access) are not reachable from here.
  */
