@@ -66,6 +66,10 @@ struct PluginCounters
 	std::atomic<const mjData *> data{ nullptr };
 	// Armature of kEditJoint's dof as the plugin's Passive sees it inside a step.
 	std::atomic<double> passive_armature{ -1 };
+	// Damping of kEditJoint's dof as Passive sees it: the first step after each Load (seeded there) and the latest.
+	std::atomic<double> first_passive_damping{ -1 };
+	std::atomic<double> passive_damping{ -1 };
+	std::atomic<int> first_passive_damping_bad{ 0 };
 	// Claimed DOF write window, as the plugin sees it from each callback.
 	std::atomic<int> claim_ok{ 0 };
 	std::atomic<int> claim_failed{ 0 };
@@ -194,8 +198,9 @@ public:
 		try {
 			claimed_ = core.ClaimDofParam(kEditJoint, mujoco_ros::ModelEditField::kDofDamping);
 			++plugin_counters.claim_ok;
-			mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+			mujoco_ros::DofParamWriter(core).set(claimed_, kLoadDamping);
 			++plugin_counters.load_set_ok;
+			first_step_pending_ = true;
 		} catch (const std::exception &) {
 			++plugin_counters.claim_failed;
 		}
@@ -208,6 +213,15 @@ public:
 		RecordInStepTime(data);
 		if (const int dof = EditDof(model); dof >= 0) {
 			plugin_counters.passive_armature = model->dof_armature[dof];
+			plugin_counters.passive_damping  = model->dof_damping[dof];
+			if (first_step_pending_) {
+				first_step_pending_                   = false;
+				plugin_counters.first_passive_damping = model->dof_damping[dof];
+				// The first step after Load must see the Load seed; later steps the LastStage value.
+				if (model->dof_damping[dof] != kLoadDamping) {
+					++plugin_counters.first_passive_damping_bad;
+				}
+			}
 		}
 		// Plugins add custom passive forces; Studio's mj_step must keep them.
 		if (data != nullptr && model->nv > 0) {
@@ -232,7 +246,7 @@ public:
 		    ++plugin_counters.last_stage_window_bad;
 		if (claimed_.valid()) {
 			try {
-				mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+				mujoco_ros::DofParamWriter(core).set(claimed_, kLastStageDamping);
 				++plugin_counters.last_stage_set_ok;
 			} catch (const std::exception &) {
 				++plugin_counters.last_stage_set_failed;
@@ -304,8 +318,11 @@ private:
 		plugin_counters.last_phase = phase;
 	}
 
-	std::string name_ = "studio_adapter_test.counting";
+	static constexpr double kLoadDamping      = 0.37;
+	static constexpr double kLastStageDamping = 0.11;
+	std::string name_                         = "studio_adapter_test.counting";
 	mujoco_ros::DofParamHandle claimed_;
+	bool first_step_pending_ = false;
 };
 
 class CountingFactory : public mujoco_ros::IPluginAdapterFactory
@@ -938,6 +955,10 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_EQ(plugin_counters.in_step_window_open, 0);
 	EXPECT_EQ(plugin_counters.in_step_set_allowed, 0);
 	EXPECT_GT(plugin_counters.in_step_set_blocked, 0);
+	// The Load seed reached the first step of every bind (initial and recompile); LastStage values reach the next ones.
+	EXPECT_EQ(plugin_counters.first_passive_damping_bad, 0);
+	EXPECT_EQ(plugin_counters.first_passive_damping, 0.37);
+	EXPECT_EQ(plugin_counters.passive_damping, 0.11);
 	EXPECT_GT(result.clock_after_reload, result.clock_before_reload);
 	EXPECT_EQ(sim_clock.decreases, 0);
 

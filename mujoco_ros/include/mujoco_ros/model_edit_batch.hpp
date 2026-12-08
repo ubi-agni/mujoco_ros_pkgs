@@ -51,6 +51,10 @@ std::optional<DofSpan> FindJointDofSpan(const mjModel &model, const std::string 
 bool IsValidDofValue(double value);
 /// Broadcasts `value` to every DOF of `span`. `field` must be a DOF scalar field; the caller validated `value`.
 void WriteDofSpan(mjModel &model, ModelEditField field, DofSpan span, double value);
+/// Current per-DOF values of `span` (not a broadcast scalar: a compiled joint can carry different ones).
+std::vector<double> ReadDofSpan(const mjModel &model, ModelEditField field, DofSpan span);
+/// Puts back what ReadDofSpan returned; `values.size()` must be `span.count`.
+void RestoreDofSpan(mjModel &model, ModelEditField field, DofSpan span, const std::vector<double> &values);
 
 /// Writes `value` to every DOF of the named joint.
 struct JointDofEdit

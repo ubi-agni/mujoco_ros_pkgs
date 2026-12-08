@@ -785,6 +785,234 @@ TEST_F(ClaimedDofCore, FailedPluginLoadLeavesNoOrphanClaim)
 	}
 }
 
+// --- Claimed DOF writes: what the next mj_step sees ---
+
+class ClaimedDofWrite : public ClaimedDofCore
+{
+protected:
+	static constexpr double kQvel = 2.0;
+
+	// Runs one step from a moving state; returns qfrc_passive of the claimed dof (mj_passive reads dof_damping).
+	double StepPassiveForce()
+	{
+		data_->qvel[joint_dof_] = kQvel;
+		mj_step(model_.get(), data_.get());
+		return data_->qfrc_passive[joint_dof_];
+	}
+
+	// frictionloss value of the dof's friction constraint row after a step; -1 when mj_makeConstraint dropped it.
+	double StepFrictionlossRow()
+	{
+		data_->qvel[joint_dof_] = kQvel;
+		mj_step(model_.get(), data_.get());
+		for (int i = 0; i < data_->nefc; ++i) {
+			if (data_->efc_type[i] == mjCNSTR_FRICTION_DOF && data_->efc_id[i] == joint_dof_) {
+				return data_->efc_frictionloss[i];
+			}
+		}
+		return -1.0;
+	}
+};
+
+TEST_F(ClaimedDofWrite, LoadSetDampingIsSeenByTheFirstStep)
+{
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		const auto handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		writer_.set(handle, 1.5);
+		EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 1.5) << "set writes through immediately";
+	}
+	EXPECT_NEAR(StepPassiveForce(), -1.5 * kQvel, 1e-12) << "compile-time damping 0.2 would give -0.4";
+}
+
+TEST_F(ClaimedDofWrite, LoadSetFrictionlossIsSeenByTheFirstStep)
+{
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		const auto handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss);
+		writer_.set(handle, 0.8);
+	}
+	EXPECT_DOUBLE_EQ(StepFrictionlossRow(), 0.8) << "compile-time frictionloss 0.3 would give 0.3";
+}
+
+TEST_F(ClaimedDofWrite, ZeroFrictionlossDropsTheRowWithoutACoreFloor)
+{
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		const auto handle = core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss);
+		writer_.set(handle, 0.0);
+	}
+	EXPECT_DOUBLE_EQ(model_->dof_frictionloss[joint_dof_], 0.0);
+	EXPECT_DOUBLE_EQ(StepFrictionlossRow(), -1.0);
+}
+
+TEST_F(ClaimedDofWrite, LastStageSetIsSeenByTheNextStepNotTheOneThatJustRan)
+{
+	const auto handle   = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	const double before = StepPassiveForce();
+	EXPECT_NEAR(before, -0.2 * kQvel, 1e-12);
+
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+		writer_.set(handle, 3.0);
+		EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 3.0);
+	}
+	EXPECT_DOUBLE_EQ(data_->qfrc_passive[joint_dof_], before) << "the finished step is not recomputed";
+
+	EXPECT_NEAR(StepPassiveForce(), -3.0 * kQvel, 1e-12);
+}
+
+TEST_F(ClaimedDofWrite, SetLeavesOtherDofsAlone)
+{
+	const int other = 1 - joint_dof_;
+	ASSERT_EQ(model_->nv, 2);
+	const double other_before = model_->dof_damping[other];
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		writer_.set(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), 4.0);
+	}
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 4.0);
+	EXPECT_DOUBLE_EQ(model_->dof_damping[other], other_before);
+}
+
+TEST_F(ClaimedDofWrite, InvalidSetLeavesTheModelUnchanged)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	const auto damping  = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+	const auto friction = core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss);
+	for (const double bad :
+	     { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -0.5 }) {
+		EXPECT_THROW(writer_.set(damping, bad), std::invalid_argument);
+		EXPECT_THROW(writer_.set(friction, bad), std::invalid_argument);
+	}
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.2);
+	EXPECT_DOUBLE_EQ(model_->dof_frictionloss[joint_dof_], 0.3);
+}
+
+TEST_F(ClaimedDofWrite, SetOutsideTheWindowLeavesTheModelUnchanged)
+{
+	const auto handle = ClaimInLoad("arm_joint", ModelEditField::kDofDamping);
+	EXPECT_THROW(writer_.set(handle, 9.0), std::logic_error);
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.2);
+}
+
+TEST_F(ClaimedDofWrite, RebindRestoresClaimTimeValues)
+{
+	struct NoPlugins final : IPluginAdapterFactory
+	{
+		std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override { return {}; }
+	} factory;
+	core_.AttachPluginFactory(factory);
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		core_.RebindPlugins(model_.get(), data_.get(), kGen);
+		const auto damping  = core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping);
+		const auto friction = core_.ClaimDofParam("arm_joint", ModelEditField::kDofFrictionloss);
+		writer_.set(damping, 5.0);
+		writer_.set(friction, 6.0);
+		writer_.set(damping, 7.0);
+	}
+	{
+		ScopedDofWriteWindow last(core_, *model_, kGen, DofWriteWindowKind::kLastStage);
+		EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 7.0);
+	}
+	{
+		// The next Plugin Generation drops the claims of the previous one: values go back to claim time.
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		core_.RebindPlugins(model_.get(), data_.get(), kGen);
+		EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.2);
+		EXPECT_DOUBLE_EQ(model_->dof_frictionloss[joint_dof_], 0.3);
+	}
+	core_.QuiescePlugins();
+}
+
+TEST_F(ClaimedDofWrite, QuiesceWithTheLiveModelRestoresClaimTimeValues)
+{
+	ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+	writer_.set(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), 5.0);
+	core_.QuiescePlugins();
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.2);
+}
+
+TEST_F(ClaimedDofWrite, FailedPluginLoadRestoresWhatItSeeded)
+{
+	struct SeedThenFailAdapter final : IPluginAdapter
+	{
+		SeedThenFailAdapter(MiddlewareCore &core) : core_(core) {}
+		const std::string &Name() const override { return name_; }
+		const std::string &Type() const override { return name_; }
+		bool Load(const mjModel *, mjData *, std::string &error) override
+		{
+			DofParamWriter(core_).set(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), 8.0);
+			error = "load failed after seeding";
+			return false;
+		}
+		void Control(const mjModel *, mjData *) override {}
+		void Passive(const mjModel *, mjData *) override {}
+		void Render(const mjModel *, mjData *, mjvScene *) override {}
+		void LastStage(const mjModel *, mjData *) override {}
+		void Reset() override {}
+		void GeometryChanged(const mjModel *, mjData *, int) override {}
+		PluginStat Statistics() const override { return {}; }
+		void *BackendObject() override { return nullptr; }
+		MiddlewareCore &core_;
+		std::string name_ = "seed_then_fail";
+	};
+	struct Factory final : IPluginAdapterFactory
+	{
+		Factory(MiddlewareCore &core) : core_(core) {}
+		std::vector<std::unique_ptr<IPluginAdapter>> CreateAdapters() override
+		{
+			std::vector<std::unique_ptr<IPluginAdapter>> adapters;
+			adapters.push_back(std::make_unique<SeedThenFailAdapter>(core_));
+			return adapters;
+		}
+		MiddlewareCore &core_;
+	} factory(core_);
+	core_.AttachPluginFactory(factory);
+
+	PluginLoadReport report;
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		report = core_.RebindPlugins(model_.get(), data_.get(), kGen);
+	}
+	ASSERT_FALSE(report.failures.empty());
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 0.2) << "a failed Load must not leave its seed behind";
+	core_.QuiescePlugins();
+}
+
+TEST_F(ClaimedDofWrite, QuiesceAfterTheModelIsGoneNeverTouchesIt)
+{
+	// The host frees the old model before it quiesces (reload, recompile): no window, nothing to restore into.
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		writer_.set(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), 5.0);
+	}
+	model_.reset();
+	EXPECT_NO_THROW(core_.QuiescePlugins());
+}
+
+TEST_F(ClaimedDofWrite, WindowOnAnotherModelDoesNotRestoreIntoIt)
+{
+	// Recompile: the claims were made on the old model, the window now holds the new one (new generation).
+	{
+		ScopedDofWriteWindow window(core_, *model_, kGen, DofWriteWindowKind::kLoad);
+		writer_.set(core_.ClaimDofParam("arm_joint", ModelEditField::kDofDamping), 5.0);
+	}
+	char err[512] = "";
+	mjSpec *spec  = mj_parseXMLString(kXml, nullptr, err, sizeof(err));
+	ASSERT_NE(spec, nullptr) << err;
+	std::unique_ptr<mjModel, ModelDeleter> fresh(mj_compile(spec, nullptr));
+	mj_deleteSpec(spec);
+	fresh->dof_damping[joint_dof_] = 0.77;
+	{
+		ScopedDofWriteWindow window(core_, *fresh, ModelGeneration(kGen.value() + 1), DofWriteWindowKind::kLoad);
+		core_.QuiescePlugins();
+	}
+	EXPECT_DOUBLE_EQ(fresh->dof_damping[joint_dof_], 0.77);
+	EXPECT_DOUBLE_EQ(model_->dof_damping[joint_dof_], 5.0) << "the replaced model is dead to Core, not restored";
+}
+
 TEST(DofSpanHelpers, FreeAndBallJointsSpanSixAndThreeDofs)
 {
 	constexpr const char *xml = R"(

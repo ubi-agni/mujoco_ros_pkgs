@@ -286,6 +286,11 @@ private:
 		ModelEditField field;
 		ModelGeneration generation;
 		std::uint64_t claim_id;
+		/// The model the claim was made on and the span values at claim time. Restored only while the write window
+		/// still holds that same model (and generation); otherwise the model was replaced and is never touched.
+		mjModel *model;
+		DofSpan span;
+		std::vector<double> restore;
 	};
 	/// Never reset, so claim ids stay unique across teardowns. Guarded like dof_claims_.
 	std::uint64_t next_claim_id_ = 1;

@@ -20,24 +20,47 @@ bool IsValidDofValue(double value)
 	return std::isfinite(value) && value >= 0.0;
 }
 
-void WriteDofSpan(mjModel &model, ModelEditField field, DofSpan span, double value)
+namespace {
+
+mjtNum *DofFieldArray(mjModel &model, ModelEditField field)
 {
-	mjtNum *dst = nullptr;
 	switch (field) {
 		case ModelEditField::kDofArmature:
-			dst = model.dof_armature;
-			break;
+			return model.dof_armature;
 		case ModelEditField::kDofDamping:
-			dst = model.dof_damping;
-			break;
+			return model.dof_damping;
 		case ModelEditField::kDofFrictionloss:
-			dst = model.dof_frictionloss;
-			break;
+			return model.dof_frictionloss;
 		default:
-			throw std::logic_error("WriteDofSpan: not a DOF scalar field");
+			throw std::logic_error("not a DOF scalar field");
 	}
+}
+
+} // namespace
+
+void WriteDofSpan(mjModel &model, ModelEditField field, DofSpan span, double value)
+{
+	mjtNum *dst = DofFieldArray(model, field);
 	for (int i = 0; i < span.count; ++i) {
 		dst[span.adr + i] = value;
+	}
+}
+
+std::vector<double> ReadDofSpan(const mjModel &model, ModelEditField field, DofSpan span)
+{
+	// DofFieldArray only reads here; the const is dropped to reuse its field switch.
+	const mjtNum *src = DofFieldArray(const_cast<mjModel &>(model), field);
+	return std::vector<double>(src + span.adr, src + span.adr + span.count);
+}
+
+void RestoreDofSpan(mjModel &model, ModelEditField field, DofSpan span, const std::vector<double> &values)
+{
+	if (static_cast<int>(values.size()) != span.count) {
+		throw std::logic_error("RestoreDofSpan: value count does not match the DOF span");
+	}
+	mjtNum *dst = DofFieldArray(model, field);
+	for (int i = 0; i < span.count; ++i) {
+		dst[span.adr + i] = values[static_cast<std::size_t>(i)];
 	}
 }
 

@@ -29,7 +29,9 @@ double QuatNorm(const std::array<double, 4> &q)
 
 const char *DofFieldName(ModelEditField field)
 {
-	return field == ModelEditField::kDofDamping ? "damping" : field == ModelEditField::kDofFrictionloss ? "frictionloss" : "field";
+	return field == ModelEditField::kDofDamping      ? "damping" :
+	       field == ModelEditField::kDofFrictionloss ? "frictionloss" :
+	                                                   "field";
 }
 
 /// Empty string when valid, otherwise the first offender. Reads only; the batch is all-or-nothing.
@@ -406,7 +408,8 @@ DofParamHandle MiddlewareCore::ClaimDofParam(const std::string &joint, ModelEdit
 	handle.span_       = *span;
 	handle.slot_       = static_cast<std::uint32_t>(dof_claims_.size());
 	handle.claim_id_   = next_claim_id_++;
-	dof_claims_.push_back({ joint, field, write_generation_, handle.claim_id_ });
+	dof_claims_.push_back({ joint, field, write_generation_, handle.claim_id_, write_model_, *span,
+	                        ReadDofSpan(*write_model_, field, *span) });
 	return handle;
 }
 
@@ -422,17 +425,30 @@ void MiddlewareCore::SetDofParam(DofParamHandle handle, double value)
 	if (handle.generation_ != write_generation_) {
 		throw std::logic_error("DOF param handle belongs to another model generation");
 	}
-	if (handle.slot_ >= dof_claims_.size() || dof_claims_[handle.slot_].claim_id != handle.claim_id_) {
+	if (handle.slot_ >= dof_claims_.size() || dof_claims_[handle.slot_].claim_id != handle.claim_id_ ||
+	    dof_claims_[handle.slot_].model != write_model_) {
 		throw std::logic_error("DOF param handle is not claimed");
 	}
 	if (!IsValidDofValue(value)) {
 		throw std::invalid_argument("DOF param needs a finite, non-negative value");
 	}
-	// The model write itself (WriteDofSpan on write_model_) lands with the immediate-write step of the claim path.
+	// Same helper as the batch path. The next mj_step reads it: Load -> step 1, LastStage -> the following step.
+	// Unlike a batch this does not mark the model edited: the plugin re-seeds it every Load/LastStage, and a copy-back
+	// of a value rewritten at 1 kHz would bake it into the spec (and run on every recompile).
+	WriteDofSpan(*write_model_, handle.field_, handle.span_, value);
 }
 
 void MiddlewareCore::ClearDofClaims()
 {
+	// Release puts claim-time values back, but only into the model the open write window holds. A closed window means
+	// the host may already have freed the model (reload, recompile, shutdown): it is replaced and never touched.
+	if (write_model_ != nullptr) {
+		for (const auto &claim : dof_claims_) {
+			if (claim.model == write_model_ && claim.generation == write_generation_) {
+				RestoreDofSpan(*write_model_, claim.field, claim.span, claim.restore);
+			}
+		}
+	}
 	std::lock_guard<std::mutex> lock(model_edit_mutex_);
 	dof_claims_.clear();
 }
