@@ -171,3 +171,17 @@ TEST(ViewerRegistry, WebCannotStealWhenPolicyOff)
 	EXPECT_FALSE(r.TryStealControl(2));
 	EXPECT_EQ(r.Role(2), ViewerRole::Passive);
 }
+
+TEST(ViewerRegistry, RegisterPassiveNeverFillsVacantSlot)
+{
+	ViewerRegistry registry(true);
+	registry.RegisterPassive(10, ViewerKind::Web);
+	EXPECT_EQ(registry.Role(10), ViewerRole::Passive);
+	EXPECT_EQ(registry.ActiveSlot(), ActiveSlotState::Vacant);
+	EXPECT_THROW(registry.RegisterPassive(10, ViewerKind::Web), std::invalid_argument);
+	EXPECT_THROW(registry.Register(10, ViewerKind::Web), std::invalid_argument);
+
+	// It can still be given the slot explicitly.
+	EXPECT_TRUE(registry.TryTakeControl(10));
+	EXPECT_EQ(registry.Role(10), ViewerRole::Active);
+}

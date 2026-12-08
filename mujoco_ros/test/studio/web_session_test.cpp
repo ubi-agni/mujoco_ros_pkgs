@@ -21,6 +21,7 @@ using mujoco_ros::studio::ViewerRegistry;
 using mujoco_ros::studio::ViewerRole;
 using mujoco_ros::studio::web::ClassifyStateMessage;
 using mujoco_ros::studio::web::Clock;
+using mujoco_ros::studio::web::ControlIntent;
 using mujoco_ros::studio::web::RosterLine;
 using mujoco_ros::studio::web::SendWindow;
 using mujoco_ros::studio::web::SessionTable;
@@ -51,7 +52,7 @@ TEST(WebSession, ClassifyControlMessages)
 	EXPECT_EQ(ClassifyStateMessage("state_ack"), StateMessage::kAck);
 	EXPECT_EQ(ClassifyStateMessage("heartbeat"), StateMessage::kHeartbeat);
 	EXPECT_EQ(ClassifyStateMessage("request_control"), StateMessage::kRequestControl);
-	EXPECT_EQ(ClassifyStateMessage("force_control"), StateMessage::kIgnoredControl);
+	EXPECT_EQ(ClassifyStateMessage("force_control"), StateMessage::kForceControl);
 	EXPECT_EQ(ClassifyStateMessage("leave_queue"), StateMessage::kIgnoredControl);
 	for (const char *text : { "", "Heartbeat", "request_control ", " state_ack", "grant", "max_spectators=32",
 	                          "theme=dark", "request_control\n" }) {
@@ -180,7 +181,7 @@ TEST(WebSession, CapRejectsBeyondSpectatorsPlusHolder)
 	EXPECT_THROW(table.Connect("", kT0), std::invalid_argument);
 }
 
-TEST(WebSession, WebNeverActiveEvenWhenSlotVacant)
+TEST(WebSession, SessionsNeverTakeActiveEvenWhenWebActiveAllowed)
 {
 	ViewerRegistry registry(false);
 	SessionTable table(registry);
@@ -191,12 +192,43 @@ TEST(WebSession, WebNeverActiveEvenWhenSlotVacant)
 	EXPECT_EQ(registry.Role(a.id), ViewerRole::Passive);
 	EXPECT_EQ(registry.ActiveSlot(), ActiveSlotState::Vacant);
 
-	// A registry that would grant Web Active is refused rather than trusted.
+	// A /state session only watches: even a registry that lets Web hold Active leaves it Passive and the slot
+	// vacant. Active goes to the /ui holder, which the listener registers itself.
 	ViewerRegistry permissive(true);
-	SessionTable strict(permissive);
-	EXPECT_THROW(strict.Connect("b", kT0), std::logic_error);
-	EXPECT_EQ(strict.Count(), 0);
+	SessionTable watching(permissive);
+	const auto b = watching.Connect("b", kT0);
+	ASSERT_TRUE(b.ok);
+	EXPECT_EQ(permissive.Role(b.id), ViewerRole::Passive);
 	EXPECT_EQ(permissive.ActiveSlot(), ActiveSlotState::Vacant);
+	EXPECT_EQ(watching.Count(), 1);
+	EXPECT_TRUE(permissive.TryTakeControl(b.id)) << "the slot is free for an explicit Take";
+}
+
+TEST(WebSession, ReservationCarriesControlIntentToTheUiClaim)
+{
+	ViewerRegistry registry(true);
+	SessionTable table(registry);
+	table.Connect("a", kT0);
+	table.Connect("b", kT0);
+	table.Connect("c", kT0);
+
+	ASSERT_TRUE(table.ReserveUi("a", kT0, ControlIntent::kSteal));
+	ASSERT_TRUE(table.ClaimUi("a", kT0));
+	EXPECT_EQ(table.TakeHolderIntent(), ControlIntent::kSteal);
+	EXPECT_EQ(table.TakeHolderIntent(), ControlIntent::kNone) << "an intent is applied once";
+	table.ReleaseUi("a");
+
+	ASSERT_TRUE(table.ReserveUi("b", kT0, ControlIntent::kTake));
+	ASSERT_TRUE(table.ClaimUi("b", kT0));
+	EXPECT_EQ(table.TakeHolderIntent(), ControlIntent::kTake);
+	table.ReleaseUi("b");
+
+	ASSERT_TRUE(table.ClaimUi("c", kT0)); // no reservation: first /ui alone, nothing asked
+	EXPECT_EQ(table.TakeHolderIntent(), ControlIntent::kNone);
+	EXPECT_TRUE(table.IsHolderSid("c"));
+	EXPECT_FALSE(table.IsHolderSid("a"));
+	table.ReleaseUi("c");
+	EXPECT_FALSE(table.IsHolderSid("c"));
 }
 
 TEST(WebSession, RegistryFailureRejectsSession)

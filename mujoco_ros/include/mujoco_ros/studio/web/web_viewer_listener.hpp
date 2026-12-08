@@ -70,9 +70,19 @@ private:
  *
  * HTTP: `/` and the client files from the dist dir, `/assets/<file>` from the Studio assets dir, `/model[?...]`
  * from the model store. WebSocket: `/state` streams the latest state payload to every browser, with roster text and
- * `state_ack` flow control; `/ui` gives one browser (the holder) the Passive Studio UI through the attached
- * WebUiPort; `/drop` is refused with 4004. Every browser session is registered in `registry` as a Passive
- * ViewerKind::Web connection, and the `/ui` holder as kUiHolderId.
+ * `state_ack` flow control; `/ui` gives one browser (the holder) the Studio UI through the attached WebUiPort;
+ * `/drop` is accepted only from the Active `/ui` holder and refused with 4004 for anyone else.
+ *
+ * Roles. Every `/state` session is registered in `registry` as a Passive ViewerKind::Web connection and never holds
+ * Active. The `/ui` holder is registered as kUiHolderId once its session starts, and only it can be Active:
+ *   - alone (slot vacant, no Native viewer registered) the first `/ui` is Active, when the registry lets Web hold
+ * Active;
+ *   - `request_control` takes a vacant Active slot for the page, and grants it the vacant `/ui` slot;
+ *   - `force_control` does the same, and also steals an occupied slot where the registry's matrix allows (Native over
+ *     Web, Web over Web, never Web over Native); otherwise nothing changes;
+ *   - losing Active (a steal, or a Take elsewhere) leaves the holder Passive on the same `/ui` slot, which frees only
+ *     when its socket closes. Passive keeps the free camera and pause/speed;
+ *   - `leave_queue` is ignored: there is no control queue, and nobody is promoted when the Active viewer leaves.
  *
  * WebSocket upgrades carrying an `Origin` whose host and port differ from the `Host` header are refused with 403, so
  * a web page from another origin cannot open `/state` or `/ui`.

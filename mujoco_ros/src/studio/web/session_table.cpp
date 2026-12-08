@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace mujoco_ros::studio::web {
 
@@ -22,7 +23,10 @@ StateMessage ClassifyStateMessage(std::string_view text)
 	if (text == "request_control") {
 		return StateMessage::kRequestControl;
 	}
-	if (text == "force_control" || text == "leave_queue") {
+	if (text == "force_control") {
+		return StateMessage::kForceControl;
+	}
+	if (text == "leave_queue") {
 		return StateMessage::kIgnoredControl;
 	}
 	return StateMessage::kOther;
@@ -99,10 +103,7 @@ SessionTable::Admit SessionTable::Connect(const std::string &sid, Clock::time_po
 
 	const ViewerConnectionId id = next_id_++;
 	try {
-		if (registry_.Register(id, ViewerKind::Web) != ViewerRole::Passive) {
-			registry_.Unregister(id);
-			throw std::logic_error("ViewerRegistry granted a web viewer the Active role");
-		}
+		registry_.RegisterPassive(id, ViewerKind::Web);
 	} catch (...) {
 		// A replaced socket is already unregistered, so its sid is left without a session.
 		if (it != sessions_.end()) {
@@ -142,7 +143,8 @@ bool SessionTable::ClaimUi(const std::string &sid, Clock::time_point now)
 	if (holder_ || (reservation_ && reservation_->sid != sid)) {
 		return false;
 	}
-	holder_ = sid;
+	holder_        = sid;
+	holder_intent_ = reservation_ ? reservation_->intent : ControlIntent::kNone;
 	reservation_.reset();
 	return true;
 }
@@ -151,16 +153,22 @@ void SessionTable::ReleaseUi(const std::string &sid)
 {
 	if (holder_ == sid) {
 		holder_.reset();
+		holder_intent_ = ControlIntent::kNone;
 	}
 }
 
-bool SessionTable::ReserveUi(const std::string &sid, Clock::time_point now)
+ControlIntent SessionTable::TakeHolderIntent()
+{
+	return std::exchange(holder_intent_, ControlIntent::kNone);
+}
+
+bool SessionTable::ReserveUi(const std::string &sid, Clock::time_point now, ControlIntent intent)
 {
 	ExpireReservation(now);
 	if (holder_ || reservation_ || sessions_.count(sid) == 0) {
 		return false;
 	}
-	reservation_ = Reservation{ sid, now };
+	reservation_ = Reservation{ sid, now, intent };
 	return true;
 }
 

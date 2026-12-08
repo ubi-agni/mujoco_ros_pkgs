@@ -17,15 +17,25 @@ using Clock = std::chrono::steady_clock;
 /// Roster text frame sent on `/state`. The control queue of the stock viewer is not offered, so its fields are 0.
 std::string RosterLine(int viewers, bool holder, int max_spectators);
 
-/// Text messages a browser sends on `/state`. `force_control` and `leave_queue` belong to the stock control queue,
-/// which is not offered: they are recognized only so they can be ignored.
+/// Text messages a browser sends on `/state`. `request_control` takes a vacant slot, `force_control` also steals from
+/// a lower-ranked holder. `leave_queue` belongs to the stock control queue, which is not offered: it is recognized only
+/// so it can be ignored.
 enum class StateMessage
 {
 	kAck,
 	kHeartbeat,
 	kRequestControl,
+	kForceControl,
 	kIgnoredControl,
 	kOther
+};
+
+/// What a page asked for with the control message that reserved its `/ui` slot. Applied once its `/ui` session starts.
+enum class ControlIntent
+{
+	kNone, ///< No message: the page opened `/ui` on its own, so only the first-/ui-alone rule can make it Active.
+	kTake, ///< `request_control`: take the Active slot if it is vacant.
+	kSteal ///< `force_control`: take it if vacant, else steal it where the registry allows.
 };
 
 /// Exact, case-sensitive match of untrusted browser text; anything unrecognized is `kOther`.
@@ -60,9 +70,11 @@ private:
 /**
  * @brief Browser sessions of the web viewer: the `/state` sockets and the single `/ui` slot.
  *
- * Every admitted `/state` session is registered in the host ViewerRegistry as ViewerKind::Web and must come back
- * Passive: a session the registry made Active is unregistered and Connect throws. The UI slot is keyed by the page's
- * session id (`sid`) because its `/ui` socket may open before its `/state` session.
+ * Every admitted `/state` session is registered in the host ViewerRegistry as a Passive ViewerKind::Web viewer, even
+ * when the registry lets Web hold Active and the slot is vacant: a `/state` session only watches. Active goes to the
+ * `/ui` holder, which the listener registers itself. The UI slot is keyed by the page's session id (`sid`) because its
+ * `/ui` socket may open before its `/state` session. Holding the slot does not depend on the Active role: a holder
+ * that loses Active stays the holder.
  *
  * Mutated only on the listener io thread; Count() may be read from any thread. The registry must outlive the table.
  */
@@ -99,15 +111,20 @@ public:
 	/// Liveness of a session; unknown ids are ignored.
 	void OnHeartbeat(ViewerConnectionId id, Clock::time_point now);
 
-	/// Succeeds when the slot is vacant and unreserved, or reserved for `sid`.
+	/// Succeeds when the slot is vacant and unreserved, or reserved for `sid`; the claim then carries the reservation's
+	/// intent.
 	bool ClaimUi(const std::string &sid, Clock::time_point now);
 	/// Call only for the `/ui` socket whose ClaimUi succeeded: a rejected socket of the same sid must not release it.
 	void ReleaseUi(const std::string &sid);
-	/// Answer to `request_control`: succeeds only for a sid with a `/state` session while the slot is vacant and
-	/// unreserved. The caller then sends `grant`.
-	bool ReserveUi(const std::string &sid, Clock::time_point now);
+	/// Answer to `request_control` / `force_control`: succeeds only for a sid with a `/state` session while the slot
+	/// is vacant and unreserved. The caller then sends `grant`. The intent is handed to the ClaimUi that follows.
+	bool ReserveUi(const std::string &sid, Clock::time_point now, ControlIntent intent = ControlIntent::kNone);
 	/// True when the session's sid holds the UI slot (roster role `controller`).
 	bool IsHolder(ViewerConnectionId id) const;
+	/// True when `sid` holds the UI slot, whether or not it has a `/state` session.
+	bool IsHolderSid(const std::string &sid) const { return holder_ == sid; }
+	/// The intent the current holder claimed the slot with; returns it once, then kNone.
+	ControlIntent TakeHolderIntent();
 
 	/// Expires a reservation unclaimed for kReservationExpiry and returns the non-holder sessions silent for more
 	/// than kSilentKick. The returned sessions stay until the caller closes them and calls Disconnect.
@@ -125,6 +142,7 @@ private:
 	{
 		std::string sid;
 		Clock::time_point at;
+		ControlIntent intent;
 	};
 
 	std::map<std::string, Session>::iterator FindById(ViewerConnectionId id);
@@ -137,6 +155,7 @@ private:
 	ViewerConnectionId next_id_ = kFirstConnectionId;
 	std::map<std::string, Session> sessions_;
 	std::optional<std::string> holder_;
+	ControlIntent holder_intent_ = ControlIntent::kNone;
 	std::optional<Reservation> reservation_;
 	std::atomic<int> count_{ 0 };
 };

@@ -57,6 +57,12 @@ public:
 	/// Throws std::invalid_argument if the id is already registered.
 	ViewerRole Register(ViewerConnectionId id, ViewerKind kind);
 
+	/// Registers a viewer that never fills the slot on joining, even when it is vacant and no Native viewer is
+	/// registered. It can still become Active later through TryTakeControl or TryStealControl. For connections that
+	/// only watch, such as the browsers on the Web `/state` stream. Throws std::invalid_argument if the id is
+	/// already registered.
+	void RegisterPassive(ViewerConnectionId id, ViewerKind kind);
+
 	/// Returns false for an unknown id. Vacates the Active slot when the Active viewer leaves.
 	bool Unregister(ViewerConnectionId id);
 

@@ -23,6 +23,15 @@ ViewerRole ViewerRegistry::Register(ViewerConnectionId id, ViewerKind kind)
 	return viewers_[id].role;
 }
 
+void ViewerRegistry::RegisterPassive(ViewerConnectionId id, ViewerKind kind)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (viewers_.count(id)) {
+		throw std::invalid_argument("viewer connection " + std::to_string(id) + " is already registered");
+	}
+	viewers_[id] = Entry{ kind, ViewerRole::Passive };
+}
+
 bool ViewerRegistry::Unregister(ViewerConnectionId id)
 {
 	std::lock_guard<std::mutex> lock(mutex_);

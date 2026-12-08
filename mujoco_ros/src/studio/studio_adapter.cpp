@@ -42,8 +42,12 @@ thread_local StudioAdapter *stepping_adapter = nullptr;
 } // namespace
 
 StudioAdapter::StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend,
-                             rendering::OffscreenHost &offscreen, bool sim_time_rewind)
-    : core_(core), backend_(backend), offscreen_(offscreen), time_policy_(sim_time_rewind, core.time_publisher())
+                             rendering::OffscreenHost &offscreen, bool sim_time_rewind, bool allow_web_active)
+    : viewers_(allow_web_active)
+    , core_(core)
+    , backend_(backend)
+    , offscreen_(offscreen)
+    , time_policy_(sim_time_rewind, core.time_publisher())
 {
 	if (!core_.HasPluginHost()) {
 		throw std::logic_error("StudioAdapter: attach a plugin factory to the Middleware Core first");

@@ -1296,7 +1296,8 @@ struct WebViewerAdapterFixture
 	{
 		core.AttachPorts(no_config, sim_clock);
 		core.AttachPluginFactory(factory);
-		adapter.emplace(core, backend, offscreen, /*sim_time_rewind=*/false);
+		// These tests cover the Passive-only Web mode; Web Active is tested through the registry and the listener.
+		adapter.emplace(core, backend, offscreen, /*sim_time_rewind=*/false, /*allow_web_active=*/false);
 	}
 };
 
@@ -1323,6 +1324,28 @@ TEST(ViewerMutationGate, WebGuardDeniesWhileSlotVacant)
 	EXPECT_FALSE(web_guard());
 	EXPECT_FALSE(adapter.Viewers().TryTakeControl(f.kWeb)) << "Web viewers stay Passive";
 	EXPECT_FALSE(web_guard());
+}
+
+TEST(ViewerMutationGate, DefaultAdapterLetsWebHoldActive)
+{
+	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_ros::middleware::MiddlewareCore core(backend);
+	NoConfig no_config;
+	core.AttachPorts(no_config, sim_clock);
+	CountingFactory factory;
+	core.AttachPluginFactory(factory);
+	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
+	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_ros::studio::ViewerKind::Web),
+	          mujoco_ros::studio::ViewerRole::Passive)
+	    << "joining never displaces the native Active viewer";
+	EXPECT_FALSE(adapter.Viewers().TryStealControl(kWeb)) << "Web never steals Native";
+
+	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
+	EXPECT_TRUE(adapter.Viewers().TryTakeControl(kWeb));
+	EXPECT_TRUE(adapter.ViewerMutationGuard(kWeb)());
+	EXPECT_TRUE(adapter.ViewerRoleStatus(kWeb).active);
 }
 
 TEST(ViewerRoleUi, WebRoleIsPassive)
@@ -1354,7 +1377,8 @@ TEST(ViewerMutationGate, NativeGuardUnchanged)
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
 	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false,
+	                                          /*allow_web_active=*/false);
 	constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
 	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_ros::studio::ViewerKind::Web),
 	          mujoco_ros::studio::ViewerRole::Passive);

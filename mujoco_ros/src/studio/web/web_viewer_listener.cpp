@@ -248,6 +248,11 @@ struct Core
 	void ScheduleReap();
 	void Reap();
 	void BroadcastRoster();
+	/// Gives the `/ui` holder what its page asked for: a vacant Active slot for any intent, a steal only for kSteal.
+	/// False when it asked for nothing, is not registered yet, or the registry refused.
+	bool ApplyControl(ControlIntent intent);
+	/// True for the `/ui` holder's page while the registry has it Active.
+	bool DropAllowed(const std::string &sid) const;
 	void WakeStateStreams();
 	void SendUiBatch(const std::weak_ptr<WsSession> &holder, std::uint64_t generation,
 	                 std::vector<std::vector<std::byte>> &messages);
@@ -438,8 +443,10 @@ private:
 		} else if (endpoint == Endpoint::kUi) {
 			StartUi();
 		} else if (endpoint == Endpoint::kDrop) {
-			// Loading a dropped model changes the simulation for every viewer; no browser may do that.
-			Close(kCloseNotController, "model drop is not available");
+			// Loading a dropped model changes the simulation for every viewer: only the Active /ui holder may.
+			if (!core_.DropAllowed(sid)) {
+				Close(kCloseNotController, "model drop needs the active controller");
+			}
 		} else {
 			Close(websocket::close_code::policy_error, "unknown endpoint");
 		}
@@ -481,7 +488,19 @@ private:
 			}
 		} else if (endpoint == Endpoint::kUi) {
 			OnUiMessage(text);
+		} else if (endpoint == Endpoint::kDrop) {
+			OnDropMessage();
 		}
+	}
+
+	/// The role is checked on every message: a holder demoted while its socket is open must not keep loading models.
+	void OnDropMessage()
+	{
+		if (!core_.DropAllowed(sid)) {
+			Close(kCloseNotController, "model drop needs the active controller");
+			return;
+		}
+		core_.Debug("[web] ignored a /drop message: dropped files are not loaded yet");
 	}
 
 	void StartState()
@@ -514,10 +533,10 @@ private:
 				TrySendState(now);
 				break;
 			case StateMessage::kRequestControl:
-				if (core_.sessions.ReserveUi(sid, now)) {
-					core_.Debug("[web] UI slot reserved for a requesting browser");
-					SendText("grant");
-				}
+				OnControlMessage(now, ControlIntent::kTake);
+				break;
+			case StateMessage::kForceControl:
+				OnControlMessage(now, ControlIntent::kSteal);
 				break;
 			case StateMessage::kIgnoredControl:
 				core_.Debug("[web] ignored control queue message '" + text + "'");
@@ -527,6 +546,25 @@ private:
 			case StateMessage::kOther:
 				core_.Debug("[web] ignored an unknown /state message");
 				break;
+		}
+	}
+
+	/// `request_control` / `force_control`. A page that holds `/ui` already has its UI, so only the Active role can
+	/// change. Any other page is granted the vacant `/ui` slot and gets the role when its session starts.
+	void OnControlMessage(Clock::time_point now, ControlIntent intent)
+	{
+		const char *name = intent == ControlIntent::kSteal ? "force_control" : "request_control";
+		if (core_.sessions.IsHolderSid(sid)) {
+			if (!core_.ApplyControl(intent)) {
+				core_.Debug(std::string("[web] ") + name + " from the UI holder changed nothing");
+			}
+			return;
+		}
+		if (core_.sessions.ReserveUi(sid, now, intent)) {
+			core_.Debug(std::string("[web] UI slot reserved for a browser sending ") + name);
+			SendText("grant");
+		} else {
+			core_.Debug(std::string("[web] ignored ") + name + ": the UI slot is not vacant");
 		}
 	}
 
@@ -649,11 +687,14 @@ private:
 			return;
 		}
 		hello_timer_.cancel();
-		if (core_.registry.Register(WebViewerListener::kUiHolderId, ViewerKind::Web) != ViewerRole::Passive) {
-			core_.registry.Unregister(WebViewerListener::kUiHolderId);
-			throw std::logic_error("ViewerRegistry granted the web UI holder the Active role");
+		// The registry decides the role. Alone (slot vacant, no native viewer) the first /ui comes back Active; with a
+		// native viewer connected it comes back Passive, and only what its page asked for can change that.
+		const ViewerRole role = core_.registry.Register(WebViewerListener::kUiHolderId, ViewerKind::Web);
+		holder_registered_    = true;
+		if (const ControlIntent intent = core_.sessions.TakeHolderIntent();
+		    role == ViewerRole::Passive && intent != ControlIntent::kNone && !core_.ApplyControl(intent)) {
+			core_.Debug("[web] the UI holder's control request changed nothing");
 		}
-		holder_registered_ = true;
 		SendBinary(std::make_shared<const std::vector<std::byte>>(std::move(reply)));
 		core_.Debug("[web] UI session " + std::to_string(generation) + " started");
 		core_.BroadcastRoster();
@@ -921,9 +962,8 @@ private:
 	void ServeModel(std::string_view query, bool keep_alive)
 	{
 		HttpReply reply = core_.models.Handle(query);
-		http::response<http::span_body<const std::byte>> res{
-			http::int_to_status(static_cast<unsigned>(reply.status)), version_
-		};
+		http::response<http::span_body<const std::byte>> res{ http::int_to_status(static_cast<unsigned>(reply.status)),
+			                                                   version_ };
 		res.set(http::field::content_type, reply.content_type);
 		if (reply.status == 200) {
 			res.set(http::field::cache_control, reply.immutable ? "public, max-age=31536000, immutable" : "no-store");
@@ -987,7 +1027,7 @@ private:
 	{
 		stream_.expires_after(kHttpWriteStallTimeout);
 		http::async_write_some(stream_, *serializer,
-		                       [self = shared_from_this(), message, serializer,
+		                       [self  = shared_from_this(), message, serializer,
 		                        owner = std::move(owner)](error_code ec, std::size_t) mutable {
 			                       if (ec) {
 				                       self->End();
@@ -1128,6 +1168,27 @@ void Core::BroadcastRoster()
 			session->SendText(RosterLine(viewers, sessions.IsHolder(session->id), kMaxSpectators));
 		}
 	}
+}
+
+bool Core::ApplyControl(ControlIntent intent)
+{
+	constexpr ViewerConnectionId holder = WebViewerListener::kUiHolderId;
+	const auto role                     = registry.Role(holder);
+	if (!role || *role == ViewerRole::Active || intent == ControlIntent::kNone) {
+		return false;
+	}
+	// A vacant slot is taken, never stolen, whichever message came in; an occupied one only changes hands where the
+	// registry's matrix allows it (never from Native Active).
+	if (registry.TryTakeControl(holder)) {
+		return true;
+	}
+	return intent == ControlIntent::kSteal && registry.TryStealControl(holder);
+}
+
+bool Core::DropAllowed(const std::string &sid) const
+{
+	return sessions.IsHolderSid(sid) &&
+	       static_cast<bool>(registry.TryAcquireActiveOperation(WebViewerListener::kUiHolderId));
 }
 
 void Core::WakeStateStreams()

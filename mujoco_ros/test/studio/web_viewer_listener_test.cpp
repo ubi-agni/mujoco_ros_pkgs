@@ -190,7 +190,8 @@ protected:
 
 	fs::path root_;
 	WebViewerOptions options_;
-	ViewerRegistry registry_{ false };
+	// Web may hold Active, as in production; tests of the Passive-only mode build their own registry.
+	ViewerRegistry registry_{ true };
 	std::unique_ptr<WebUiPort> ui_port_;
 	std::unique_ptr<WebViewerListener> listener_;
 };
@@ -486,21 +487,162 @@ TEST_F(WebViewerListenerTest, RequestControlGrantsWhenVacant)
 	ClaimUi("b");
 }
 
-TEST_F(WebViewerListenerTest, ForceControlIgnored)
+TEST_F(WebViewerListenerTest, ForceControlIgnoredWhenNativeActive)
 {
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Active);
 	WebViewerListener &listener = StartWithUi();
-	const auto holder           = ClaimUi("a");
+	WsClient holder_state(P(), "/state?sid=a");
+	const auto holder = ClaimUi("a");
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
 	WsClient spectator(P(), "/state?sid=b");
+
+	// Web never steals Native Active: not from the /ui holder, and a spectator gets no /ui from it either.
+	holder_state.SendText("force_control");
 	spectator.SendText("force_control");
 	spectator.SendText("leave_queue");
 	ExpectNoGrant(Barrier(spectator));
+	Barrier(holder_state);
+	EXPECT_EQ(registry_.Role(1), ViewerRole::Active);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
 
 	holder->SendBinary(Input());
 	const UiFrameBatch batch = TakeFrameAfterInput();
 	ASSERT_TRUE(listener.UiWindowOpen());
 	Publish(batch);
 	ExpectBatch(*holder, batch);
+}
+
+TEST_F(WebViewerListenerTest, ForceControlStealsWebActiveWhenAllowed)
+{
+	// Another Web viewer holds Active; the page that holds /ui is Passive until it forces control.
+	ASSERT_EQ(registry_.Register(7, ViewerKind::Web), ViewerRole::Active);
+	StartWithUi();
+	WsClient state(P(), "/state?sid=a");
+	const auto ui = ClaimUi("a");
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+
+	state.SendText("request_control");
+	Barrier(state);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive)
+	    << "request_control takes a vacant slot only, never a steal";
+	EXPECT_EQ(registry_.Role(7), ViewerRole::Active);
+
+	WsClient forcing(P(), "/state?sid=a");
+	forcing.SendText("force_control");
+	Barrier(forcing);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+	EXPECT_EQ(registry_.Role(7), ViewerRole::Passive) << "the prior holder stays registered, Passive";
+	EXPECT_EQ(registry_.ActiveSlot(), ActiveSlotState::Occupied);
+}
+
+TEST_F(WebViewerListenerTest, ForceControlOnVacantSlotTakesIt)
+{
+	// A native viewer is registered but Passive, and the slot is vacant: the Web /ui holder falls through to Take.
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Active);
+	ASSERT_EQ(registry_.Register(2, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.Unregister(1));
+	StartWithUi();
+	WsClient state(P(), "/state?sid=a");
+	const auto ui = ClaimUi("a");
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive)
+	    << "joining never fills a vacated slot";
+
+	state.SendText("force_control");
+	Barrier(state);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+	EXPECT_EQ(registry_.Role(2), ViewerRole::Passive);
+}
+
+TEST_F(WebViewerListenerTest, RequestControlTakesVacantSlotWhileNativePassive)
+{
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Active);
+	ASSERT_EQ(registry_.Register(2, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.Unregister(1));
+	StartWithUi();
+	WsClient state(P(), "/state?sid=a");
+	state.SendText("request_control");
+	std::optional<std::string> text;
+	while ((text = state.ReadText()) && text->rfind("viewers=", 0) == 0) {
+	}
+	ASSERT_EQ(text, "grant");
+
+	const auto ui = ClaimUi("a");
+	EXPECT_TRUE(WaitFor([&] { return registry_.Role(WebViewerListener::kUiHolderId) == ViewerRole::Active; }))
+	    << "the granted page takes the vacant slot even with a Passive native viewer connected";
+	EXPECT_EQ(registry_.Role(2), ViewerRole::Passive);
+}
+
+TEST_F(WebViewerListenerTest, FirstUiClaimBecomesActiveWhenAlone)
+{
+	WebViewerListener &listener = StartWithUi();
+	WsClient spectator(P(), "/state?sid=b");
+	WsClient state(P(), "/state?sid=a");
+	ASSERT_TRUE(WaitFor([&] { return listener.ClientCount() == 2; }));
+	const auto first = SessionTable::kFirstConnectionId;
+	EXPECT_EQ(registry_.Role(first), ViewerRole::Passive) << "a /state session alone never takes the slot";
+	EXPECT_EQ(registry_.Role(first + 1), ViewerRole::Passive);
+	EXPECT_EQ(registry_.ActiveSlot(), ActiveSlotState::Vacant);
+
+	const auto ui = ClaimUi("a");
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+	EXPECT_EQ(registry_.Role(first), ViewerRole::Passive);
+	EXPECT_EQ(registry_.Role(first + 1), ViewerRole::Passive);
+}
+
+TEST_F(WebViewerListenerTest, FirstUiClaimStaysPassiveWhenWebActiveNotAllowed)
+{
+	ViewerRegistry passive_only(false);
+	listener_ = std::make_unique<WebViewerListener>(options_, passive_only);
+	listener_->Start();
+	listener_->AttachUiPort(&UiPort());
+	WsClient state(P(), "/state?sid=a");
+	const auto ui = ClaimUi("a");
+	state.SendText("request_control");
+	state.SendText("force_control");
+	Barrier(state);
+	EXPECT_EQ(passive_only.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+	EXPECT_EQ(passive_only.ActiveSlot(), ActiveSlotState::Vacant);
+
+	const auto drop = Ws("/drop?sid=a");
+	drop->SendBinary(AsBytes("file"));
+	EXPECT_FALSE(drop->Read());
+	EXPECT_EQ(drop->CloseCode(), 4004);
+	listener_.reset(); // before `passive_only` goes away
+}
+
+TEST_F(WebViewerListenerTest, DemotionKeepsUiSlotPassive)
+{
+	StartWithUi();
+	WsClient state(P(), "/state?sid=a");
+	const auto holder = ClaimUi("a");
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+
+	// A native viewer joins, then takes Active from the Web holder.
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.TryStealControl(1));
 	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+
+	// The browser is still the /ui holder: its session lives and no other page gets the slot.
+	const auto other = Ws("/ui?sid=b");
+	EXPECT_FALSE(other->Read());
+	EXPECT_EQ(other->CloseCode(), 4001);
+	holder->SendBinary(Input());
+	TakeFrameAfterInput();
+	std::optional<std::string> roster;
+	state.SendText("heartbeat");
+	while ((roster = state.ReadText()) && roster->find("role=controller") == std::string::npos) {
+	}
+	EXPECT_TRUE(roster) << "the demoted holder is still the controller of the /ui slot";
+
+	// Its /drop is refused while it is Passive, and force_control cannot take Active back from Native.
+	const auto drop = Ws("/drop?sid=a");
+	drop->SendBinary(AsBytes("file"));
+	EXPECT_FALSE(drop->Read());
+	EXPECT_EQ(drop->CloseCode(), 4004);
+	state.SendText("force_control");
+	Barrier(state);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+	EXPECT_EQ(registry_.Role(1), ViewerRole::Active);
 }
 
 TEST_F(WebViewerListenerTest, ClientBeyondSpectatorCapClosesWith4002)
@@ -542,7 +684,7 @@ TEST_F(WebViewerListenerTest, UiClaimsWhenVacant)
 
 	const auto ui = ClaimUi("a");
 	EXPECT_TRUE(UiPort().PushInput(Input()));
-	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active) << "alone, the first /ui is Active";
 	EXPECT_TRUE(listener.UiWindowOpen());
 	std::optional<std::string> roster;
 	while ((roster = state.ReadText()) && roster->find("role=controller") == std::string::npos) {
@@ -617,16 +759,47 @@ TEST_F(WebViewerListenerTest, UiInputReachesWebContextOnly)
 	})) << "the holder's input never reached the UI";
 }
 
-TEST_F(WebViewerListenerTest, DropClosesWith4004)
+TEST_F(WebViewerListenerTest, DropAcceptedOnlyForActiveUiHolder)
 {
 	StartWithUi();
 	const auto holder = ClaimUi("a");
-	for (const std::string sid : { "a", "b" }) {
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+
+	// The Active /ui holder's drop stays open. The oversized text frame ends it with 1008, so a close of 4004
+	// would mean it was refused.
+	const auto accepted = Ws("/drop?sid=a");
+	accepted->SendBinary(AsBytes("file"));
+	EXPECT_EQ(Barrier(*accepted).size(), 0u);
+	EXPECT_EQ(accepted->CloseCode(), 1008);
+
+	// Anyone else, and an unclaimed sid, is refused.
+	for (const std::string sid : { "b", "ghost" }) {
 		const auto drop = Ws("/drop?sid=" + sid);
 		drop->SendBinary(AsBytes("file"));
 		EXPECT_FALSE(drop->Read());
 		EXPECT_EQ(drop->CloseCode(), 4004) << sid;
 	}
+
+	// Passive holder: refused.
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.TryStealControl(1));
+	const auto passive = Ws("/drop?sid=a");
+	passive->SendBinary(AsBytes("file"));
+	EXPECT_FALSE(passive->Read());
+	EXPECT_EQ(passive->CloseCode(), 4004);
+}
+
+TEST_F(WebViewerListenerTest, DropClosedWhenHolderLosesActive)
+{
+	StartWithUi();
+	const auto holder = ClaimUi("a");
+	const auto drop   = Ws("/drop?sid=a");
+	drop->SendBinary(AsBytes("file"));
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.TryStealControl(1));
+	drop->SendBinary(AsBytes("more"));
+	EXPECT_FALSE(drop->Read());
+	EXPECT_EQ(drop->CloseCode(), 4004) << "a demoted holder's open drop socket is closed on its next message";
 }
 
 TEST_F(WebViewerListenerTest, PublishUiFrameWhileInFlightThrows)

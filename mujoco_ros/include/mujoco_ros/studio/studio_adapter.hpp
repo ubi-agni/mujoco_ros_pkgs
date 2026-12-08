@@ -68,8 +68,9 @@ class StudioAdapter
 {
 public:
 	/// The offscreen host must outlive the adapter. `sim_time_rewind` selects the SimTimePolicy mode.
+	/// `allow_web_active` lets Web viewers hold Active (the host default); false keeps Web Passive-only.
 	StudioAdapter(middleware::MiddlewareCore &core, StudioControlBackend &backend, rendering::OffscreenHost &offscreen,
-	              bool sim_time_rewind);
+	              bool sim_time_rewind, bool allow_web_active = true);
 	~StudioAdapter();
 
 	StudioAdapter(const StudioAdapter &)            = delete;
@@ -122,8 +123,7 @@ private:
 	static void ControlInStep(const mjModel *model, mjData *data);
 
 	static constexpr ViewerConnectionId native_viewer_ = 1;
-	// Passive-only Web until the Web listener grants Active itself; SessionTable refuses an Active Web viewer.
-	ViewerRegistry viewers_{ false };
+	ViewerRegistry viewers_;
 
 	middleware::MiddlewareCore &core_;
 	StudioControlBackend &backend_;
