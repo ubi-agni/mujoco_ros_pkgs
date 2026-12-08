@@ -8,6 +8,9 @@
 #include <mujoco_ros/studio/initial_load.hpp>
 #include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 
+#include <mujoco/mujoco.h>
+
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -49,6 +52,11 @@ public:
 	/// physics thread does not apply it in time.
 	void SetRealTimeFactor(double rt_factor);
 	double RealTimeFactor() const;
+	/// Runs `body` on the physics thread with the live model and data of the current Model Generation; they must not
+	/// escape it. Throws std::runtime_error when no model is bound or the physics thread does not run in time.
+	void WithBorrowedModel(const std::function<void(const mjModel *, const mjData *)> &body) const;
+	/// Model Generation of the live model; changes on every load, reload, recompile and attach.
+	std::uint64_t ModelGeneration() const;
 
 private:
 	middleware::MiddlewareCore &core_;

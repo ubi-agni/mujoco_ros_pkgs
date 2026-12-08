@@ -1,5 +1,6 @@
 set(PYMUJOCO_ROS_SOURCES
   src/env_structs.cpp
+  src/live_views.cpp
   src/module.cpp
   src/plugins.cpp
   src/studio_host.cpp

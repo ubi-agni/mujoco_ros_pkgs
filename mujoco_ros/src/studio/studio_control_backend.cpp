@@ -134,6 +134,7 @@ void StudioControlBackend::AttachSimControl(mujoco::studio::SimControl &port)
 void StudioControlBackend::OnModelLoaded()
 {
 	model_.store(nullptr);
+	data_.store(nullptr);
 	model_edited_ = false;
 	++admission_epoch_;
 	control_state_.SetLifecyclePhase(ModelLifecyclePhase::kLoading);
@@ -141,9 +142,11 @@ void StudioControlBackend::OnModelLoaded()
 	single_step_outstanding_ = false;
 }
 
-void StudioControlBackend::OnModelBound(mjModel *model)
+void StudioControlBackend::OnModelBound(mjModel *model, mjData *data)
 {
 	model_.store(model);
+	data_.store(data);
+	++model_generation_;
 	control_state_.PublishOperationalIdle();
 }
 
@@ -338,6 +341,21 @@ mjOption *StudioControlBackend::ControlModelOption()
 {
 	mjModel *model = model_.load();
 	return model != nullptr ? &model->opt : nullptr;
+}
+
+const mjModel *StudioControlBackend::ControlBorrowModel() const
+{
+	return model_.load();
+}
+
+mjData *StudioControlBackend::ControlBorrowData() const
+{
+	return data_.load();
+}
+
+std::uint64_t StudioControlBackend::ControlModelGeneration() const
+{
+	return model_generation_.load();
 }
 
 bool StudioControlBackend::ControlHasModel() const

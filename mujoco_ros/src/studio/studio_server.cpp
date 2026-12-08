@@ -74,6 +74,23 @@ double StudioServerHandle::RealTimeFactor() const
 	return backend_.RealTimeFactor();
 }
 
+void StudioServerHandle::WithBorrowedModel(const std::function<void(const mjModel *, const mjData *)> &body) const
+{
+	backend_.ControlWithPhysicsLock([&]() {
+		const mjModel *model = backend_.ControlBorrowModel();
+		const mjData *data   = backend_.ControlBorrowData();
+		if (model == nullptr || data == nullptr) {
+			throw std::runtime_error("Studio has no bound model right now (loading or empty)");
+		}
+		body(model, data);
+	});
+}
+
+std::uint64_t StudioServerHandle::ModelGeneration() const
+{
+	return backend_.ControlModelGeneration();
+}
+
 int RunStudioServer(const StudioServerOptions &options)
 {
 	if (options.config_source == nullptr || options.time_publisher == nullptr) {
@@ -211,8 +228,8 @@ int RunStudioServer(const StudioServerOptions &options)
 	if (load.world_reload.has_value()) {
 		config.ensure_live_spec = [&backend](std::string &error) { return backend.ComposeLiveSpec(error); };
 	}
-	config.on_app_created   = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
-	config.on_app_ready     = [&](mujoco::studio::SimControl &) {
+	config.on_app_created = [&adapter](mujoco::studio::SimControl &port) { adapter.AttachSimControl(port); };
+	config.on_app_ready   = [&](mujoco::studio::SimControl &) {
       // A paused start never steps, so nothing else would announce the loaded model's time.
       if (options.start_paused.value_or(false) && !load.model_file.empty()) {
          options.time_publisher->PublishSimTime(0);

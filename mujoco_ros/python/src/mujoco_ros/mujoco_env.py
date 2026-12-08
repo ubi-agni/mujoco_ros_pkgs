@@ -569,7 +569,8 @@ class MujocoEnv:
 
     def set_rt_factor(self, rt_factor, admin_hash=""):
         """Run at `rt_factor` times real time; values above 1.0 run faster than real time and 0.0 is unbound
-        (as fast as possible). A negative, non-finite or below-minimum (0.001) factor raises ValueError."""
+        (as fast as possible). A negative, non-finite or below-minimum (0.001) factor raises ValueError.
+        """
         return self._env.set_rt_factor(rt_factor, admin_hash)
 
     def get_gravity(self):
@@ -653,15 +654,27 @@ class MujocoEnv:
 
     @property
     def model(self):
-        raise _studio_owned(
-            "env.model", "Read the simulation through its plugins or ROS interfaces."
-        )
+        """Live read-only view of Studio's mjModel, resolved against the current Model Generation on every
+        attribute access, so it stays usable across recompiles and attaches.
+
+        Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
+        raise RuntimeError. Not exposed yet: names and named accessors, ``vis``, and the contact,
+        solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads of
+        different attributes are separate snapshots: a recompile between ``nq`` and ``qpos`` can
+        yield sizes from two generations (``env.binding.model_generation`` tells them apart)."""
+        return self._env.model
 
     @property
     def data(self):
-        raise _studio_owned(
-            "env.data", "Read the simulation through its plugins or ROS interfaces."
-        )
+        """Live read-only view of Studio's mjData, resolved against the current Model Generation on every
+        attribute access, so it stays usable across recompiles and attaches.
+
+        Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
+        raise RuntimeError. Not exposed yet: names and named accessors, ``vis``, and the contact,
+        solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads of
+        different attributes are separate snapshots: a recompile between ``nq`` and ``qpos`` can
+        yield sizes from two generations (``env.binding.model_generation`` tells them apart)."""
+        return self._env.data
 
     def attach_viewer(self, active=True):
         raise _studio_owned(

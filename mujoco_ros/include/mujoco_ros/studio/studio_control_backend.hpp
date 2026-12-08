@@ -55,8 +55,9 @@ public:
 	void AttachSimControl(mujoco::studio::SimControl &port);
 	/// Physics lock held: a new model replaced the previous one, whose pointers are now dangling.
 	void OnModelLoaded();
-	/// Physics lock held: plugins are bound to `model`; the model is operational.
-	void OnModelBound(mjModel *model);
+	/// Physics lock held: plugins are bound to `model`; the model is operational. Every call starts a new Model
+	/// Generation that ControlBorrowModel / ControlBorrowData / ControlModelGeneration report. `data` may be null.
+	void OnModelBound(mjModel *model, mjData *data = nullptr);
 	/// Physics lock held: applies queued requests through the port and mirrors GUI pause changes.
 	void Drain();
 	/// Physics lock held: one Studio step completed.
@@ -116,6 +117,13 @@ public:
 	std::uint64_t ControlAdmissionEpoch() const override;
 	SimulationControlSnapshot ControlSnapshot() const override;
 	mjOption *ControlModelOption() override;
+	/// Live model of the current Model Generation, nullptr while none is bound. Only valid inside
+	/// ControlWithPhysicsLock: a recompile or reload frees it on the physics thread.
+	const mjModel *ControlBorrowModel() const;
+	/// Live data matching ControlBorrowModel, same lifetime rule; nullptr while none is bound.
+	mjData *ControlBorrowData() const;
+	/// Counts model installs (load, reload, recompile, attach); a view cached against an older value is stale.
+	std::uint64_t ControlModelGeneration() const;
 	bool ControlHasModel() const override;
 	void ControlNotifySettingsChanged() override;
 	bool ControlVerifyAdminHash(const std::string &hash) override;
@@ -167,6 +175,8 @@ private:
 
 	std::atomic<mujoco::studio::SimControl *> port_{ nullptr };
 	std::atomic<mjModel *> model_{ nullptr };
+	std::atomic<mjData *> data_{ nullptr };
+	std::atomic<std::uint64_t> model_generation_{ 0 };
 	// Physics lock held.
 	mjSpec *recompile_spec_ = nullptr;
 	bool model_edited_      = false;

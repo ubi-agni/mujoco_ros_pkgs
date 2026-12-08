@@ -100,8 +100,20 @@ parameters.
   `plugin_stats`, `sensors`, and `handle_namespace`.
 
 Showing Studio's window with `headless=False` replaces the former Python
-viewer. The owner-only surfaces (`load_*`, `reset()`, `env.model`, `env.data`,
-`attach_viewer()`, `mujoco_ros.viewer.launch*()`) raise `NotImplementedError`.
+viewer. The owner-only surfaces (`load_*`, `reset()`, `attach_viewer()`,
+`mujoco_ros.viewer.launch*()`) raise `NotImplementedError`. `env.model` and
+`env.data` are live read-only views of Studio's model and data: each access
+reads the current Model Generation, so the same view objects survive recompiles
+and attaches. Each read takes the physics hold and returns a detached, read-only
+copy of that field; stores raise.
+
+Not exposed yet: names and named accessors (`model.body("x")`), `model.vis`, and
+the `contact`, `solver`, `warning` and `timer` fields of `env.data` (`contact`
+raises `NotImplementedError`). Every read is its own snapshot, so reads of
+different attributes are not coherent across a recompile: after an attach,
+`model.nq` and `len(data.qpos)` can come from different Model Generations.
+`env.binding.model_generation` changes on every install; compare it before and
+after a multi-field read to detect a straddle.
 Operational-status waits, `render_backpressure_policy`, `python_reload_service`,
 `busywait` and the `mujoco_ros.rendering` camera helpers are removed.
 

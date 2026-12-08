@@ -277,8 +277,6 @@ class PythonBindingsTest(unittest.TestCase):
                 lambda: env.load_from_string("<mujoco/>"),
                 lambda: env.load_model_from_string(str(pendulum_world())),
                 env.reset,
-                lambda: env.model,
-                lambda: env.data,
                 env.attach_viewer,
                 lambda: viewer.launch(env),
                 lambda: viewer.launch_passive(env),
@@ -341,6 +339,133 @@ class PythonBindingsTest(unittest.TestCase):
             self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
             self.assertTrue(env.model_valid)
             self.assertTrue(env.step(5))
+
+    def test_EnvModelDataReadable(self):
+        import mujoco
+        import numpy as np
+
+        expected = mujoco.MjModel.from_xml_path(str(pendulum_world()))
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            model, data = env.model, env.data
+            self.assertEqual(expected.nq, model.nq)
+            self.assertEqual(expected.nv, model.nv)
+            self.assertEqual(expected.nbody, model.nbody)
+            self.assertAlmostEqual(expected.opt.timestep, model.opt.timestep)
+            np.testing.assert_allclose(expected.opt.gravity, model.opt.gravity)
+            np.testing.assert_allclose(expected.body_mass, model.body_mass)
+            self.assertEqual((expected.nbody, 3), model.body_pos.shape)
+            self.assertEqual((expected.nq,), data.qpos.shape)
+            self.assertEqual(model.nq, len(data.qpos))
+            self.assertGreaterEqual(data.time, 0.0)
+            self.assertEqual(model.nbody, len(data.xpos))
+            self.assertEqual(0, data.ncon + 0 * len(data.ctrl))
+            self.assertIn("qpos", dir(data))
+            # Every exposed field of both structs reads: the size tables resolve against the live struct.
+            for view in (model, data, model.opt, model.stat):
+                for name in dir(view):
+                    getattr(view, name)
+            with self.assertRaises(AttributeError):
+                model.no_such_field
+            # Nothing writes live memory outside a write context.
+            with self.assertRaisesRegex(RuntimeError, "read-only"):
+                data.time = 1.0
+            with self.assertRaisesRegex(RuntimeError, "read-only"):
+                model.opt.timestep = 1.0
+            with self.assertRaises(ValueError):
+                data.qpos[0] = 1.0
+
+    def test_EnvModelDataRetargetAfterReload(self):
+        # reload() is not available on the Studio host yet; an attach recompiles the model into a new Model
+        # Generation, which is the same retarget path.
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            model, data = env.model, env.data
+            nq_before = model.nq
+            generation = env.binding.model_generation
+            qpos_held = data.qpos
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+            self.assertGreater(env.binding.model_generation, generation)
+            self.assertEqual(nq_before + 7, model.nq)
+            self.assertEqual(model.nq, len(data.qpos))
+            # An earlier read is a detached copy: read-only, and it never follows the live struct.
+            self.assertFalse(qpos_held.flags.writeable)
+            self.assertEqual(nq_before, len(qpos_held))
+            self.assertEqual(nq_before + 7, len(data.qpos))
+            self.assertGreaterEqual(data.time, 0.0)
+            env.detach_body("ball")
+            self.assertEqual(nq_before, model.nq)
+            self.assertEqual(nq_before, len(data.qpos))
+
+    def test_EnvModelDataStoresLeaveLiveStateUnchanged(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            model, data = env.model, env.data
+            time_before, qpos_before = data.time, data.qpos.copy()
+            timestep_before = model.opt.timestep
+            for store in (
+                lambda: setattr(data, "time", 99.0),
+                lambda: setattr(data, "qpos", qpos_before + 1.0),
+                lambda: setattr(model.opt, "timestep", 1.0),
+                lambda: data.qpos.__setitem__(0, 99.0),
+                lambda: data.qpos.__setitem__(slice(None), 99.0),
+            ):
+                with self.assertRaises((RuntimeError, ValueError)):
+                    store()
+            self.assertEqual(time_before, data.time)
+            self.assertEqual(qpos_before.tolist(), data.qpos.tolist())
+            self.assertEqual(timestep_before, model.opt.timestep)
+
+    def test_EnvModelDataFailLoudAfterShutdown(self):
+        env = MujocoEnv(model_path=pendulum_world())
+        model, data = env.model, env.data
+        self.assertGreater(model.nq, 0)
+        env.shutdown()
+        for read in (lambda: model.nq, lambda: data.time, lambda: model.opt.timestep):
+            with self.assertRaisesRegex(RuntimeError, "not running"):
+                read()
+
+    def test_EnvModelDataUnsupportedFieldRaises(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            with self.assertRaises(NotImplementedError):
+                env.data.contact
+            self.assertNotIn("contact", dir(env.data))
+            with self.assertRaises(AttributeError):
+                env.model.vis  # not exposed: not even named
+
+    def test_EnvModelDataReadsDuringAttachDetachStress(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            model, data = env.model, env.data
+            nq = model.nq
+            stop = threading.Event()
+            failures = []
+            reads = [0]
+
+            def reader():
+                while not stop.is_set():
+                    try:
+                        # Cross-attribute reads may straddle a generation; each value must still be one
+                        # generation's own.
+                        self.assertIn(model.nq, (nq, nq + 7))
+                        self.assertIn(len(data.qpos), (nq, nq + 7))
+                        self.assertGreaterEqual(data.time, 0.0)
+                        reads[0] += 1
+                    except RuntimeError:
+                        pass  # loud refusal (e.g. no model bound mid-swap) is acceptable
+                    except BaseException as error:  # noqa: B902
+                        failures.append(error)
+                        return
+
+            thread = threading.Thread(target=reader)
+            thread.start()
+            try:
+                for _ in range(20):
+                    self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+                    env.detach_body("ball")
+            finally:
+                stop.set()
+                thread.join(timeout=30.0)
+            self.assertFalse(thread.is_alive(), "reader hung")
+            self.assertEqual([], failures)
+            self.assertGreater(reads[0], 0)
+            self.assertEqual(nq, model.nq)
 
     def test_attach_failures_raise_and_keep_the_model(self):
         with MujocoEnv(model_path=pendulum_world()) as env:

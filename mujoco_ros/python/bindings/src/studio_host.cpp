@@ -38,6 +38,7 @@
 // interpreter: Studio owns model, data and stepping, Python drives the lent Middleware Core.
 
 #include "pymujoco_ros.hpp"
+#include "live_views.hpp"
 
 #include <mujoco_ros/description_converter.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
@@ -249,6 +250,29 @@ struct SensorsView
 	bool Empty() const { return Names().empty(); }
 };
 
+/// env.model / env.data / env.model.opt: each access reads the live struct of the Model Generation current at that
+/// moment, so the object survives reloads. Nothing is writable: a store raises.
+struct LiveView
+{
+	std::shared_ptr<HostState> state;
+	ViewKind kind;
+
+	py::object Get(const std::string &name) const
+	{
+		if (kind == ViewKind::kModel && (name == "opt" || name == "stat")) {
+			return py::cast(LiveView{ state, name == "opt" ? ViewKind::kOption : ViewKind::kStatistic });
+		}
+		return ReadViewField(kind, name, [this](const std::function<void(const mjModel *, const mjData *)> &body) {
+			Lease lease(*state);
+			lease.handle().WithBorrowedModel(body);
+		});
+	}
+	[[noreturn]] void Set(const std::string &name, const py::object &) const
+	{
+		throw std::runtime_error("cannot set '" + name + "': env.model and env.data are read-only views");
+	}
+};
+
 struct SimInfo
 {
 	std::string model_path;
@@ -396,6 +420,14 @@ public:
 		py::gil_scoped_release release;
 		Lease lease(*state_);
 		lease.core().DetachBody(body_name, admin_hash);
+	}
+
+	LiveView Model() const { return { state_, ViewKind::kModel }; }
+	LiveView Data() const { return { state_, ViewKind::kData }; }
+	std::uint64_t ModelGeneration() const
+	{
+		Lease lease(*state_);
+		return lease.handle().ModelGeneration();
 	}
 
 	double RealTimeFactor()
@@ -813,6 +845,11 @@ void InitStudioHost(py::module_ &module)
 	    .def("__getitem__", &SensorsView::Get)
 	    .def("__contains__", &SensorsView::Contains);
 
+	py::class_<LiveView>(module, "_LiveView")
+	    .def("__getattr__", &LiveView::Get)
+	    .def("__setattr__", &LiveView::Set)
+	    .def("__dir__", [](const LiveView &view) { return ViewFieldNames(view.kind); });
+
 	py::class_<SimInfo>(module, "_SimInfo")
 	    .def_readonly("model_path", &SimInfo::model_path)
 	    .def_readonly("model_valid", &SimInfo::model_valid)
@@ -840,6 +877,9 @@ void InitStudioHost(py::module_ &module)
 	    .def("attach_from_spec", &StudioHost::AttachFromSpec, py::arg("spec"), py::arg("parent_name"),
 	         py::arg("admin_hash") = "")
 	    .def("detach_body", &StudioHost::DetachBody, py::arg("body_name"), py::arg("admin_hash") = "")
+	    .def_property_readonly("model", &StudioHost::Model)
+	    .def_property_readonly("data", &StudioHost::Data)
+	    .def_property_readonly("model_generation", &StudioHost::ModelGeneration)
 	    .def_property_readonly("rt_factor", &StudioHost::RealTimeFactor)
 	    .def("get_gravity", &StudioHost::Gravity)
 	    .def("set_gravity", &StudioHost::SetGravity, py::arg("gravity"), py::arg("admin_hash") = "")

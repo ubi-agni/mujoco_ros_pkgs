@@ -196,7 +196,7 @@ bool StudioAdapter::DoUpdate(ModelPlugin * /*self*/, mjModel *model, mjData *dat
 		if (const auto error = adapter.core_.ApplyPendingRuntimeOptions(model->opt)) {
 			adapter.backend_.ControlLogError("Startup Runtime Options rejected: " + error->message);
 		}
-		adapter.backend_.OnModelBound(model);
+		adapter.backend_.OnModelBound(model, data);
 	}
 	adapter.time_policy_.OnUpdate(*model, *data);
 	adapter.backend_.Drain();
@@ -332,7 +332,7 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 	if (result.options_error) {
 		adapter.backend_.ControlLogError("Runtime Options rejected after recompile: " + result.options_error->message);
 	}
-	adapter.backend_.OnModelBound(const_cast<mjModel *>(model));
+	adapter.backend_.OnModelBound(const_cast<mjModel *>(model), data);
 }
 
 void StudioAdapter::PreStep(ModelPlugin * /*self*/, const mjModel *model, mjData *data)
