@@ -1315,8 +1315,8 @@ struct DefaultAdapterFixture
 	}
 };
 
-// P10 core use case: a remote-only (headless) server. The launcher reports no native UI, so the native viewer must
-// not hold Active forever: the first browser UI claim becomes Active (Decision 5).
+// Core use case: a remote-only (headless) server. The launcher reports no native UI, so the native viewer must
+// not hold Active forever: the first browser UI claim becomes Active.
 TEST(ViewerRegistryPolicy, HeadlessHostLeavesTheSlotToTheFirstWebUi)
 {
 	using mujoco_ros::studio::ActiveSlotState;

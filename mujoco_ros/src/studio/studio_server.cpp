@@ -214,7 +214,8 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.may_mutate   = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 	config.viewer_role  = [&adapter] { return adapter.ViewerRoleStatus(adapter.NativeViewerId()); };
 	config.take_control = [&adapter] { return adapter.NativeViewerTakeControl(); };
-	// After the launcher settles gfx/hide_window: a headless host must not hold Native Active (P10 remote-only host).
+	// After the launcher settles gfx/hide_window: a headless host must not hold Native Active, so a remote-only host can
+	// be operated from a browser.
 	config.on_native_ui_settled   = [&adapter](bool visible) { adapter.NativeUiSettled(visible); };
 	config.reload_world_available = [&backend] { return backend.HasWorldReloadSession(); };
 	config.reload_world           = [&](std::function<void(std::string)> report_error) {

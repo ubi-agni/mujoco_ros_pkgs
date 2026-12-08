@@ -290,10 +290,12 @@ one viewer at a time. By default a browser may become Active. With
   for it with **Take control**; nobody is promoted when the Active viewer
   leaves.
 * **Taking control from another viewer.** There is no control queue. The native
-  window can take control from an Active browser. A browser can take control
-  from another Active browser. A browser cannot take control from the native
-  window: the request is ignored. The viewer that lost control stays connected
-  as Passive and keeps the UI slot if it had one.
+  window can take control from an Active browser. A browser cannot take control
+  from the native window: the request is ignored. The server has one UI slot,
+  and only the browser that holds it can be Active. Other browsers are spectators
+  and cannot take control from it. They get control only after the Active browser
+  leaves and one of them takes the UI slot. The viewer that lost control stays
+  connected as Passive and keeps the UI slot if it had one.
 * A Passive UI holder can pause, resume and change the speed, and use its own
   camera and display settings. Passive viewers (the native window too) can not
   unload the model, change the thread count, write the keyframe index, open file
@@ -306,8 +308,9 @@ one viewer at a time. By default a browser may become Active. With
   browser. Use the native window for that.
 * A browser never gets the picture-in-picture window, the graphics mode menu,
   host file dialogs, or the host's Studio config files (save, reset and the
-  automatic save). Its display preferences stay in the browser. **Save
-  Screenshot** is taken by the browser from the view it draws.
+  automatic save). Its display preferences stay in the browser. The
+  browser UI has no screenshot action, and the host never sends a still image.
+  Use the browser or the operating system to capture the view.
 * Only the Active UI holder can drop files on the page. The drop follows the
   stock viewer's rules: it picks the root model among ``.xml``, ``.urdf``,
   ``.mjb``, ``.mjz`` and ``.zip`` files, and the server loads it as a hand-load.

@@ -1017,7 +1017,7 @@ TEST(StudioViewerUiContext, QueuedWebUnloadIsDroppedWhenWebLosesActive)
 }
 
 // Web never reaches the host's dialogs, screenshot, config file, PiP or Graphics Mode, even when Active. The 3D
-// screenshot is taken by the browser from the view it already renders; the host takes no still for a Web viewer.
+// screenshot is not offered to a Web viewer: the host takes no still and the stock client has no capture.
 TEST(StudioViewerUiContext, WebScreenshotDoesNotOpenHostFileDialog)
 {
 	Harness h;
