@@ -242,8 +242,19 @@ void App::PhysicsThreadLoop()
 }
 #endif
 
+// Points the Filament editor window at `scene` (null unbinds). Without a bound scene its window stays empty.
+static void BindFilamentEditorScene(mjrfScene *scene)
+{
+	ForEachPlugin<GuiPlugin>([&](auto *plugin) {
+		if (std::string_view(plugin->name) == "Filament") {
+			plugin->data = scene;
+		}
+	});
+}
+
 void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 {
+	BindFilamentEditorScene(nullptr);
 	model_scene_.reset();
 	imgui_bridge_.reset();
 	renderer_.reset();
@@ -274,6 +285,7 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 	config.depth_format = mjPIXEL_FORMAT_DEPTH32F;
 	renderer_->CreateRenderTarget("pixels", config);
 	renderer_->CreateRenderTarget("tmp", config);
+	BindFilamentEditorScene(renderer_->GetScene("studio"));
 
 	imgui_bridge_ = std::make_unique<ImguiBridge>(renderer_->GetContext(), renderer_->GetScene("ux"));
 
@@ -1968,6 +1980,15 @@ bool App::NativeUiContextsCurrent() const
 {
 	return window_ != nullptr && ImGui::GetCurrentContext() == window_->GetImGuiContext() &&
 	       implot_context_ != nullptr && ImPlot::GetCurrentContext() == implot_context_;
+}
+
+float App::NativeWindowContentHeight(const char *name) const
+{
+	if (!NativeUiContextsCurrent()) {
+		return 0.0f;
+	}
+	const ImGuiWindow *window = ImGui::FindWindowByName(name);
+	return window ? window->ContentSize.y : 0.0f;
 }
 
 float App::AspectRatio(const ViewerUiContext &ctx) const

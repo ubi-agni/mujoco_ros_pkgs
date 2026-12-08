@@ -144,6 +144,10 @@ public:
 	// True when this App's Dear ImGui and ImPlot contexts are the current ones.
 	bool NativeUiContextsCurrent() const;
 
+	// Height of the content the native viewer submitted to the named window on its last frame; 0 when the window is
+	// absent or empty. Dear ImGui is private to the library, so tests read window content through this.
+	float NativeWindowContentHeight(const char *name) const;
+
 	// The native window's UI context. It reads and writes the camera, perturb,
 	// visualization options and render flags the physics step and the host
 	// renderer use.

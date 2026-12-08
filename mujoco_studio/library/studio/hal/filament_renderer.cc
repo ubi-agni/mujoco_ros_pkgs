@@ -34,22 +34,16 @@
 
 namespace mujoco::studio {
 
-static std::function<void()> g_update_gui_callback = nullptr;
+// `data` is the mjrfScene the editor edits; App::SwitchGraphicsMode binds it to the scene it renders.
 static void PluginUpdate(GuiPlugin *plugin)
 {
-	if (g_update_gui_callback) {
-		g_update_gui_callback();
+	if (plugin->data) {
+		DrawSceneEditor(static_cast<mjrfScene *>(plugin->data));
 	}
 }
 
 FilamentRenderer::FilamentRenderer(void *native_window, GraphicsMode gfx)
 {
-	g_update_gui_callback = [this]() {
-		if (main_scene_) {
-			DrawSceneEditor(main_scene_.get());
-		}
-	};
-
 	for (int i = 0; i < mjNRNDFLAG; i++) {
 		render_flags_[i] = (mjRNDSTRING[i][1][0] == '1');
 	}
@@ -71,10 +65,7 @@ FilamentRenderer::FilamentRenderer(void *native_window, GraphicsMode gfx)
 	render_target_      = CreateRenderTarget(filament_context_.get(), config);
 }
 
-FilamentRenderer::~FilamentRenderer()
-{
-	g_update_gui_callback = nullptr;
-}
+FilamentRenderer::~FilamentRenderer() = default;
 
 void FilamentRenderer::Init(const mjModel *model)
 {

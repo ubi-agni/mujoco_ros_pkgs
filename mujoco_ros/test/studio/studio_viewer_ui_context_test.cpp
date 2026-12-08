@@ -845,6 +845,35 @@ TEST(StudioViewerUiContext, WebFrameNeverRunsGuiPlugins)
 	EXPECT_EQ(gui_plugin_updates, after_native);
 }
 
+// The Filament GuiPlugin window is the scene editor: with the plugin active, the native frame must fill it from the
+// App's own scene (an empty window means the plugin's update never reached the renderer).
+TEST(StudioViewerUiContext, FilamentGuiPluginUpdatePopulatesEditor)
+{
+	bool found      = false;
+	bool was_active = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (std::string(gui->name) == "Filament") {
+			found       = true;
+			was_active  = gui->active;
+			gui->active = true;
+		}
+	});
+	ASSERT_TRUE(found) << "the Filament GuiPlugin is registered";
+
+	{
+		Harness h;
+		h.Start(/*native_active=*/true);
+		h.NativeFrames(3);
+		EXPECT_GT(h.app->NativeWindowContentHeight("Filament"), 0.0f) << "Filament editor window is empty";
+	}
+
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (std::string(gui->name) == "Filament") {
+			gui->active = was_active;
+		}
+	});
+}
+
 // Toolbar on + collision geom group 2 hidden (ADR-0012) for both Web-owned and App-native options.
 TEST(StudioDisplayDefaults, ToolbarOnAndCollisionGeomGroupHidden)
 {
