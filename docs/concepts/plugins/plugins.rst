@@ -53,6 +53,28 @@ At runtime only ``gaintype`` FIXED or AFFINE and ``biastype`` NONE or AFFINE are
 compiled ``ctrlrange`` with lower < upper. Edits survive Reset and are dropped when the
 model is reloaded, so re-submit them after ``Load``.
 
+Per-step damping and frictionloss
+---------------------------------
+
+A plugin that must change a joint's ``damping`` or ``frictionloss`` every step (for example at 1 kHz) does not use
+batches. In ``Load`` it calls ``ServerContext::claim_dof_param(joint, field)`` with ``kDofDamping`` or
+``kDofFrictionloss`` and keeps the returned handle. It then calls ``DofParamWriter::set(handle, value)``, which writes
+the live model immediately. ``set`` is legal only in ``Load`` and in the last-stage callback; elsewhere (Control,
+Passive) it throws, because MuJoCo reads those values before those callbacks and the write would land a step late.
+Call ``set`` only from the physics thread, the one that runs ``Load`` and the last-stage callback; from any other
+thread (for example a plugin's own worker) it throws ``std::logic_error``, as does ``claim_dof_param``.
+``value`` must be finite and ``>= 0``. Core does not floor it: a ``frictionloss`` of ``0`` can drop that friction row,
+which changes the constraint count.
+
+* One writer per key: a claimed ``(joint, field)`` rejects batches, and a pending batch blocks the claim.
+* A claim lasts until the plugins are unloaded or the model is reloaded. Core restores the claim-time values only if
+  the same model is still live; after a reload, recompile or shutdown the model was replaced and nothing is restored.
+* A write is not a batch edit and does not mark the model as edited, so it is not carried into the spec by itself.
+  If another edit marks the model edited, the next SpecEditor recompile copies the model back into the spec and can
+  bake the current claimed damping or frictionloss into it. Known gap: avoid recompiling while a claim is active, or
+  re-claim and re-seed after the recompile.
+* Only the Studio host opens the write window; the test-only ``MujocoEnv`` does not, so claiming throws there.
+
 ``ModelEditBatch::body_edits`` holds ``BodyInertialEdit`` entries: a body name plus optional ``mass``, ``com`` (``body_ipos``),
 principal ``inertia`` and ``inertia_quat`` (``body_iquat``, normalized on write). ``ModelEditBatch::geom_edits`` holds
 ``GeomFrictionEdit`` entries: a geom name plus optional ``friction`` (slide, spin, roll). Only the fields you set are
