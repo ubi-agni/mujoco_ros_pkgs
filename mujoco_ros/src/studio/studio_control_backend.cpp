@@ -379,6 +379,14 @@ void StudioControlBackend::ControlEditLive(const std::function<void(mjModel *, m
 	}
 }
 
+void StudioControlBackend::ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Applying data edits cannot start inside a physics callback: use ControlEditLive");
+	}
+	ControlWithPhysicsLock([&] { ControlEditLive(apply, false); });
+}
+
 std::uint64_t StudioControlBackend::ControlModelGeneration() const
 {
 	return model_generation_.load();

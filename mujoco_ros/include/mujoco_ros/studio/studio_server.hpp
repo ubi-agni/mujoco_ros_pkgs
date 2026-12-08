@@ -62,6 +62,9 @@ public:
 	/// Physics thread only (inside HoldPhysics): `body` may write the live model and data of the current Model
 	/// Generation. `edits_model` marks model values as edited so the next recompile keeps them.
 	void EditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model) const;
+	/// Runs `apply` once on the physics thread with the live model and data, without holding physics afterwards.
+	/// Throws std::runtime_error when the physics thread does not start it in time (it is then never run).
+	void ApplyDataEdits(const std::function<void(mjModel *, mjData *)> &apply) const;
 	/// Model Generation of the live model; changes on every load, reload, recompile and attach.
 	std::uint64_t ModelGeneration() const;
 

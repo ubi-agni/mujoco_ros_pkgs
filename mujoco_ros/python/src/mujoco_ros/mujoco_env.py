@@ -667,6 +667,21 @@ class MujocoEnv:
         ``shutdown()`` ends a hold that is still open."""
         return self._env.lock()
 
+    def batch_edit(self):
+        """Context manager that stages ``env.data`` writes and applies them together on a clean exit.
+
+        Inside the ``with`` body, assigning a whole attribute of ``env.data`` (``data.qpos = values``)
+        is only recorded: ``env.data`` still shows the live values until the body ends. Each write is
+        checked when staged (writable field, exact shape, finite numbers, integers in range). A clean exit applies every
+        staged write in one call on the physics thread; they are all checked against the live model
+        first, so a failing apply (for example a recompile that changed a size) changes nothing and
+        raises. An exception in the body drops everything staged. If the apply itself fails (physics
+        wait timeout, host shut down) the batch is consumed and its edits are lost. Physics is not held: the simulation
+        may step between staging and the apply. Item or slice assignment still raises, as in
+        ``lock()``. Only ``env.data`` can be staged (use ``lock()`` for model edits); ``batch_edit()``
+        does not nest and cannot be combined with ``lock()``: both raise RuntimeError."""
+        return self._env.batch_edit()
+
     @property
     def model(self):
         """Live view of Studio's mjModel, resolved against the current Model Generation on every

@@ -372,20 +372,59 @@ std::vector<T> Convert(const WriteInput &input, const std::string &name)
 	return out;
 }
 
+// Converts and checks every value now; the returned store is a plain copy that cannot fail.
 template <class T>
-void Store(const Value &live, const WriteInput &input, const std::string &name)
+std::function<void()> PrepareStore(const Value &live, const WriteInput &input, const std::string &name)
 {
-	// All values are checked before the first one is stored: a rejected write changes nothing.
-	const std::vector<T> converted = Convert<T>(input, name);
-	if (!converted.empty()) {
-		// The pointer is the live model or data's own, which the caller reached through a mutable borrow.
-		std::memcpy(const_cast<void *>(live.source), converted.data(), converted.size() * sizeof(T));
-	}
+	auto converted = std::make_shared<const std::vector<T>>(Convert<T>(input, name));
+	const void *target = live.source;
+	return [converted, target] {
+		if (!converted->empty()) {
+			// The pointer is the live model or data's own, which the caller reached through a mutable borrow.
+			std::memcpy(const_cast<void *>(target), converted->data(), converted->size() * sizeof(T));
+		}
+	};
 }
 
 } // namespace
 
-void WriteViewField(ViewKind kind, const std::string &name, const py::object &value, const EditFn &edit)
+namespace {
+
+// Validates `input` against the live field and returns the store that applies it; nothing is written here.
+std::function<void()> PrepareWrite(const FieldDef &field, const std::string &name, const WriteInput &input,
+                                   const mjModel *m, const mjData *d)
+{
+	const Value live = field.read(m, d);
+	if (live.dtype == nullptr) {
+		throw std::runtime_error("'" + name + "' cannot be written");
+	}
+	if (live.shape != input.shape) {
+		auto text = [](const std::vector<py::ssize_t> &shape) {
+			std::string out = "(";
+			for (const auto n : shape) {
+				out += std::to_string(n) + ",";
+			}
+			return out + ")";
+		};
+		throw std::invalid_argument("'" + name + "' has shape " + text(live.shape) + " in the live model, got " +
+		                            text(input.shape));
+	}
+	const std::string dtype = live.dtype;
+	if (dtype == "float64") {
+		return PrepareStore<double>(live, input, name);
+	} else if (dtype == "float32") {
+		return PrepareStore<float>(live, input, name);
+	} else if (dtype == "int32") {
+		return PrepareStore<int>(live, input, name);
+	} else if (dtype == "uint8") {
+		return PrepareStore<unsigned char>(live, input, name);
+	} else if (dtype == "uint64") {
+		return PrepareStore<unsigned long>(live, input, name);
+	}
+	throw std::runtime_error("'" + name + "' cannot be written");
+}
+
+const FieldDef &WritableField(ViewKind kind, const std::string &name)
 {
 	const FieldDef *field = FindField(kind, name);
 	if (field == nullptr) {
@@ -398,39 +437,24 @@ void WriteViewField(ViewKind kind, const std::string &name, const py::object &va
 	if (!field->writable) {
 		throw std::runtime_error("'" + name + "' is derived by MuJoCo and cannot be written");
 	}
+	return *field;
+}
+
+} // namespace
+
+void WriteViewField(ViewKind kind, const std::string &name, const py::object &value, const EditFn &edit)
+{
+	const FieldDef &field  = WritableField(kind, name);
 	const WriteInput input = ParseWriteInput(value);
 	py::gil_scoped_release release;
-	edit(
-	    [&](mjModel *m, mjData *d) {
-		    const Value live = field->read(m, d);
-		    if (live.dtype == nullptr) {
-			    throw std::runtime_error("'" + name + "' cannot be written");
-		    }
-		    if (live.shape != input.shape) {
-			    auto text = [](const std::vector<py::ssize_t> &shape) {
-				    std::string out = "(";
-				    for (const auto n : shape) {
-					    out += std::to_string(n) + ",";
-				    }
-				    return out + ")";
-			    };
-			    throw std::invalid_argument("'" + name + "' has shape " + text(live.shape) + " in the live model, got " +
-			                                text(input.shape));
-		    }
-		    const std::string dtype = live.dtype;
-		    if (dtype == "float64") {
-			    Store<double>(live, input, name);
-		    } else if (dtype == "float32") {
-			    Store<float>(live, input, name);
-		    } else if (dtype == "int32") {
-			    Store<int>(live, input, name);
-		    } else if (dtype == "uint8") {
-			    Store<unsigned char>(live, input, name);
-		    } else if (dtype == "uint64") {
-			    Store<unsigned long>(live, input, name);
-		    }
-	    },
-	    kind != ViewKind::kData);
+	edit([&](mjModel *m, mjData *d) { PrepareWrite(field, name, input, m, d)(); }, kind != ViewKind::kData);
+}
+
+StagedWrite StageViewWrite(ViewKind kind, const std::string &name, const py::object &value)
+{
+	const FieldDef &field = WritableField(kind, name);
+	auto input            = std::make_shared<const WriteInput>(ParseWriteInput(value));
+	return [&field, name, input](const mjModel *m, const mjData *d) { return PrepareWrite(field, name, *input, m, d); };
 }
 
 } // namespace mujoco_ros::python

@@ -428,6 +428,91 @@ class PythonBindingsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "read-only"):
                 data.qpos = wanted
 
+    def test_BatchEditAppliesOnCleanExit(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            before = data.qpos.copy()
+            wanted = before + 0.25
+            with env.batch_edit():
+                data.qpos = wanted
+                # Staged only: live data is untouched until the clean exit.
+                np.testing.assert_array_equal(before, data.qpos)
+            np.testing.assert_array_equal(wanted, data.qpos)
+            # Outside the batch stores are refused again.
+            with self.assertRaisesRegex(RuntimeError, "env.lock"):
+                data.qpos = before
+
+    def test_BatchEditDiscardsOnException(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            before = data.qpos.copy()
+            with self.assertRaisesRegex(ValueError, "boom"):
+                with env.batch_edit():
+                    data.qpos = before + 0.25
+                    raise ValueError("boom")
+            self.assertEqual(before.tolist(), data.qpos.tolist())
+
+    def test_BatchEditRejectsBadStagesAndMisuse(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            before = data.qpos.copy()
+            with env.batch_edit():
+                with self.assertRaises(ValueError):
+                    data.qpos = np.zeros(len(before) + 1)
+                with self.assertRaises(ValueError):
+                    data.qpos[0] = 1.0
+                with self.assertRaisesRegex(RuntimeError, "env.data only"):
+                    env.model.opt.timestep = 1.0
+                with self.assertRaisesRegex(RuntimeError, "already open"):
+                    with env.batch_edit():
+                        pass
+                with self.assertRaisesRegex(RuntimeError, "batch_edit"):
+                    with env.lock():
+                        pass
+            self.assertEqual(before.tolist(), data.qpos.tolist())
+            with env.lock():
+                with self.assertRaisesRegex(RuntimeError, "lock"):
+                    with env.batch_edit():
+                        pass
+
+    def test_BatchEditBadSecondWriteLeavesLiveDataUnchanged(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            qpos, qvel = data.qpos.copy(), data.qvel.copy()
+            # A good write, then a NaN one: the bad one fails at its own line and the batch never applies.
+            with self.assertRaises(ValueError):
+                with env.batch_edit():
+                    data.qpos = qpos + 0.5
+                    data.qvel = np.full(len(qvel), np.nan)
+            np.testing.assert_array_equal(qpos, data.qpos)
+            np.testing.assert_array_equal(qvel, data.qvel)
+            # Caught inside the body: the rejected write was never staged, only the good one applies.
+            with env.batch_edit():
+                data.qpos = qpos + 0.5
+                with self.assertRaises(ValueError):
+                    data.qvel = np.full(len(qvel), np.inf)
+            np.testing.assert_array_equal(qpos + 0.5, data.qpos)
+            np.testing.assert_array_equal(qvel, data.qvel)
+
+    def test_BatchEditAppliesWhileSimulationRuns(self):
+        import time
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            env.unpause()
+            deadline = time.monotonic() + 10.0
+            while env.data.time <= 0.0:
+                self.assertLess(time.monotonic(), deadline, "simulation never advanced")
+                time.sleep(0.01)
+            with env.batch_edit():
+                env.data.time = 1000.0
+            self.assertGreaterEqual(env.data.time, 1000.0)
+
     def test_UnlockedWriteRaises(self):
         with MujocoEnv(model_path=pendulum_world()) as env:
             qpos_before = env.data.qpos.copy()

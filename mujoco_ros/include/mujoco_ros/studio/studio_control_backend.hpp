@@ -130,6 +130,12 @@ public:
 	/// Physics thread only: `body` may write the live model and data. `edits_model` marks the model edited, so the
 	/// next recompile carries the values into the spec. std::logic_error elsewhere, std::runtime_error with no model.
 	void ControlEditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model);
+	/// Off-thread: runs `apply` once on the physics thread with the live model and data, between steps. Same bounded
+	/// start as ControlWithPhysicsLock (std::runtime_error when the physics thread does not take it in time, then
+	/// `apply` never runs); what `apply` throws reaches the caller. It must check everything before it writes, since
+	/// nothing undoes a partial write. Does not hold physics afterwards. std::logic_error inside a physics callback;
+	/// while a ControlHoldPhysics body is parked it times out like any other physics wait.
+	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply);
 	/// Counts model installs (load, reload, recompile, attach); a view cached against an older value is stale.
 	std::uint64_t ControlModelGeneration() const;
 	bool ControlHasModel() const override;

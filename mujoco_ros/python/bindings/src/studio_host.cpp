@@ -177,6 +177,13 @@ std::vector<std::string> GetPythonArgv()
 
 struct PhysicsHold;
 
+/// env.batch_edit(): writes staged by the owner thread, invisible until the clean exit applies them together.
+struct BatchEdit
+{
+	std::thread::id owner = std::this_thread::get_id();
+	std::vector<StagedWrite> staged;
+};
+
 /// What the Studio thread shares with Python. Outlives an abandoned Studio thread.
 struct HostState
 {
@@ -196,6 +203,9 @@ struct HostState
 	// The one active env.lock(); guarded by hold_mutex.
 	std::mutex hold_mutex;
 	std::shared_ptr<PhysicsHold> hold;
+
+	// The one active env.batch_edit(); guarded by hold_mutex.
+	std::shared_ptr<BatchEdit> batch;
 };
 
 class Lease
@@ -320,6 +330,13 @@ std::shared_ptr<PhysicsHold> OwnedHold(HostState &state)
 	return state.hold && state.hold->owner == std::this_thread::get_id() ? state.hold : nullptr;
 }
 
+/// The batch the calling thread owns, if any.
+std::shared_ptr<BatchEdit> OwnedBatch(HostState &state)
+{
+	std::lock_guard<std::mutex> lock(state.hold_mutex);
+	return state.batch && state.batch->owner == std::this_thread::get_id() ? state.batch : nullptr;
+}
+
 /// Shutdown path: a hold would keep Studio's thread from ever quitting.
 void ReleaseHold(HostState &state)
 {
@@ -340,6 +357,9 @@ struct PhysicsLock
 
 	void Enter() const
 	{
+		if (OwnedBatch(*state)) {
+			throw std::runtime_error("env.lock() cannot start inside `with env.batch_edit():`; use one or the other");
+		}
 		if (const auto owned = OwnedHold(*state)) {
 			std::lock_guard<std::mutex> lock(state->hold_mutex);
 			++owned->depth;
@@ -369,6 +389,56 @@ struct PhysicsLock
 		}
 		py::gil_scoped_release release;
 		owned->Release();
+	}
+};
+
+/// `with env.batch_edit():` — stages whole-attribute env.data writes; a clean exit applies them all in one
+/// physics-thread call, an exception drops them. Physics is not held meanwhile, so the simulation may step until the
+/// apply.
+struct BatchEditContext
+{
+	std::shared_ptr<HostState> state;
+
+	void Enter() const
+	{
+		if (OwnedHold(*state)) {
+			throw std::runtime_error(
+			    "env.batch_edit() cannot start inside `with env.lock():`; writes already apply there");
+		}
+		std::lock_guard<std::mutex> lock(state->hold_mutex);
+		if (state->batch) {
+			throw std::runtime_error("env.batch_edit() is already open (batches do not nest and one thread owns it)");
+		}
+		state->batch = std::make_shared<BatchEdit>();
+	}
+
+	bool Exit(const py::object &exc_type) const
+	{
+		std::shared_ptr<BatchEdit> batch;
+		{
+			std::lock_guard<std::mutex> lock(state->hold_mutex);
+			if (!state->batch || state->batch->owner != std::this_thread::get_id()) {
+				return false; // the host shut down and dropped it
+			}
+			batch = std::move(state->batch);
+		}
+		if (!exc_type.is_none() || batch->staged.empty()) {
+			return false; // dropped
+		}
+		py::gil_scoped_release release;
+		Lease lease(*state);
+		lease.handle().ApplyDataEdits([&](mjModel *m, mjData *d) {
+			// Every write is checked against the live model before the first one is stored.
+			std::vector<std::function<void()>> stores;
+			stores.reserve(batch->staged.size());
+			for (const auto &write : batch->staged) {
+				stores.push_back(write(m, d));
+			}
+			for (const auto &store : stores) {
+				store();
+			}
+		});
+		return false;
 	}
 };
 
@@ -440,6 +510,20 @@ struct LiveView
 
 	void Set(const std::string &name, const py::object &value) const
 	{
+		if (const auto batch = OwnedBatch(*state)) {
+			if (kind != ViewKind::kData) {
+				throw std::runtime_error("cannot stage '" + name + "': batch_edit stages env.data only; use env.lock()");
+			}
+			StagedWrite write = StageViewWrite(kind, name, value);
+			// Checked now against the live data, so a bad write fails at its own line; the apply checks again.
+			{
+				py::gil_scoped_release release; // the physics wait can last seconds
+				Lease lease(*state);
+				lease.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) { write(m, d); });
+			}
+			batch->staged.push_back(std::move(write));
+			return;
+		}
 		const auto hold = OwnedHold(*state);
 		if (!hold) {
 			throw std::runtime_error("cannot set '" + name +
@@ -606,6 +690,7 @@ public:
 	}
 
 	PhysicsLock Lock() const { return { state_ }; }
+	BatchEditContext BatchEdit() const { return { state_ }; }
 	LiveView Model() const { return { state_, ViewKind::kModel }; }
 	LiveView Data() const { return { state_, ViewKind::kData }; }
 	std::uint64_t ModelGeneration() const
@@ -960,6 +1045,10 @@ private:
 		state_->quit.store(true);
 		ReleaseHold(*state_);
 		{
+			std::lock_guard<std::mutex> lock(state_->hold_mutex);
+			state_->batch.reset();
+		}
+		{
 			std::unique_lock<std::mutex> lock(state_->mutex);
 			if (!state_->changed.wait_for(lock, kQuitTimeout, [this] { return state_->exited; })) {
 				lock.unlock();
@@ -1041,6 +1130,15 @@ void InitStudioHost(py::module_ &module)
 		    return false;
 	    });
 
+	py::class_<BatchEditContext>(module, "_BatchEdit")
+	    .def("__enter__",
+	         [](const BatchEditContext &batch) {
+		         batch.Enter();
+		         return batch;
+	         })
+	    .def("__exit__", [](const BatchEditContext &batch, const py::object &type, const py::object &,
+	                        const py::object &) { return batch.Exit(type); });
+
 	py::class_<LiveView>(module, "_LiveView")
 	    .def("__getattr__", &LiveView::Get)
 	    .def("__setattr__", &LiveView::Set)
@@ -1074,6 +1172,7 @@ void InitStudioHost(py::module_ &module)
 	         py::arg("admin_hash") = "")
 	    .def("detach_body", &StudioHost::DetachBody, py::arg("body_name"), py::arg("admin_hash") = "")
 	    .def("lock", &StudioHost::Lock)
+	    .def("batch_edit", &StudioHost::BatchEdit)
 	    .def_property_readonly("model", &StudioHost::Model)
 	    .def_property_readonly("data", &StudioHost::Data)
 	    .def_property_readonly("model_generation", &StudioHost::ModelGeneration)

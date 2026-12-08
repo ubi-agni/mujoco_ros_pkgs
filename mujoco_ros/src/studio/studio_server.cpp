@@ -96,6 +96,11 @@ void StudioServerHandle::EditLive(const std::function<void(mjModel *, mjData *)>
 	backend_.ControlEditLive(body, edits_model);
 }
 
+void StudioServerHandle::ApplyDataEdits(const std::function<void(mjModel *, mjData *)> &apply) const
+{
+	backend_.ControlApplyDataEdits(apply);
+}
+
 std::uint64_t StudioServerHandle::ModelGeneration() const
 {
 	return backend_.ControlModelGeneration();

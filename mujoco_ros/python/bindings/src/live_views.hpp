@@ -28,6 +28,10 @@ using BorrowFn = std::function<void(const std::function<void(const mjModel *, co
 /// marks model values as changed.
 using EditFn = std::function<void(const std::function<void(mjModel *, mjData *)> &body, bool edits_model)>;
 
+/// A write checked later: given the live model and data it validates the value and returns the store that applies
+/// it, so a caller can check every staged write before it applies any.
+using StagedWrite = std::function<std::function<void()>(const mjModel *, const mjData *)>;
+
 /// Names readable from a view, in MuJoCo's declaration order (a model view also lists `opt` and `stat`).
 std::vector<std::string> ViewFieldNames(ViewKind kind);
 
@@ -41,5 +45,9 @@ py::object ReadViewField(ViewKind kind, const std::string &name, const BorrowFn 
 /// Throws std::runtime_error for a field MuJoCo derives, std::invalid_argument for a bad value, py::attribute_error
 /// and NotImplementedError like ReadViewField.
 void WriteViewField(ViewKind kind, const std::string &name, const py::object &value, const EditFn &edit);
+
+/// Parses and checks `value` like WriteViewField but writes nothing: the result validates against the live
+/// struct (`prepare`) and then stores. Same exceptions as WriteViewField for what can be known without a model.
+StagedWrite StageViewWrite(ViewKind kind, const std::string &name, const py::object &value);
 
 } // namespace mujoco_ros::python
