@@ -82,7 +82,9 @@ Control And Runtime Settings
 ----------------------------
 
 * ``pause()``, ``unpause()``, ``toggle_paused(paused)`` and ``is_running`` control the run state.
-* ``step(num_steps=1)`` advances a paused env and blocks until the steps ran. It releases the GIL.
+* ``step(num_steps=1)`` advances a paused env and blocks until the steps ran. It releases the GIL. It cannot run
+  inside ``with env.lock():`` (physics is parked there), nor while another thread holds ``lock()``: it raises
+  ``RuntimeError`` at once instead of waiting.
 * ``set_rt_factor(factor)`` runs the simulation at ``factor`` times real time. Values above 1 run faster than real
   time, ``0.0`` is unbound (as fast as the machine allows), and ``1.0`` is real time. A negative, non-finite or
   below-minimum (``0.001``) factor raises ``ValueError`` and leaves the setting unchanged. Studio's own speed
@@ -197,9 +199,21 @@ across recompiles and attaches, so a kept reference stays usable. They are write
 * Reading an attribute copies it under a short physics hold. Arrays come back as read-only snapshots, so
   ``data.qpos[0] = x`` raises ``ValueError``; you assign a whole attribute instead.
 * Assigning outside ``with env.lock():`` or ``with env.batch_edit():`` raises ``RuntimeError``.
-* Only ``data.time`` and the state, control and input arrays of ``env.data`` are writable, and model fields that
-  Studio recompiles from (including ``env.model.opt``) inside ``lock()``. Sizes such as ``nq``, counters and solver
-  arena arrays are read-only. A value must have the exact shape of the field and hold finite numbers.
+* Only a fixed set of fields is writable, and only inside ``lock()`` (``batch_edit()`` stages ``env.data`` only):
+
+  * ``env.data``: ``time``, ``qpos``, ``qvel``, ``act``, ``ctrl``, ``qfrc_applied``, ``xfrc_applied``, ``mocap_pos``,
+    ``mocap_quat``, ``eq_active``, ``userdata`` and ``qacc_warmstart``. Everything else is rebuilt by the next step.
+  * ``env.model``: the continuous parameters of bodies (``body_mass``, ``body_inertia``, ``body_pos``, ...), geoms
+    (``geom_size``, ``geom_friction``, ``geom_solref``, ...), sites, joints and dofs (``jnt_stiffness``,
+    ``dof_damping``, ``jnt_range``, ...), actuators (``actuator_gear``, ``actuator_gainprm``, ``actuator_ctrlrange``,
+    ...), tendons, equality constraints and cameras. These values reach the next recompile (an attach, a detach or
+    a SpecEditor change). Types, ids, addresses, sizes such as ``nq``, names and counters are read-only.
+  * ``env.model.opt`` and ``env.model.stat`` are read-only. Change options with ``env.apply_runtime_options({...})``:
+    it validates the values and keeps them across recompiles.
+
+  Anything else raises ``RuntimeError``. A value must have the exact shape of the field and hold finite numbers.
+* ``env.model`` and ``env.data`` are not ``mujoco.MjModel`` or ``mujoco.MjData``: they cannot be passed to
+  ``mujoco.mj_*`` functions or to code that expects those types. Read a field you need and use it with your own copy.
 * Names and named accessors, ``vis``, and the contact, solver, warning and timer statistics are not exposed yet;
   ``contact`` raises ``NotImplementedError``.
 * Two reads outside ``lock()`` are separate snapshots, so a recompile in between can give sizes from two models.
@@ -219,7 +233,16 @@ across recompiles and attaches, so a kept reference stays usable. They are write
 
 * ``lock()`` holds the physics thread for the whole body and applies each assignment at once. Keep the body short:
   Studio's window and other Control API calls wait, and fail with ``RuntimeError`` after 2 s. Nested ``lock()`` in one
-  thread shares the outer hold; a second thread's ``lock()`` raises ``RuntimeError``.
+  thread shares the outer hold; a second thread's ``lock()`` raises ``RuntimeError``. Leave the block on the thread
+  that entered it: releasing from another thread raises ``RuntimeError`` and the hold stays. ``step()`` inside the
+  block raises (see above), so step after the ``with``.
+* A model edit made in ``lock()`` stays pending until the next recompile takes it (an attach or a detach does). The
+  world body (row 0 of the ``body_*`` arrays) is fixed: an edit that changes it makes the next recompile raise
+  ``RuntimeError`` and keep the model. While an edit is pending, ``reload_world()`` of a description-bundle model
+  raises ``RuntimeError`` and keeps the model, because it cannot merge the edit; ``reload()`` discards the edit and
+  lifts the refusal. Without a description-bundle session ``reload_world()`` is a stock ``reload()`` and discards the
+  edit too. Values derived from an edited parameter (for example ``body_subtreemass`` after ``body_mass``) are
+  recomputed only by the next recompile.
 * ``batch_edit()`` does not hold physics. Assignments are checked and staged, ``env.data`` keeps showing live values,
   and a clean exit applies everything in one call. An exception in the body drops the staged writes. It stages
   ``env.data`` only; use ``lock()`` for model edits. It cannot nest and cannot be mixed with ``lock()``; both raise
@@ -232,11 +255,14 @@ Reset And Reload
 ``admin_hash=`` in eval mode and raises ``RuntimeError`` when refused or failed.
 
 * ``reset()`` resets to the selected keyframe, or the model defaults, like Studio's Reset.
-* ``reload()`` reloads the model file Studio loaded and discards the running state. ``env.model`` and ``env.data``
-  follow the new model.
+* ``reload()`` reloads the model file Studio loaded and discards the running state, including the speed: Studio takes
+  it from the model again. ``env.model`` and ``env.data`` follow the new model. When the file no longer loads,
+  ``reload()`` raises ``RuntimeError`` and Studio is left on an empty model (``env.model.nq`` is 0) until a later
+  ``reload()`` succeeds. A reload that Studio had already started can still complete after the call timed out
+  (60 s); the error says so.
 * ``reload_world()`` recomposes only the world of a description-bundle model and keeps the robot and the running
   state. For a model without a description-bundle session (for example a plain ``.mjb``) it does a stock
-  ``reload()`` and logs a warning.
+  ``reload()`` and logs a warning. It raises when a model edit from ``lock()`` is still pending (see above).
 
 Removed Surfaces
 ----------------

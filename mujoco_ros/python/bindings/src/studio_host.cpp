@@ -244,6 +244,8 @@ struct PhysicsHold
 	std::thread::id owner = std::this_thread::get_id();
 	int depth             = 1;
 
+	~PhysicsHold() { Release(); }
+
 	/// Returns once the physics thread is parked; throws why it could not be (the backend's bounded wait).
 	void Start(const std::shared_ptr<HostState> &state)
 	{
@@ -376,9 +378,17 @@ struct PhysicsLock
 
 	void Exit() const
 	{
-		const auto owned = OwnedHold(*state);
-		if (!owned) {
-			return; // the host shut down and released it
+		std::shared_ptr<PhysicsHold> owned;
+		{
+			std::lock_guard<std::mutex> lock(state->hold_mutex);
+			if (!state->hold) {
+				return; // the host shut down and released it
+			}
+			if (state->hold->owner != std::this_thread::get_id()) {
+				throw std::runtime_error(
+				    "env.lock() must be released by the thread that took it; physics stays held until then");
+			}
+			owned = state->hold;
 		}
 		{
 			std::lock_guard<std::mutex> lock(state->hold_mutex);
@@ -510,6 +520,14 @@ struct LiveView
 
 	void Set(const std::string &name, const py::object &value) const
 	{
+		if (kind == ViewKind::kOption) {
+			throw std::runtime_error("cannot set '" + name +
+			                         "': env.model.opt is read-only; use env.apply_runtime_options({...}), which "
+			                         "validates the values and keeps them across recompiles");
+		}
+		if (kind == ViewKind::kStatistic) {
+			throw std::runtime_error("cannot set '" + name + "': env.model.stat is derived by MuJoCo and read-only");
+		}
 		if (const auto batch = OwnedBatch(*state)) {
 			if (kind != ViewKind::kData) {
 				throw std::runtime_error("cannot stage '" + name + "': batch_edit stages env.data only; use env.lock()");
@@ -530,7 +548,8 @@ struct LiveView
 			                         "': env.model and env.data are read-only outside `with env.lock():`");
 		}
 		if (kind == ViewKind::kModel && (name == "opt" || name == "stat")) {
-			throw std::runtime_error("cannot replace '" + name + "': set its fields instead");
+			throw std::runtime_error("cannot replace '" + name + "': env.model." + name +
+			                         " is read-only (change options with env.apply_runtime_options({...}))");
 		}
 		WriteViewField(kind, name, value,
 		               [this, hold](const std::function<void(mjModel *, mjData *)> &body, bool edits_model) {
@@ -622,6 +641,13 @@ public:
 
 	bool Step(int num_steps, bool blocking)
 	{
+		// A held physics thread never runs the steps, so a blocking wait would never end.
+		if (blocking && HoldExists()) {
+			throw std::runtime_error(OwnedHold(*state_) ?
+			                             "step() cannot run inside `with env.lock():`: physics is held by this thread; "
+			                             "leave the block first (or pass blocking=False)" :
+			                             "step() cannot block while another thread holds physics in `env.lock()`");
+		}
 		py::gil_scoped_release release;
 		Lease lease(*state_);
 		return lease.core().Step(num_steps, blocking);
@@ -829,6 +855,12 @@ public:
 	const std::string &HandleNamespace() const { return handle_namespace_; }
 
 private:
+	bool HoldExists() const
+	{
+		std::lock_guard<std::mutex> lock(state_->hold_mutex);
+		return state_->hold != nullptr;
+	}
+
 	SimulationControlSnapshot Snapshot()
 	{
 		Lease lease(*state_);

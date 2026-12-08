@@ -556,6 +556,10 @@ class MujocoEnv:
             raise native_error
 
     def step(self, num_steps=1, blocking=True):
+        """Advances a paused env by `num_steps`; with `blocking` it returns once they ran.
+
+        A blocking step cannot run while physics is held: inside `with env.lock():`, or while another thread
+        holds it, it raises RuntimeError at once instead of waiting."""
         return self._env.step(num_steps, blocking)
 
     def pause(self, admin_hash=""):
@@ -607,7 +611,9 @@ class MujocoEnv:
     def reload(self, admin_hash=""):
         """Reloads the model file Studio loaded; the running state is discarded and `model` / `data` retarget.
 
-        Blocks until the new model is bound. Raises RuntimeError when refused or when the file no longer loads.
+        Blocks until the new model is bound. Raises RuntimeError when refused or when the file no longer loads;
+        Studio is then left on an empty model (`model.nq == 0`) until a later reload succeeds. Studio takes the
+        speed from the model again. After a timeout error a reload that already started may still complete.
         """
         self._env.reload(admin_hash)
 
@@ -615,7 +621,9 @@ class MujocoEnv:
         """Recomposes only the world of a description-bundle model, keeping the robot and the running dynamics.
 
         A model without a description-bundle session (for example a plain .mjb) gets a stock reload() plus a warning
-        in the host log. Raises RuntimeError when refused or failed; the prior model is kept where possible.
+        in the host log. Raises RuntimeError when refused or failed; the prior model is kept where possible,
+        and, for a description-bundle model, while a model edit made in `lock()` is still pending (use `reload()`
+        to discard it).
         """
         self._env.reload_world(admin_hash)
 
@@ -676,10 +684,15 @@ class MujocoEnv:
 
         Nothing steps and no model is swapped meanwhile, so ``data.time`` stays put and ``model.nq``
         and ``len(data.qpos)`` always come from the same Model Generation. Inside the body, assigning
-        a whole attribute of ``env.data``, ``env.model`` or ``env.model.opt`` writes it at once, on
-        the physics thread (``data.qpos = values``). The value must have the live field's exact shape
-        and finite numbers; sizes (``nq``), counters and the solver's arena arrays cannot be written.
+        a whole attribute of ``env.data`` or ``env.model`` writes it at once, on the physics thread
+        (``data.qpos = values``). The value must have the live field's exact shape and finite numbers.
+        Only the state and input arrays of ``env.data`` and the documented parameters of ``env.model``
+        (masses, inertias, sizes, friction, gains, ...) are writable; ``env.model.opt`` is not (use
+        ``apply_runtime_options``), and neither are derived arrays, indices, types or sizes.
         Arrays you read stay read-only copies, so ``data.qpos[0] = x`` raises ValueError even here.
+        ``env.step()`` inside the block raises RuntimeError, and leaving the block from another thread
+        raises RuntimeError and keeps the hold. A model edit stays pending until the next recompile,
+        so ``reload_world()`` of a description-bundle model refuses until then; ``reload()`` discards it.
         A held lock also freezes Studio's own window and every other Control API call, which fail
         with RuntimeError ("Timed out") after 2 s: keep the body short. Nested ``lock()`` blocks of one
         thread share the outermost hold; a second thread's ``lock()`` raises RuntimeError.
@@ -707,8 +720,10 @@ class MujocoEnv:
         attribute access, so it stays usable across recompiles and attaches.
 
         Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
-        raise RuntimeError outside ``with env.lock():``, where they apply immediately; model edits
-        also reach the next recompile. Not exposed yet: names and named accessors, ``vis``, and the
+        raise RuntimeError outside ``with env.lock():``, where they apply immediately; only the
+        documented parameters (masses, inertias, sizes, friction, gains, ...) are writable, and they
+        reach the next recompile. ``opt`` and ``stat`` are read-only: use ``apply_runtime_options``.
+        The view is not a ``mujoco.MjModel`` and cannot be passed to ``mujoco.mj_*``. Not exposed yet: names and named accessors, ``vis``, and the
         contact, solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads
         of different attributes outside ``lock()`` are separate snapshots: a recompile between ``nq``
         and ``qpos`` can yield sizes from two generations (``env.binding.model_generation`` tells
@@ -721,8 +736,10 @@ class MujocoEnv:
         attribute access, so it stays usable across recompiles and attaches.
 
         Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
-        raise RuntimeError outside ``with env.lock():``, where they apply immediately; only ``time``
-        and the state, control and input arrays are writable. Not exposed yet: names and named
+        raise RuntimeError outside ``with env.lock():``, where they apply immediately; only ``time``,
+        the state (``qpos``, ``qvel``, ``act``), the inputs (``ctrl``, ``qfrc_applied``, ``xfrc_applied``,
+        ``mocap_*``, ``eq_active``, ``userdata``) and ``qacc_warmstart`` are writable. The view is not a
+        ``mujoco.MjData`` and cannot be passed to ``mujoco.mj_*``. Not exposed yet: names and named
         accessors, ``vis``, and the contact, solver, warning and timer statistics (``contact`` raises
         NotImplementedError). Reads of different attributes outside ``lock()`` are separate
         snapshots: a recompile between ``nq`` and ``qpos`` can yield sizes from two generations

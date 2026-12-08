@@ -49,6 +49,36 @@ BALL_MJCF = """<mujoco>
 </mujoco>"""
 
 
+FAMILY_MJCF = """<mujoco>
+  <worldbody>
+    <body name="upper" pos="0 0 1">
+      <joint name="j1" type="hinge" axis="0 1 0" range="-1 1" stiffness="1" damping="0.1" armature="0.01"
+             frictionloss="0.01"/>
+      <geom name="g1" type="capsule" size="0.05 0.1" friction="1 0.01 0.001" mass="1"/>
+      <site name="s1" pos="0 0 0.1" size="0.01"/>
+      <camera name="c1" pos="0 0 1"/>
+      <body name="lower" pos="0 0 0.3">
+        <joint name="j2" type="hinge" axis="0 1 0"/>
+        <geom name="g2" type="sphere" size="0.05" mass="0.5"/>
+        <site name="s2" size="0.01"/>
+      </body>
+    </body>
+  </worldbody>
+  <tendon>
+    <fixed name="t1" range="-1 1" limited="true">
+      <joint joint="j1" coef="1"/>
+      <joint joint="j2" coef="1"/>
+    </fixed>
+  </tendon>
+  <equality>
+    <joint joint1="j1" joint2="j2"/>
+  </equality>
+  <actuator>
+    <motor name="m1" joint="j1" ctrlrange="-1 1" gear="2"/>
+  </actuator>
+</mujoco>"""
+
+
 def assert_other_thread_runs_during_blocking_call(blocking_call):
     worker_at_barrier = threading.Event()
     continue_worker = threading.Event()
@@ -371,6 +401,8 @@ class PythonBindingsTest(unittest.TestCase):
                 data.time = 1.0
             with self.assertRaisesRegex(RuntimeError, "read-only"):
                 model.opt.timestep = 1.0
+            with self.assertRaisesRegex(RuntimeError, "read-only"):
+                model.body_mass = model.body_mass * 2.0
             with self.assertRaises(ValueError):
                 data.qpos[0] = 1.0
 
@@ -583,7 +615,7 @@ class PythonBindingsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     data.qpos[0] = 1.0
                 with self.assertRaisesRegex(RuntimeError, "env.data only"):
-                    env.model.opt.timestep = 1.0
+                    env.model.body_mass = env.model.body_mass * 2.0
                 with self.assertRaisesRegex(RuntimeError, "already open"):
                     with env.batch_edit():
                         pass
@@ -638,6 +670,8 @@ class PythonBindingsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 env.data.qpos[0] = 1.0
             with self.assertRaisesRegex(RuntimeError, "env.lock"):
+                env.model.body_mass = env.model.body_mass * 2.0
+            with self.assertRaisesRegex(RuntimeError, "apply_runtime_options"):
                 env.model.opt.timestep = 1.0
             self.assertEqual(len(qpos_before), len(env.data.qpos))
 
@@ -659,12 +693,206 @@ class PythonBindingsTest(unittest.TestCase):
                 np.testing.assert_array_equal(before, data.qpos)
 
     def test_LockWriteModelFieldAppliesAndSurvivesRelease(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            mass = env.model.body_mass
+            with env.lock():
+                env.model.body_mass = mass * 0.5
+                np.testing.assert_allclose(mass * 0.5, env.model.body_mass)
+            np.testing.assert_allclose(mass * 0.5, env.model.body_mass)
+
+    def test_LockedModelEditSurvivesAttach(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            mass = env.model.body_mass.copy()
+            with env.lock():
+                env.model.body_mass = mass * 0.5
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+            np.testing.assert_allclose(mass * 0.5, env.model.body_mass[: len(mass)])
+
+    def test_LockedModelEditIsDiscardedByAStockReloadWorld(self):
+        # Without a description-bundle session reload_world() is a stock reload. The refusal while an edit is
+        # pending applies to a bundle session; studio_reload_world_test covers it against a real one.
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            mass = env.model.body_mass.copy()
+            with env.lock():
+                env.model.body_mass = mass * 0.5
+            np.testing.assert_allclose(mass * 0.5, env.model.body_mass)
+            env.reload_world()
+            np.testing.assert_allclose(mass, env.model.body_mass)
+
+    def test_ModelOptionsAreReadOnlyAndRouteThroughRuntimeOptions(self):
         with MujocoEnv(model_path=pendulum_world()) as env:
             timestep = env.model.opt.timestep
             with env.lock():
-                env.model.opt.timestep = timestep * 0.5
-                self.assertAlmostEqual(timestep * 0.5, env.model.opt.timestep)
-            self.assertAlmostEqual(timestep * 0.5, env.model.opt.timestep)
+                for name, value in (
+                    ("timestep", 0.0),
+                    ("timestep", -1.0),
+                    ("integrator", 99),
+                    ("iterations", 0),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "apply_runtime_options"):
+                        setattr(env.model.opt, name, value)
+                with self.assertRaisesRegex(RuntimeError, "read-only"):
+                    env.model.opt = env.model.opt
+            self.assertEqual(timestep, env.model.opt.timestep)
+            with self.assertRaisesRegex(ValueError, "timestep"):
+                env.apply_runtime_options({"timestep": 0.0})
+            self.assertEqual(timestep, env.model.opt.timestep)
+
+    def test_AppliedRuntimeOptionSurvivesAttach(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            env.apply_runtime_options({"timestep": 0.0005})
+            self.assertAlmostEqual(0.0005, env.model.opt.timestep)
+            self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+            self.assertAlmostEqual(0.0005, env.model.opt.timestep)
+            self.assertAlmostEqual(0.0005, env.runtime_options.timestep)
+
+    def test_LockWriteOnlyReachesDocumentedFields(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            model, data = env.model, env.data
+            before = {
+                "plugin_data": data.plugin_data.copy(),
+                "xpos": data.xpos.copy(),
+                "qacc": data.qacc.copy(),
+                "parentid": model.body_parentid.copy(),
+                "jnt_type": model.jnt_type.copy(),
+            }
+            with env.lock():
+                for view, name, value in (
+                    (data, "plugin_data", before["plugin_data"]),
+                    (data, "xpos", before["xpos"]),
+                    (data, "qacc", before["qacc"]),
+                    (model, "body_parentid", before["parentid"]),
+                    (model, "jnt_type", before["jnt_type"]),
+                    (model.stat, "extent", 1.0),
+                ):
+                    with self.assertRaises(RuntimeError, msg=name):
+                        setattr(view, name, value)
+            np.testing.assert_array_equal(before["xpos"], data.xpos)
+            np.testing.assert_array_equal(before["parentid"], model.body_parentid)
+
+    def test_LockedModelParameterFamiliesSurviveARecompile(self):
+        # Every family the docs name as writable must reach the next recompile; otherwise a write is lost silently.
+        import numpy as np
+
+        families = {
+            "body": "pos quat ipos iquat mass inertia user",
+            "geom": "size pos quat friction solref solimp solmix margin gap rgba user",
+            "site": "pos quat size rgba user",
+            "jnt": "pos axis stiffness range solref solimp margin user",
+            "dof": "armature damping frictionloss solref solimp",
+            "actuator": "gear gainprm biasprm dynprm ctrlrange forcerange actrange user",
+            "tendon": "stiffness damping frictionloss range lengthspring width margin solref_lim solimp_lim "
+            "solref_fri solimp_fri user",
+            "eq": "data solref solimp",
+            "cam": "pos quat fovy user",
+        }
+        names = [
+            f"{family}_{field}" for family, fields in families.items() for field in fields.split()
+        ]
+        names.append("qpos_spring")
+
+        def changed(name, old):
+            if name.endswith("quat"):
+                new = old + np.array([0.1, 0.0, 0.2, 0.0])
+                return new / np.linalg.norm(new, axis=-1, keepdims=True)
+            if name == "jnt_axis":
+                new = old + np.array([0.1, 0.0, 0.0])
+                return new / np.linalg.norm(new, axis=-1, keepdims=True)
+            return old * 0.9 + 0.001
+
+        with tempfile.TemporaryDirectory() as tmp:
+            world = Path(tmp) / "family_world.xml"
+            world.write_text(FAMILY_MJCF)
+            with MujocoEnv(model_path=world) as env:
+                model = env.model
+                expected = {}
+                with env.lock():
+                    for name in names:
+                        old = getattr(model, name)
+                        if old.size == 0:
+                            continue
+                        expected[name] = np.asarray(changed(name, old), dtype=old.dtype)
+                        if name.startswith("body_"):
+                            expected[name][0] = old[
+                                0
+                            ]  # the world body is fixed: Studio refuses a changed pose
+                        setattr(model, name, expected[name])
+                self.assertGreater(len(expected), 30, "the test world must exercise most families")
+                self.assertEqual("ball", env.attach_from_string(BALL_MJCF, "world"))
+                lost = []
+                for name, value in expected.items():
+                    actual = getattr(model, name)[: len(value)]
+                    if not np.allclose(value, actual, rtol=1e-5, atol=1e-6):
+                        lost.append(name)
+                self.assertEqual([], lost, "written fields that a recompile discarded")
+
+    def test_StepInsideLockFailsLoud(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            env.pause()
+            with env.lock():
+                started = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, "inside `with env.lock"):
+                    env.step(1)
+                self.assertLess(time.monotonic() - started, 2.0, "must fail at once, not hang")
+            # The refusal left the host usable.
+            self.assertTrue(env.step(1))
+
+    def test_StepWhileAnotherThreadHoldsPhysicsFailsLoud(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            env.pause()
+            holding = threading.Event()
+            release = threading.Event()
+
+            def holder():
+                with env.lock():
+                    holding.set()
+                    release.wait(timeout=30.0)
+
+            thread = threading.Thread(target=holder)
+            thread.start()
+            try:
+                self.assertTrue(holding.wait(timeout=10.0))
+                started = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, "another thread"):
+                    env.step(1)
+                self.assertLess(time.monotonic() - started, 2.0, "must fail at once, not hang")
+            finally:
+                release.set()
+                thread.join(timeout=10.0)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(env.step(1))
+
+    def test_LockExitFromAnotherThreadRaisesAndKeepsTheHold(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            lock = env.lock()
+            lock.__enter__()
+            errors = []
+
+            def wrong_exit():
+                try:
+                    lock.__exit__(None, None, None)
+                except RuntimeError as error:
+                    errors.append(error)
+
+            thread = threading.Thread(target=wrong_exit)
+            thread.start()
+            thread.join(timeout=10.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(1, len(errors))
+            self.assertIn("thread that took it", str(errors[0]))
+            # Still held by its owner, who can release it.
+            with self.assertRaisesRegex(RuntimeError, "inside `with env.lock"):
+                env.step(1)
+            lock.__exit__(None, None, None)
+            self.assertTrue(env.step(1))
 
     def test_LockPreventsStepProgress(self):
         import time

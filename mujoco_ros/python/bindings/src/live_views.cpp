@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <type_traits>
 
@@ -138,9 +139,42 @@ struct FieldDef
 	std::string name;
 	bool supported;
 	std::function<Value(const mjModel *, const mjData *)> read;
-	// Sizes, solver outputs and the arena are derived by MuJoCo: storing into them corrupts the model or the step.
-	bool writable = true;
+	// Only the allowlists below are writable; every other field is derived by MuJoCo or an index into its tables.
+	bool writable = false;
 };
+
+// What env.data lets a caller store: the state, the inputs, and the warmstart. Everything else (kinematics, forces,
+// solver output, counters, the arena, plugin pointers) is rebuilt by the next step or corrupts it when overwritten.
+bool DataWritable(const std::string &name)
+{
+	static const std::set<std::string> kNames = { "time",       "qpos",         "qvel",         "act",
+		                                           "ctrl",       "qfrc_applied", "xfrc_applied", "mocap_pos",
+		                                           "mocap_quat", "eq_active",    "userdata",     "qacc_warmstart" };
+	return kNames.count(name) > 0;
+}
+
+// What env.model lets a caller store inside lock(): continuous parameters of bodies, geoms, sites, joints, dofs,
+// actuators, tendons, equality constraints and cameras. These are the values Studio copies back into its spec before a
+// recompile, so a stored value survives attach, detach and spec edits. Types, ids, addresses, sizes and names stay
+// read-only: a wrong index crashes the physics thread.
+bool ModelWritable(const std::string &name)
+{
+	// clang-format off
+	static const std::set<std::string> kNames = {
+		"body_pos", "body_quat", "body_ipos", "body_iquat", "body_mass", "body_inertia", "body_user",
+		"geom_size", "geom_pos", "geom_quat", "geom_friction", "geom_solref", "geom_solimp", "geom_solmix", "geom_margin", "geom_gap", "geom_rgba", "geom_user",
+		"site_pos", "site_quat", "site_size", "site_rgba", "site_user",
+		"jnt_pos", "jnt_axis", "jnt_stiffness", "jnt_range", "jnt_solref", "jnt_solimp", "jnt_margin", "jnt_user",
+		"qpos_spring",
+		"dof_armature", "dof_damping", "dof_frictionloss", "dof_solref", "dof_solimp",
+		"actuator_gear", "actuator_gainprm", "actuator_biasprm", "actuator_dynprm", "actuator_ctrlrange", "actuator_forcerange", "actuator_actrange", "actuator_user",
+		"tendon_stiffness", "tendon_damping", "tendon_frictionloss", "tendon_range", "tendon_lengthspring", "tendon_width", "tendon_margin", "tendon_solref_lim", "tendon_solimp_lim", "tendon_solref_fri", "tendon_solimp_fri", "tendon_user",
+		"eq_data", "eq_solref", "eq_solimp",
+		"cam_pos", "cam_quat", "cam_fovy", "cam_user"
+	};
+	// clang-format on
+	return kNames.count(name) > 0;
+}
 
 std::vector<FieldDef> BuildModelFields()
 {
@@ -148,9 +182,6 @@ std::vector<FieldDef> BuildModelFields()
 #define X(field) fields.push_back({ #field, true, [](const mjModel *m, const mjData *) { return Scalar(m->field); } });
 	MJMODEL_SIZES
 #undef X
-	for (auto &field : fields) {
-		field.writable = false;
-	}
 #define X(type, field, nr, nc)                                                         \
 	fields.push_back({                                                                  \
 		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
@@ -159,6 +190,9 @@ std::vector<FieldDef> BuildModelFields()
 	});
 	MJMODEL_POINTERS
 #undef X
+	for (auto &field : fields) {
+		field.writable = ModelWritable(field.name);
+	}
 	return fields;
 }
 
@@ -169,10 +203,6 @@ std::vector<FieldDef> BuildDataFields()
 	fields.push_back({ #field, true, [](const mjModel *, const mjData *d) { return Scalar(d->field); } });
 	MJDATA_SCALAR
 #undef X
-	// Counters and sizes are derived by the step; the clock is the one scalar a caller owns.
-	for (auto &field : fields) {
-		field.writable = field.name == "time";
-	}
 #define X(type, field, nr, nc)                                                         \
 	fields.push_back({                                                                  \
 		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
@@ -181,8 +211,6 @@ std::vector<FieldDef> BuildDataFields()
 	});
 	MJDATA_POINTERS
 #undef X
-	// The arena and the solver statistics are sized and rebuilt by every step.
-	const std::size_t first_arena = fields.size();
 #define X(type, field, nr, nc)                                                         \
 	fields.push_back({                                                                  \
 		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
@@ -200,8 +228,8 @@ std::vector<FieldDef> BuildDataFields()
 	                   [](const mjModel *, const mjData *d) { return Array<double>(d->solver_fwdinv, 2, 1); } });
 	fields.push_back(
 	    { "energy", true, [](const mjModel *, const mjData *d) { return Array<double>(d->energy, 2, 1); } });
-	for (std::size_t i = first_arena; i < fields.size(); ++i) {
-		fields[i].writable = false;
+	for (auto &field : fields) {
+		field.writable = DataWritable(field.name);
 	}
 	return fields;
 }
@@ -376,7 +404,7 @@ std::vector<T> Convert(const WriteInput &input, const std::string &name)
 template <class T>
 std::function<void()> PrepareStore(const Value &live, const WriteInput &input, const std::string &name)
 {
-	auto converted = std::make_shared<const std::vector<T>>(Convert<T>(input, name));
+	auto converted     = std::make_shared<const std::vector<T>>(Convert<T>(input, name));
 	const void *target = live.source;
 	return [converted, target] {
 		if (!converted->empty()) {
@@ -435,7 +463,10 @@ const FieldDef &WritableField(ViewKind kind, const std::string &name)
 		throw py::error_already_set();
 	}
 	if (!field->writable) {
-		throw std::runtime_error("'" + name + "' is derived by MuJoCo and cannot be written");
+		throw std::runtime_error("'" + name +
+		                         "' is derived by MuJoCo, an index or a size, and cannot be written; only the "
+		                         "documented parameters of env.model and the state and input arrays of env.data "
+		                         "can be stored");
 	}
 	return *field;
 }
