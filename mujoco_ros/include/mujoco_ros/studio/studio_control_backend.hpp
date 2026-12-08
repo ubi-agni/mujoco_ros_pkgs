@@ -122,6 +122,14 @@ public:
 	const mjModel *ControlBorrowModel() const;
 	/// Live data matching ControlBorrowModel, same lifetime rule; nullptr while none is bound.
 	mjData *ControlBorrowData() const;
+	/// Off-thread: runs `body` on the physics thread and keeps it there until `body` returns, so nothing steps and no
+	/// model is swapped meanwhile. Same bounded start as ControlWithPhysicsLock (throws std::runtime_error when the
+	/// physics thread does not take `body` in time), but `body` is expected to run long. std::logic_error inside a
+	/// physics callback, where it would park the thread it waits for.
+	void ControlHoldPhysics(const std::function<void()> &body);
+	/// Physics thread only: `body` may write the live model and data. `edits_model` marks the model edited, so the
+	/// next recompile carries the values into the spec. std::logic_error elsewhere, std::runtime_error with no model.
+	void ControlEditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model);
 	/// Counts model installs (load, reload, recompile, attach); a view cached against an older value is stale.
 	std::uint64_t ControlModelGeneration() const;
 	bool ControlHasModel() const override;

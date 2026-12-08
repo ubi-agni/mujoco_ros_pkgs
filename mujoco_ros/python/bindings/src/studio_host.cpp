@@ -54,6 +54,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -172,6 +175,8 @@ std::vector<std::string> GetPythonArgv()
 }
 #endif
 
+struct PhysicsHold;
+
 /// What the Studio thread shares with Python. Outlives an abandoned Studio thread.
 struct HostState
 {
@@ -187,6 +192,10 @@ struct HostState
 	std::shared_mutex lease_mutex;
 	studio::StudioServerHandle *handle = nullptr;
 	SensorHub *sensors                 = nullptr;
+
+	// The one active env.lock(); guarded by hold_mutex.
+	std::mutex hold_mutex;
+	std::shared_ptr<PhysicsHold> hold;
 };
 
 class Lease
@@ -206,6 +215,161 @@ private:
 	std::shared_lock<std::shared_mutex> lock_;
 	studio::StudioServerHandle *handle_;
 	SensorHub *sensors_;
+};
+
+/// env.lock(): Studio's physics thread parked in a loop that runs the owner's reads and writes, so every access
+/// applies on the physics thread while nothing steps and no model swaps. The loop lives inside a call that a helper
+/// thread makes for the duration of the `with` body, because Studio's physics lock cannot be held across Python calls
+/// from the owner's own thread.
+struct PhysicsHold
+{
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::deque<std::packaged_task<void()>> tasks;
+	bool entered  = false;
+	bool released = false;
+	bool finished = false;
+	std::exception_ptr failure;
+	std::thread helper;
+	std::thread::id owner = std::this_thread::get_id();
+	int depth             = 1;
+
+	/// Returns once the physics thread is parked; throws why it could not be (the backend's bounded wait).
+	void Start(const std::shared_ptr<HostState> &state)
+	{
+		helper = std::thread([this, state] {
+			try {
+				Lease lease(*state);
+				lease.handle().HoldPhysics([this] { Park(); });
+			} catch (...) {
+				std::lock_guard<std::mutex> lock(mutex);
+				failure = std::current_exception();
+			}
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				finished = true;
+				tasks.clear();
+			}
+			changed.notify_all();
+		});
+		std::unique_lock<std::mutex> lock(mutex);
+		changed.wait(lock, [this] { return entered || finished; });
+		if (!entered) {
+			lock.unlock();
+			helper.join();
+			if (failure) {
+				std::rethrow_exception(failure);
+			}
+			throw std::runtime_error("the Studio physics thread ended the hold before it started");
+		}
+	}
+
+	/// Physics thread: serves tasks until released.
+	void Park()
+	{
+		std::unique_lock<std::mutex> lock(mutex);
+		entered = true;
+		changed.notify_all();
+		while (true) {
+			changed.wait(lock, [this] { return released || !tasks.empty(); });
+			if (tasks.empty()) {
+				return;
+			}
+			auto task = std::move(tasks.front());
+			tasks.pop_front();
+			lock.unlock();
+			task();
+			lock.lock();
+		}
+	}
+
+	/// Owner thread: runs `fn` on the physics thread and returns once it ran; rethrows what it threw.
+	void Run(std::function<void()> fn)
+	{
+		std::packaged_task<void()> task(std::move(fn));
+		auto done = task.get_future();
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			if (released || finished) {
+				throw std::runtime_error("the physics hold has ended (env.lock() was released or the host shut down)");
+			}
+			tasks.push_back(std::move(task));
+		}
+		changed.notify_all();
+		done.get();
+	}
+
+	/// Lets the physics thread go and waits for the helper; idempotent.
+	void Release()
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			released = true;
+		}
+		changed.notify_all();
+		if (helper.joinable()) {
+			helper.join();
+		}
+	}
+};
+
+/// The hold the calling thread owns, if any.
+std::shared_ptr<PhysicsHold> OwnedHold(HostState &state)
+{
+	std::lock_guard<std::mutex> lock(state.hold_mutex);
+	return state.hold && state.hold->owner == std::this_thread::get_id() ? state.hold : nullptr;
+}
+
+/// Shutdown path: a hold would keep Studio's thread from ever quitting.
+void ReleaseHold(HostState &state)
+{
+	std::shared_ptr<PhysicsHold> hold;
+	{
+		std::lock_guard<std::mutex> lock(state.hold_mutex);
+		hold = std::move(state.hold);
+	}
+	if (hold) {
+		hold->Release();
+	}
+}
+
+/// `with env.lock():` — one per call, so nested blocks of one thread share the outermost hold.
+struct PhysicsLock
+{
+	std::shared_ptr<HostState> state;
+
+	void Enter() const
+	{
+		if (const auto owned = OwnedHold(*state)) {
+			std::lock_guard<std::mutex> lock(state->hold_mutex);
+			++owned->depth;
+			return;
+		}
+		auto hold = std::make_shared<PhysicsHold>();
+		{
+			py::gil_scoped_release release;
+			hold->Start(state);
+		}
+		std::lock_guard<std::mutex> lock(state->hold_mutex);
+		state->hold = std::move(hold);
+	}
+
+	void Exit() const
+	{
+		const auto owned = OwnedHold(*state);
+		if (!owned) {
+			return; // the host shut down and released it
+		}
+		{
+			std::lock_guard<std::mutex> lock(state->hold_mutex);
+			if (--owned->depth > 0) {
+				return;
+			}
+			state->hold.reset();
+		}
+		py::gil_scoped_release release;
+		owned->Release();
+	}
 };
 
 // By value: providers destroy their streams on reload, so Python must never hold a stream pointer.
@@ -251,7 +415,8 @@ struct SensorsView
 };
 
 /// env.model / env.data / env.model.opt: each access reads the live struct of the Model Generation current at that
-/// moment, so the object survives reloads. Nothing is writable: a store raises.
+/// moment, so the object survives reloads. Stores are accepted only inside `with env.lock():`; reads there go through
+/// the same physics hold, so they see what the stores applied and a Model Generation that cannot change.
 struct LiveView
 {
 	std::shared_ptr<HostState> state;
@@ -262,14 +427,32 @@ struct LiveView
 		if (kind == ViewKind::kModel && (name == "opt" || name == "stat")) {
 			return py::cast(LiveView{ state, name == "opt" ? ViewKind::kOption : ViewKind::kStatistic });
 		}
-		return ReadViewField(kind, name, [this](const std::function<void(const mjModel *, const mjData *)> &body) {
+		const auto hold = OwnedHold(*state);
+		return ReadViewField(kind, name, [this, hold](const std::function<void(const mjModel *, const mjData *)> &body) {
 			Lease lease(*state);
-			lease.handle().WithBorrowedModel(body);
+			if (hold) {
+				hold->Run([&] { lease.handle().WithBorrowedModel(body); });
+			} else {
+				lease.handle().WithBorrowedModel(body);
+			}
 		});
 	}
-	[[noreturn]] void Set(const std::string &name, const py::object &) const
+
+	void Set(const std::string &name, const py::object &value) const
 	{
-		throw std::runtime_error("cannot set '" + name + "': env.model and env.data are read-only views");
+		const auto hold = OwnedHold(*state);
+		if (!hold) {
+			throw std::runtime_error("cannot set '" + name +
+			                         "': env.model and env.data are read-only outside `with env.lock():`");
+		}
+		if (kind == ViewKind::kModel && (name == "opt" || name == "stat")) {
+			throw std::runtime_error("cannot replace '" + name + "': set its fields instead");
+		}
+		WriteViewField(kind, name, value,
+		               [this, hold](const std::function<void(mjModel *, mjData *)> &body, bool edits_model) {
+			               Lease lease(*state);
+			               hold->Run([&] { lease.handle().EditLive(body, edits_model); });
+		               });
 	}
 };
 
@@ -422,6 +605,7 @@ public:
 		lease.core().DetachBody(body_name, admin_hash);
 	}
 
+	PhysicsLock Lock() const { return { state_ }; }
 	LiveView Model() const { return { state_, ViewKind::kModel }; }
 	LiveView Data() const { return { state_, ViewKind::kData }; }
 	std::uint64_t ModelGeneration() const
@@ -774,6 +958,7 @@ private:
 			return {};
 		}
 		state_->quit.store(true);
+		ReleaseHold(*state_);
 		{
 			std::unique_lock<std::mutex> lock(state_->mutex);
 			if (!state_->changed.wait_for(lock, kQuitTimeout, [this] { return state_->exited; })) {
@@ -845,6 +1030,17 @@ void InitStudioHost(py::module_ &module)
 	    .def("__getitem__", &SensorsView::Get)
 	    .def("__contains__", &SensorsView::Contains);
 
+	py::class_<PhysicsLock>(module, "_PhysicsLock")
+	    .def("__enter__",
+	         [](const PhysicsLock &lock) {
+		         lock.Enter();
+		         return lock;
+	         })
+	    .def("__exit__", [](const PhysicsLock &lock, const py::object &, const py::object &, const py::object &) {
+		    lock.Exit();
+		    return false;
+	    });
+
 	py::class_<LiveView>(module, "_LiveView")
 	    .def("__getattr__", &LiveView::Get)
 	    .def("__setattr__", &LiveView::Set)
@@ -877,6 +1073,7 @@ void InitStudioHost(py::module_ &module)
 	    .def("attach_from_spec", &StudioHost::AttachFromSpec, py::arg("spec"), py::arg("parent_name"),
 	         py::arg("admin_hash") = "")
 	    .def("detach_body", &StudioHost::DetachBody, py::arg("body_name"), py::arg("admin_hash") = "")
+	    .def("lock", &StudioHost::Lock)
 	    .def_property_readonly("model", &StudioHost::Model)
 	    .def_property_readonly("data", &StudioHost::Data)
 	    .def_property_readonly("model_generation", &StudioHost::ModelGeneration)

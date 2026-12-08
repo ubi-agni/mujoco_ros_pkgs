@@ -24,6 +24,10 @@ enum class ViewKind
 /// Runs `body` with Studio's live model and data while the physics thread is held; throws when none is bound.
 using BorrowFn = std::function<void(const std::function<void(const mjModel *, const mjData *)> &body)>;
 
+/// Runs `body` with Studio's live model and data on the physics thread, which a hold keeps parked; `edits_model`
+/// marks model values as changed.
+using EditFn = std::function<void(const std::function<void(mjModel *, mjData *)> &body, bool edits_model)>;
+
 /// Names readable from a view, in MuJoCo's declaration order (a model view also lists `opt` and `stat`).
 std::vector<std::string> ViewFieldNames(ViewKind kind);
 
@@ -31,5 +35,11 @@ std::vector<std::string> ViewFieldNames(ViewKind kind);
 /// returned aliases memory a model swap can free; arrays are read-only. The GIL is released while waiting for
 /// Studio. Throws py::attribute_error for an unknown field and NotImplementedError for a field not exposed yet.
 py::object ReadViewField(ViewKind kind, const std::string &name, const BorrowFn &borrow);
+
+/// Stores `value` into one field of the live struct, on the physics thread through `edit`. The whole value is checked
+/// first (writable field, exact shape, finite numbers, integers in range), so a rejected write changes nothing.
+/// Throws std::runtime_error for a field MuJoCo derives, std::invalid_argument for a bad value, py::attribute_error
+/// and NotImplementedError like ReadViewField.
+void WriteViewField(ViewKind kind, const std::string &name, const py::object &value, const EditFn &edit);
 
 } // namespace mujoco_ros::python

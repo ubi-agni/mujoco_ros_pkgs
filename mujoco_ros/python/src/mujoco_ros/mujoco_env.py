@@ -652,28 +652,47 @@ class MujocoEnv:
     def reset(self):
         raise _studio_owned("reset()", "The Studio host cannot reset the simulation yet.")
 
+    def lock(self):
+        """Context manager that holds Studio's physics thread for the whole ``with`` body.
+
+        Nothing steps and no model is swapped meanwhile, so ``data.time`` stays put and ``model.nq``
+        and ``len(data.qpos)`` always come from the same Model Generation. Inside the body, assigning
+        a whole attribute of ``env.data``, ``env.model`` or ``env.model.opt`` writes it at once, on
+        the physics thread (``data.qpos = values``). The value must have the live field's exact shape
+        and finite numbers; sizes (``nq``), counters and the solver's arena arrays cannot be written.
+        Arrays you read stay read-only copies, so ``data.qpos[0] = x`` raises ValueError even here.
+        A held lock also freezes Studio's own window and every other Control API call, which fail
+        with RuntimeError ("Timed out") after 2 s: keep the body short. Nested ``lock()`` blocks of one
+        thread share the outermost hold; a second thread's ``lock()`` raises RuntimeError.
+        ``shutdown()`` ends a hold that is still open."""
+        return self._env.lock()
+
     @property
     def model(self):
-        """Live read-only view of Studio's mjModel, resolved against the current Model Generation on every
+        """Live view of Studio's mjModel, resolved against the current Model Generation on every
         attribute access, so it stays usable across recompiles and attaches.
 
         Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
-        raise RuntimeError. Not exposed yet: names and named accessors, ``vis``, and the contact,
-        solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads of
-        different attributes are separate snapshots: a recompile between ``nq`` and ``qpos`` can
-        yield sizes from two generations (``env.binding.model_generation`` tells them apart)."""
+        raise RuntimeError outside ``with env.lock():``, where they apply immediately; model edits
+        also reach the next recompile. Not exposed yet: names and named accessors, ``vis``, and the
+        contact, solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads
+        of different attributes outside ``lock()`` are separate snapshots: a recompile between ``nq``
+        and ``qpos`` can yield sizes from two generations (``env.binding.model_generation`` tells
+        them apart); inside ``lock()`` they agree."""
         return self._env.model
 
     @property
     def data(self):
-        """Live read-only view of Studio's mjData, resolved against the current Model Generation on every
+        """Live view of Studio's mjData, resolved against the current Model Generation on every
         attribute access, so it stays usable across recompiles and attaches.
 
         Each read takes the physics hold and returns a detached copy (arrays are read-only). Stores
-        raise RuntimeError. Not exposed yet: names and named accessors, ``vis``, and the contact,
-        solver, warning and timer statistics (``contact`` raises NotImplementedError). Reads of
-        different attributes are separate snapshots: a recompile between ``nq`` and ``qpos`` can
-        yield sizes from two generations (``env.binding.model_generation`` tells them apart)."""
+        raise RuntimeError outside ``with env.lock():``, where they apply immediately; only ``time``
+        and the state, control and input arrays are writable. Not exposed yet: names and named
+        accessors, ``vis``, and the contact, solver, warning and timer statistics (``contact`` raises
+        NotImplementedError). Reads of different attributes outside ``lock()`` are separate
+        snapshots: a recompile between ``nq`` and ``qpos`` can yield sizes from two generations
+        (``env.binding.model_generation`` tells them apart); inside ``lock()`` they agree."""
         return self._env.data
 
     def attach_viewer(self, active=True):

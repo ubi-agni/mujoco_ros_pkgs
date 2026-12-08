@@ -353,6 +353,32 @@ mjData *StudioControlBackend::ControlBorrowData() const
 	return data_.load();
 }
 
+void StudioControlBackend::ControlHoldPhysics(const std::function<void()> &body)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Holding physics cannot start inside a physics callback: it would wait for itself");
+	}
+	// The queue runs on the physics thread inside its update, before the step, so a body that stays there stops
+	// stepping. Only the start is bounded: the caller abandons a request that never starts.
+	ControlWithPhysicsLock(body);
+}
+
+void StudioControlBackend::ControlEditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model)
+{
+	if (!in_physics_callback) {
+		throw std::logic_error("Live model edits run on the physics thread only");
+	}
+	mjModel *model = model_.load();
+	mjData *data   = data_.load();
+	if (model == nullptr || data == nullptr) {
+		throw std::runtime_error("Studio has no bound model right now (loading or empty)");
+	}
+	body(model, data);
+	if (edits_model) {
+		model_edited_ = true;
+	}
+}
+
 std::uint64_t StudioControlBackend::ControlModelGeneration() const
 {
 	return model_generation_.load();

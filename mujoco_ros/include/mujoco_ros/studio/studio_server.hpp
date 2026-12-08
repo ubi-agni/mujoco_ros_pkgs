@@ -55,6 +55,13 @@ public:
 	/// Runs `body` on the physics thread with the live model and data of the current Model Generation; they must not
 	/// escape it. Throws std::runtime_error when no model is bound or the physics thread does not run in time.
 	void WithBorrowedModel(const std::function<void(const mjModel *, const mjData *)> &body) const;
+	/// Parks Studio's physics thread inside `body`, which runs on it: nothing steps and no model is swapped until it
+	/// returns. `body` may call WithBorrowedModel and EditLive directly. Throws std::runtime_error when the physics
+	/// thread does not start `body` in time (it is then never run); once started there is no time limit.
+	void HoldPhysics(const std::function<void()> &body) const;
+	/// Physics thread only (inside HoldPhysics): `body` may write the live model and data of the current Model
+	/// Generation. `edits_model` marks model values as edited so the next recompile keeps them.
+	void EditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model) const;
 	/// Model Generation of the live model; changes on every load, reload, recompile and attach.
 	std::uint64_t ModelGeneration() const;
 

@@ -2,7 +2,11 @@
 
 #include <mujoco/mjxmacro.h>
 
+#include <pybind11/stl.h>
+
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -27,6 +31,8 @@ struct Value
 	const char *dtype = nullptr;
 	std::vector<py::ssize_t> shape;
 	std::vector<unsigned char> bytes;
+	// Where the value was read from. Only a write uses it, on the physics thread, to store into that same memory.
+	const void *source = nullptr;
 };
 
 template <class T>
@@ -61,10 +67,12 @@ struct DtypeOf<unsigned long>
 };
 
 template <class T>
-Value Scalar(T v)
+Value Scalar(const T &v)
 {
 	Value out;
 	out.scalar = true;
+	out.dtype  = DtypeOf<T>::value;
+	out.source = &v;
 	if constexpr (std::is_floating_point_v<T>) {
 		out.floating = true;
 		out.real     = static_cast<double>(v);
@@ -86,7 +94,8 @@ Value Array(const T *data, long long rows, long long cols)
 		if (data == nullptr) {
 			rows = 0;
 		}
-		out.dtype = DtypeOf<T>::value;
+		out.dtype  = DtypeOf<T>::value;
+		out.source = data;
 		out.shape.push_back(rows);
 		if (cols != 1) {
 			out.shape.push_back(cols);
@@ -129,6 +138,8 @@ struct FieldDef
 	std::string name;
 	bool supported;
 	std::function<Value(const mjModel *, const mjData *)> read;
+	// Sizes, solver outputs and the arena are derived by MuJoCo: storing into them corrupts the model or the step.
+	bool writable = true;
 };
 
 std::vector<FieldDef> BuildModelFields()
@@ -137,6 +148,9 @@ std::vector<FieldDef> BuildModelFields()
 #define X(field) fields.push_back({ #field, true, [](const mjModel *m, const mjData *) { return Scalar(m->field); } });
 	MJMODEL_SIZES
 #undef X
+	for (auto &field : fields) {
+		field.writable = false;
+	}
 #define X(type, field, nr, nc)                                                         \
 	fields.push_back({                                                                  \
 		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
@@ -155,6 +169,10 @@ std::vector<FieldDef> BuildDataFields()
 	fields.push_back({ #field, true, [](const mjModel *, const mjData *d) { return Scalar(d->field); } });
 	MJDATA_SCALAR
 #undef X
+	// Counters and sizes are derived by the step; the clock is the one scalar a caller owns.
+	for (auto &field : fields) {
+		field.writable = field.name == "time";
+	}
 #define X(type, field, nr, nc)                                                         \
 	fields.push_back({                                                                  \
 		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
@@ -162,6 +180,15 @@ std::vector<FieldDef> BuildDataFields()
 		}                                                                                \
 	});
 	MJDATA_POINTERS
+#undef X
+	// The arena and the solver statistics are sized and rebuilt by every step.
+	const std::size_t first_arena = fields.size();
+#define X(type, field, nr, nc)                                                         \
+	fields.push_back({                                                                  \
+		#field, DtypeOf<type>::value != nullptr, [](const mjModel *m, const mjData *d) { \
+			return Array<type>(d->field, SizeOf(m, d, #nr), static_cast<long long>(nc));  \
+		}                                                                                \
+	});
 	MJDATA_ARENA_POINTERS
 #undef X
 	// MJDATA_VECTOR holds inline arrays; the solver, warning and timer statistics are structs and stay unexposed.
@@ -173,6 +200,9 @@ std::vector<FieldDef> BuildDataFields()
 	                   [](const mjModel *, const mjData *d) { return Array<double>(d->solver_fwdinv, 2, 1); } });
 	fields.push_back(
 	    { "energy", true, [](const mjModel *, const mjData *d) { return Array<double>(d->energy, 2, 1); } });
+	for (std::size_t i = first_arena; i < fields.size(); ++i) {
+		fields[i].writable = false;
+	}
 	return fields;
 }
 
@@ -222,6 +252,16 @@ const std::vector<FieldDef> &Registry(ViewKind kind)
 	throw std::logic_error("unknown view kind");
 }
 
+const FieldDef *FindField(ViewKind kind, const std::string &name)
+{
+	for (const auto &candidate : Registry(kind)) {
+		if (candidate.name == name) {
+			return &candidate;
+		}
+	}
+	return nullptr;
+}
+
 } // namespace
 
 std::vector<std::string> ViewFieldNames(ViewKind kind)
@@ -240,13 +280,7 @@ std::vector<std::string> ViewFieldNames(ViewKind kind)
 
 py::object ReadViewField(ViewKind kind, const std::string &name, const BorrowFn &borrow)
 {
-	const FieldDef *field = nullptr;
-	for (const auto &candidate : Registry(kind)) {
-		if (candidate.name == name) {
-			field = &candidate;
-			break;
-		}
-	}
+	const FieldDef *field = FindField(kind, name);
 	if (field == nullptr) {
 		throw py::attribute_error("no MuJoCo field named '" + name + "'");
 	}
@@ -265,6 +299,138 @@ py::object ReadViewField(ViewKind kind, const std::string &name, const BorrowFn 
 	py::array array{ py::dtype(value.dtype), value.shape, value.bytes.data() };
 	array.attr("setflags")(py::arg("write") = false);
 	return std::move(array);
+}
+
+namespace {
+
+// What Python handed over, flattened so the physics thread needs no GIL. Floats and integers stay apart so a
+// fractional value is never truncated into an integer field.
+struct WriteInput
+{
+	std::vector<py::ssize_t> shape;
+	bool floating = false;
+	std::vector<double> reals;
+	std::vector<long long> ints;
+};
+
+WriteInput ParseWriteInput(const py::object &value)
+{
+	const py::object numpy = py::module_::import("numpy");
+	const py::array array  = numpy.attr("asarray")(value);
+	const char kind        = py::cast<std::string>(array.attr("dtype").attr("kind")).at(0);
+	WriteInput input;
+	for (py::ssize_t i = 0; i < array.ndim(); ++i) {
+		input.shape.push_back(array.shape(i));
+	}
+	const py::object flat = array.attr("reshape")(-1);
+	if (kind == 'f') {
+		input.floating = true;
+		input.reals    = py::cast<std::vector<double>>(flat.attr("astype")("float64").attr("tolist")());
+	} else if (kind == 'i' || kind == 'u' || kind == 'b') {
+		input.ints = py::cast<std::vector<long long>>(flat.attr("astype")("int64").attr("tolist")());
+	} else {
+		throw py::type_error("a model or data value must be a number or an array of numbers");
+	}
+	return input;
+}
+
+template <class T>
+std::vector<T> Convert(const WriteInput &input, const std::string &name)
+{
+	const std::size_t n = input.floating ? input.reals.size() : input.ints.size();
+	std::vector<T> out(n);
+	for (std::size_t i = 0; i < n; ++i) {
+		if constexpr (std::is_floating_point_v<T>) {
+			const double v = input.floating ? input.reals[i] : static_cast<double>(input.ints[i]);
+			// A NaN or infinity would poison the next step of a running simulation.
+			if (!std::isfinite(v) || std::abs(v) > static_cast<double>(std::numeric_limits<T>::max())) {
+				throw std::invalid_argument("'" + name + "' needs finite values representable in the field's type");
+			}
+			out[i] = static_cast<T>(v);
+		} else {
+			long long v = 0;
+			if (input.floating) {
+				const double r = input.reals[i];
+				if (!std::isfinite(r) || r != std::floor(r) || std::abs(r) >= 9.2e18) {
+					throw std::invalid_argument("'" + name + "' is an integer field: got " + std::to_string(r));
+				}
+				v = static_cast<long long>(r);
+			} else {
+				v = input.ints[i];
+			}
+			const bool in_range = std::is_signed_v<T> ?
+			                          (v >= static_cast<long long>(std::numeric_limits<T>::min()) &&
+			                           v <= static_cast<long long>(std::numeric_limits<T>::max())) :
+			                          (v >= 0 && static_cast<unsigned long long>(v) <=
+			                                         static_cast<unsigned long long>(std::numeric_limits<T>::max()));
+			if (!in_range) {
+				throw std::invalid_argument("'" + name + "' value " + std::to_string(v) + " is out of range");
+			}
+			out[i] = static_cast<T>(v);
+		}
+	}
+	return out;
+}
+
+template <class T>
+void Store(const Value &live, const WriteInput &input, const std::string &name)
+{
+	// All values are checked before the first one is stored: a rejected write changes nothing.
+	const std::vector<T> converted = Convert<T>(input, name);
+	if (!converted.empty()) {
+		// The pointer is the live model or data's own, which the caller reached through a mutable borrow.
+		std::memcpy(const_cast<void *>(live.source), converted.data(), converted.size() * sizeof(T));
+	}
+}
+
+} // namespace
+
+void WriteViewField(ViewKind kind, const std::string &name, const py::object &value, const EditFn &edit)
+{
+	const FieldDef *field = FindField(kind, name);
+	if (field == nullptr) {
+		throw py::attribute_error("no MuJoCo field named '" + name + "'");
+	}
+	if (!field->supported) {
+		PyErr_SetString(PyExc_NotImplementedError, ("the live view does not expose '" + name + "' yet").c_str());
+		throw py::error_already_set();
+	}
+	if (!field->writable) {
+		throw std::runtime_error("'" + name + "' is derived by MuJoCo and cannot be written");
+	}
+	const WriteInput input = ParseWriteInput(value);
+	py::gil_scoped_release release;
+	edit(
+	    [&](mjModel *m, mjData *d) {
+		    const Value live = field->read(m, d);
+		    if (live.dtype == nullptr) {
+			    throw std::runtime_error("'" + name + "' cannot be written");
+		    }
+		    if (live.shape != input.shape) {
+			    auto text = [](const std::vector<py::ssize_t> &shape) {
+				    std::string out = "(";
+				    for (const auto n : shape) {
+					    out += std::to_string(n) + ",";
+				    }
+				    return out + ")";
+			    };
+			    throw std::invalid_argument("'" + name + "' has shape " + text(live.shape) + " in the live model, got " +
+			                                text(input.shape));
+		    }
+		    const std::string dtype = live.dtype;
+		    if (dtype == "float64") {
+			    Store<double>(live, input, name);
+		    } else if (dtype == "float32") {
+			    Store<float>(live, input, name);
+		    } else if (dtype == "int32") {
+			    Store<int>(live, input, name);
+		    } else if (dtype == "uint8") {
+			    Store<unsigned char>(live, input, name);
+		    } else if (dtype == "uint64") {
+			    Store<unsigned long>(live, input, name);
+		    }
+	    },
+	    kind != ViewKind::kData);
 }
 
 } // namespace mujoco_ros::python

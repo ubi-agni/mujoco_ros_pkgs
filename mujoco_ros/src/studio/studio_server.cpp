@@ -86,6 +86,16 @@ void StudioServerHandle::WithBorrowedModel(const std::function<void(const mjMode
 	});
 }
 
+void StudioServerHandle::HoldPhysics(const std::function<void()> &body) const
+{
+	backend_.ControlHoldPhysics(body);
+}
+
+void StudioServerHandle::EditLive(const std::function<void(mjModel *, mjData *)> &body, bool edits_model) const
+{
+	backend_.ControlEditLive(body, edits_model);
+}
+
 std::uint64_t StudioServerHandle::ModelGeneration() const
 {
 	return backend_.ControlModelGeneration();

@@ -102,14 +102,21 @@ parameters.
 Showing Studio's window with `headless=False` replaces the former Python
 viewer. The owner-only surfaces (`load_*`, `reset()`, `attach_viewer()`,
 `mujoco_ros.viewer.launch*()`) raise `NotImplementedError`. `env.model` and
-`env.data` are live read-only views of Studio's model and data: each access
+`env.data` are live views of Studio's model and data: each access
 reads the current Model Generation, so the same view objects survive recompiles
 and attaches. Each read takes the physics hold and returns a detached, read-only
-copy of that field; stores raise.
+copy of that field. Stores raise unless they run inside `with env.lock():`, which
+holds Studio's physics thread for the whole body (time does not advance, no model
+swap) and applies each whole-attribute assignment (`env.data.qpos = values`) on
+the physics thread at once. Values need the field's exact shape and finite
+numbers; sizes, counters and solver arena arrays are not writable. Reads inside
+`lock()` are coherent: `model.nq` and `len(data.qpos)` agree. Other Control API
+calls and Studio's window wait while the lock is held, and fail with a timeout
+after 2 s, so keep the body short.
 
 Not exposed yet: names and named accessors (`model.body("x")`), `model.vis`, and
 the `contact`, `solver`, `warning` and `timer` fields of `env.data` (`contact`
-raises `NotImplementedError`). Every read is its own snapshot, so reads of
+raises `NotImplementedError`). Outside `lock()` every read is its own snapshot, so reads of
 different attributes are not coherent across a recompile: after an attach,
 `model.nq` and `len(data.qpos)` can come from different Model Generations.
 `env.binding.model_generation` changes on every install; compare it before and

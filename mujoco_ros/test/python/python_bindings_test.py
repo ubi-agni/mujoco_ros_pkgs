@@ -413,6 +413,109 @@ class PythonBindingsTest(unittest.TestCase):
             self.assertEqual(qpos_before.tolist(), data.qpos.tolist())
             self.assertEqual(timestep_before, model.opt.timestep)
 
+    def test_LockWriteChangesQpos(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data = env.data
+            wanted = np.linspace(0.1, 0.1 * len(data.qpos), len(data.qpos))
+            with env.lock():
+                data.qpos = wanted
+                np.testing.assert_array_equal(wanted, data.qpos)
+                # Nothing steps while held, so the write cannot be integrated away behind the reader.
+                np.testing.assert_array_equal(wanted, data.qpos)
+            # Released and unlocked again: stores are refused as before.
+            with self.assertRaisesRegex(RuntimeError, "read-only"):
+                data.qpos = wanted
+
+    def test_UnlockedWriteRaises(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            qpos_before = env.data.qpos.copy()
+            with self.assertRaisesRegex(RuntimeError, "env.lock"):
+                env.data.qpos = qpos_before + 1.0
+            with self.assertRaises(ValueError):
+                env.data.qpos[0] = 1.0
+            with self.assertRaisesRegex(RuntimeError, "env.lock"):
+                env.model.opt.timestep = 1.0
+            self.assertEqual(len(qpos_before), len(env.data.qpos))
+
+    def test_LockRejectsBadWrites(self):
+        import numpy as np
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            data, model = env.data, env.model
+            with env.lock():
+                before = data.qpos.copy()
+                with self.assertRaises(ValueError):
+                    data.qpos = np.zeros(len(before) + 1)
+                with self.assertRaises(ValueError):
+                    data.qpos = np.full(len(before), np.nan)
+                with self.assertRaises(RuntimeError):
+                    model.nq = 5  # a size, not a value
+                with self.assertRaises(RuntimeError):
+                    data.ncon = 3  # derived by the solver
+                np.testing.assert_array_equal(before, data.qpos)
+
+    def test_LockWriteModelFieldAppliesAndSurvivesRelease(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            timestep = env.model.opt.timestep
+            with env.lock():
+                env.model.opt.timestep = timestep * 0.5
+                self.assertAlmostEqual(timestep * 0.5, env.model.opt.timestep)
+            self.assertAlmostEqual(timestep * 0.5, env.model.opt.timestep)
+
+    def test_LockPreventsStepProgress(self):
+        import time
+
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            env.unpause()
+            deadline = time.monotonic() + 10.0
+            while env.data.time <= 0.0:
+                self.assertLess(time.monotonic(), deadline, "simulation never advanced")
+                time.sleep(0.01)
+            with env.lock():
+                held = env.data.time
+                time.sleep(0.5)
+                self.assertEqual(held, env.data.time)
+            deadline = time.monotonic() + 10.0
+            while env.data.time <= held:
+                self.assertLess(
+                    time.monotonic(), deadline, "simulation did not resume after lock()"
+                )
+                time.sleep(0.01)
+
+    def test_LockPhysicsWaitTimeoutLoud(self):
+        with MujocoEnv(model_path=pendulum_world()) as env:
+            holding = threading.Event()
+            release = threading.Event()
+
+            def holder():
+                with env.lock():
+                    holding.set()
+                    release.wait(timeout=30.0)
+
+            thread = threading.Thread(target=holder)
+            thread.start()
+            try:
+                self.assertTrue(holding.wait(timeout=10.0))
+                # Physics is parked inside the first hold, so a second one can never start.
+                with self.assertRaisesRegex(RuntimeError, "Timed out"):
+                    with env.lock():
+                        self.fail("a second hold must not be granted")
+            finally:
+                release.set()
+                thread.join(timeout=10.0)
+            self.assertFalse(thread.is_alive())
+            with env.lock():
+                self.assertGreaterEqual(env.data.time, 0.0)
+
+    def test_LockReleasedByShutdown(self):
+        env = MujocoEnv(model_path=pendulum_world())
+        lock = env.lock()
+        lock.__enter__()
+        env.shutdown()
+        lock.__exit__(None, None, None)
+
     def test_EnvModelDataFailLoudAfterShutdown(self):
         env = MujocoEnv(model_path=pendulum_world())
         model, data = env.model, env.data
