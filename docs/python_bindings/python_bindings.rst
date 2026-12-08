@@ -83,8 +83,10 @@ Control And Runtime Settings
 
 * ``pause()``, ``unpause()``, ``toggle_paused(paused)`` and ``is_running`` control the run state.
 * ``step(num_steps=1)`` advances a paused env and blocks until the steps ran. It releases the GIL.
-* ``set_rt_factor(factor)`` accepts ``0 < factor <= 1`` and only Studio's speed presets (for example 1, 0.5,
-  0.25, 0.1). Any other value raises ``ValueError`` naming the nearest preset and leaves the factor unchanged.
+* ``set_rt_factor(factor)`` runs the simulation at ``factor`` times real time. Values above 1 run faster than real
+  time, ``0.0`` is unbound (as fast as the machine allows), and ``1.0`` is real time. A negative, non-finite or
+  below-minimum (``0.001``) factor raises ``ValueError`` and leaves the setting unchanged. Studio's own speed
+  control stays bounded by default; only this call (or the ``rt_factor`` setting) leaves that range.
 * ``get_gravity()`` / ``set_gravity([x, y, z])`` read and write the model gravity.
 * ``attach_from_string(mjcf, parent_name)``, ``attach_from_path(path, parent_name)``,
   ``attach_from_spec(spec, parent_name)`` and ``detach_body(body_name)`` edit the running model while keeping
@@ -186,15 +188,63 @@ Viewer
 ``MujocoEnv(..., headless=False)`` shows Studio's window, which is the viewer. There is no separate Python viewer:
 ``mujoco_ros.viewer.launch()`` and ``launch_passive()`` raise ``NotImplementedError``.
 
+Live Model And Data
+-------------------
+
+``env.model`` and ``env.data`` are live views of the model and data Studio is running. They follow the current model
+across recompiles and attaches, so a kept reference stays usable. They are write-gated:
+
+* Reading an attribute copies it under a short physics hold. Arrays come back as read-only snapshots, so
+  ``data.qpos[0] = x`` raises ``ValueError``; you assign a whole attribute instead.
+* Assigning outside ``with env.lock():`` or ``with env.batch_edit():`` raises ``RuntimeError``.
+* Only ``data.time`` and the state, control and input arrays of ``env.data`` are writable, and model fields that
+  Studio recompiles from (including ``env.model.opt``) inside ``lock()``. Sizes such as ``nq``, counters and solver
+  arena arrays are read-only. A value must have the exact shape of the field and hold finite numbers.
+* Names and named accessors, ``vis``, and the contact, solver, warning and timer statistics are not exposed yet;
+  ``contact`` raises ``NotImplementedError``.
+* Two reads outside ``lock()`` are separate snapshots, so a recompile in between can give sizes from two models.
+  Inside ``lock()`` they agree.
+
+``lock()`` and ``batch_edit()`` are the two ways to write:
+
+.. code-block:: python
+
+   with env.lock():            # physics held: nothing steps, reads and writes see one model
+       env.data.qpos = new_qpos
+       env.data.qvel = new_qvel
+
+   with env.batch_edit():      # physics runs: writes are staged, then applied together on exit
+       env.data.qpos = new_qpos
+       env.data.ctrl = new_ctrl
+
+* ``lock()`` holds the physics thread for the whole body and applies each assignment at once. Keep the body short:
+  Studio's window and other Control API calls wait, and fail with ``RuntimeError`` after 2 s. Nested ``lock()`` in one
+  thread shares the outer hold; a second thread's ``lock()`` raises ``RuntimeError``.
+* ``batch_edit()`` does not hold physics. Assignments are checked and staged, ``env.data`` keeps showing live values,
+  and a clean exit applies everything in one call. An exception in the body drops the staged writes. It stages
+  ``env.data`` only; use ``lock()`` for model edits. It cannot nest and cannot be mixed with ``lock()``; both raise
+  ``RuntimeError``.
+
+Reset And Reload
+----------------
+
+``reset()``, ``reload()`` and ``reload_world()`` run through Studio's Control API and block until done. Each takes
+``admin_hash=`` in eval mode and raises ``RuntimeError`` when refused or failed.
+
+* ``reset()`` resets to the selected keyframe, or the model defaults, like Studio's Reset.
+* ``reload()`` reloads the model file Studio loaded and discards the running state. ``env.model`` and ``env.data``
+  follow the new model.
+* ``reload_world()`` recomposes only the world of a description-bundle model and keeps the robot and the running
+  state. For a model without a description-bundle session (for example a plain ``.mjb``) it does a stock
+  ``reload()`` and logs a warning.
+
 Removed Surfaces
 ----------------
 
-Studio owns the model, so the surfaces of the earlier owning ``MujocoEnv`` are gone. These raise
+Studio owns the model, so some surfaces of the earlier owning ``MujocoEnv`` stay unavailable. These raise
 ``NotImplementedError`` with a message that names MuJoCo Studio:
 
 * ``load_from_path()``, ``load_from_string()``, ``load_model_from_string()`` (no load after start)
-* ``reset()``
-* ``env.model`` and ``env.data`` (no live MuJoCo structs)
 * ``attach_viewer()``
 
 These are removed: ``operational_status`` and its waits, ``render_backpressure_policy``, the ``start_*`` /

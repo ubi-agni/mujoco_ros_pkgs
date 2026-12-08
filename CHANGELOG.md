@@ -15,6 +15,9 @@
 * [minor] Studio **Reload world** (Simulation menu; Active viewer only, Passive and Web are disabled) re-reads the world MJCF and composes the session's already converted robot into it, then swaps the model in with SpecEditor-style state carry-over (`qpos`, `qvel`, `time`, `ctrl`, `act`). A failed world parse, compose, compile, or state-map check keeps the prior model live and reports the error. The Control API exposes the same action; on Studio the stock **Reload** request stays unsupported (feat/mujoco-4)
 * [minor] Studio SpecExplorer and SpecEditor work on description-bundle scenes: the first time either panel is shown, the host rebuilds one shared `mjSpec` from the cached robot and the world file and attaches it without replacing the running model. If the robot cache or world file changed since the model was loaded, no spec is attached and the panel shows why; **Reload world** (or a model reload) composes a fresh model and the next panel opens a fresh spec (feat/mujoco-4)
 * [minor] Runtime model attach and detach: attach an MJCF string, MJCF file, or (Python/C++ only) in-process `mjSpec` under a body, frame, or `world`, and detach any body by name, in the Studio host, `MujocoEnv` (`attach_from_string`, `attach_from_path`, `attach_from_spec`, `detach_body`), and ROS services `attach_model` / `detach_body`. Detaching original robot bodies is allowed and can break what depended on them. Size-changing edits carry `qpos`, `qvel`, `ctrl`, `act` by joint/actuator name and keep time; new DOFs start at defaults. Attached content is objects only (no plugins). Eval mode needs the admin hash (feat/mujoco-4)
+* [minor] Python `env.model` / `env.data` return as live, write-gated views of Studio's model and data (reads are copies; stores need `lock()` or `batch_edit()`); new `lock()` (hold physics) and `batch_edit()` (stage, then apply together) context managers (feat/mujoco-4)
+* [minor] Python `reset()`, `reload()` and `reload_world()` run through the Core Control API; `reload_world()` on a model without a description-bundle session falls back to a stock reload with a warning (feat/mujoco-4)
+* [minor] Python `set_rt_factor` accepts values above 1 (faster than real time) and `0.0` (unbound) (feat/mujoco-4)
 
 ### Changed
 * [minor] Robot description model cache is keyed on the URDF, SRDF, mesh, and conversion inputs only, so a world MJCF edit no longer forces the robot to be converted again; startup and Reload world compose the cached robot into the world (feat/mujoco-4)
@@ -27,7 +30,7 @@
 * [chore] Document Runtime Model Edit Batches, Studio-hosted runtime, Filament feature tiers, and prune/sort `mujoco_ros/test/` (feat/mujoco-4)
 
 ### Removed
-* [major] Remove owner-only Python `MujocoEnv` APIs (`load_*`, `reset()`, `env.model`/`env.data`, `mujoco_ros.viewer.launch*`, `attach_viewer()`, `mujoco_ros.rendering`, `render_backpressure_policy`, `python_reload_service`) and the manual `install_studio_library.sh` / `WITH_STUDIO=OFF` build path (feat/mujoco-4)
+* [major] Remove owner-only Python `MujocoEnv` APIs (`load_*`, `mujoco_ros.viewer.launch*`, `attach_viewer()`, `mujoco_ros.rendering`, `render_backpressure_policy`, `python_reload_service`) and the manual `install_studio_library.sh` / `WITH_STUDIO=OFF` build path (feat/mujoco-4)
 
 ### Fixed
 * [patch] A failed Studio recompile keeps the prior model live and does not bump the model generation (feat/mujoco-4)
