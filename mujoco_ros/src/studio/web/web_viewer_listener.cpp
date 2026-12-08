@@ -1,6 +1,7 @@
 #include <mujoco_ros/studio/web/web_viewer_listener.hpp>
 
 #include <mujoco_ros/studio/web/asset_probe.hpp>
+#include <mujoco_ros/studio/web/drop_store.hpp>
 #include <mujoco_ros/studio/web/model_store.hpp>
 
 #include <mujoco/mujoco.h>
@@ -266,6 +267,12 @@ struct Core
 	const WebViewerOptions options;
 	ViewerRegistry &registry;
 	ModelStore models;
+	/// The newest complete drop; read by the LaunchStudio thread.
+	DropStore drops;
+	// The newest offered download (see WebViewerListener::OfferDownload), read by the listener thread.
+	std::mutex download_mutex;
+	std::string download_name;
+	Payload download_bytes;
 	fs::path dist_root;
 	fs::path assets_root;
 
@@ -301,6 +308,9 @@ struct Core
 	std::optional<std::uint64_t> ui_generation;
 	UiFrameWindow ui_window;
 	std::weak_ptr<WsSession> ui_holder;
+	// The page origin of ui_holder (the browser's Origin, else http:// and its Host): the stock client opens only
+	// absolute URLs, so a download offered to the holder is addressed to it.
+	std::string ui_origin;
 
 	// Sockets and timers are declared after the io_context so they are destroyed before it.
 	net::io_context ioc;
@@ -337,6 +347,7 @@ public:
 			res.set("Access-Control-Allow-Origin", "*");
 			res.set("Cross-Origin-Resource-Policy", "cross-origin");
 		}));
+		// A /drop socket keeps the small limit until it is known to belong to the Active holder.
 		ws_.read_message_max(kMaxMessageBytes);
 		ws_.async_accept(request_, [self = shared_from_this()](error_code ec) { self->OnAccept(ec); });
 	}
@@ -446,6 +457,13 @@ private:
 			// Loading a dropped model changes the simulation for every viewer: only the Active /ui holder may.
 			if (!core_.DropAllowed(sid)) {
 				Close(kCloseNotController, "model drop needs the active controller");
+				core_.Debug("[web] /drop refused; message limit " + std::to_string(kMaxMessageBytes) + " bytes");
+			} else {
+				// One whole file per message, plus the length prefix and the name.
+				const DropLimits &limits = core_.options.drop_limits;
+				const std::size_t limit  = limits.max_file_bytes + 4 + limits.max_name_bytes;
+				ws_.read_message_max(limit);
+				core_.Debug("[web] /drop from the Active holder; message limit " + std::to_string(limit) + " bytes");
 			}
 		} else {
 			Close(websocket::close_code::policy_error, "unknown endpoint");
@@ -494,13 +512,82 @@ private:
 	}
 
 	/// The role is checked on every message: a holder demoted while its socket is open must not keep loading models.
+	/// One binary frame per file ([u32 name length, little-endian][name][bytes]), then an empty frame ends the drop.
 	void OnDropMessage()
 	{
 		if (!core_.DropAllowed(sid)) {
 			Close(kCloseNotController, "model drop needs the active controller");
 			return;
 		}
-		core_.Debug("[web] ignored a /drop message: dropped files are not loaded yet");
+		if (ws_.got_text()) {
+			return;
+		}
+		const std::size_t size = buffer_.size();
+		if (size == 0) {
+			FinishDrop();
+			return;
+		}
+		if (size < 4) {
+			RefuseDrop(websocket::close_code::policy_error, "malformed drop frame");
+			return;
+		}
+		const auto *data            = static_cast<const unsigned char *>(buffer_.data().data());
+		const std::size_t name_size = std::size_t{ data[0] } | std::size_t{ data[1] } << 8 |
+		                              std::size_t{ data[2] } << 16 | std::size_t{ data[3] } << 24;
+		if (name_size > size - 4) {
+			RefuseDrop(websocket::close_code::policy_error, "malformed drop frame");
+			return;
+		}
+		const DropLimits &limits = core_.options.drop_limits;
+		const std::string name(reinterpret_cast<const char *>(data + 4), name_size);
+		// Each frame is checked as it arrives: an upload with a bad name or too many files stops there instead of
+		// piling up memory until its end marker.
+		if (name_size > limits.max_name_bytes || drop_files_.size() >= limits.max_files) {
+			RefuseDrop(websocket::close_code::policy_error,
+			           name_size > limits.max_name_bytes ? "dropped file name too long" : "too many dropped files");
+			return;
+		}
+		try {
+			DropStore::ValidateName(name);
+		} catch (const std::invalid_argument &e) {
+			RefuseDrop(websocket::close_code::policy_error, e.what());
+			return;
+		}
+		// The whole frame counts: names and length prefixes are memory too.
+		drop_bytes_ += size;
+		if (size - 4 - name_size > limits.max_file_bytes || drop_bytes_ > limits.max_total_bytes) {
+			RefuseDrop(websocket::close_code::too_big, "drop too large");
+			return;
+		}
+		drop_files_.push_back({ name, std::vector<std::byte>(reinterpret_cast<const std::byte *>(data + 4 + name_size),
+		                                                     reinterpret_cast<const std::byte *>(data + size)) });
+	}
+
+	void RefuseDrop(websocket::close_code code, const std::string &reason)
+	{
+		LogWarning("refused a model drop: " + reason);
+		drop_files_.clear();
+		Close(code, reason);
+	}
+
+	void FinishDrop()
+	{
+		if (!drop_files_.empty()) {
+			try {
+				core_.drops.Commit(drop_files_);
+				core_.Debug("[web] received a model drop of " + std::to_string(drop_files_.size()) + " file(s)");
+			} catch (const std::invalid_argument &e) {
+				RefuseDrop(websocket::close_code::policy_error, e.what());
+				return;
+			} catch (const std::exception &e) {
+				LogError(std::string("cannot store a model drop: ") + e.what());
+				drop_files_.clear();
+				Close(websocket::close_code::internal_error, "cannot store the drop");
+				return;
+			}
+			drop_files_.clear();
+		}
+		Close(websocket::close_code::normal, "");
 	}
 
 	void StartState()
@@ -566,6 +653,14 @@ private:
 		} else {
 			core_.Debug(std::string("[web] ignored ") + name + ": the UI slot is not vacant");
 		}
+	}
+
+	std::string PageOrigin() const
+	{
+		if (const auto origin = request_.find(http::field::origin); origin != request_.end()) {
+			return std::string(origin->value());
+		}
+		return "http://" + std::string(request_[http::field::host]);
 	}
 
 	void StartUi()
@@ -675,6 +770,7 @@ private:
 				core_.ui_generation = generation;
 				core_.ui_window.Reset();
 				core_.ui_holder = weak_from_this();
+				core_.ui_origin = PageOrigin();
 			}
 		}
 		if (!ok) {
@@ -736,6 +832,7 @@ private:
 				core_.ui_generation.reset();
 				core_.ui_window.Reset();
 				core_.ui_holder.reset();
+				core_.ui_origin.clear();
 			}
 			if (core_.ui_port != nullptr && !core_.port_failed && core_.port_epoch == port_epoch_) {
 				try {
@@ -855,6 +952,10 @@ private:
 	std::uint64_t sent_generation_ = 0;
 	bool payload_queued_           = false;
 
+	// /drop: the files received so far; a drop is stored only once its end marker arrived.
+	std::vector<DroppedFile> drop_files_;
+	std::size_t drop_bytes_ = 0;
+
 	// /ui. Only the socket whose ClaimUi succeeded releases the slot.
 	bool claimed_             = false;
 	bool ui_started_          = false;
@@ -942,6 +1043,8 @@ private:
 				Write(std::move(res), false);
 			} else if (path == "/model") {
 				ServeModel(query, keep_alive);
+			} else if (path == "/download") {
+				ServeDownload(keep_alive);
 			} else {
 				ServeFile(path, keep_alive);
 			}
@@ -970,6 +1073,27 @@ private:
 		}
 		res.body() = { reply.bytes->data() + reply.offset, reply.size };
 		Write(std::move(res), keep_alive, std::move(reply.bytes));
+	}
+
+	void ServeDownload(bool keep_alive)
+	{
+		std::string name;
+		Payload bytes;
+		{
+			const std::lock_guard<std::mutex> lock(core_.download_mutex);
+			name  = core_.download_name;
+			bytes = core_.download_bytes;
+		}
+		if (!bytes) {
+			Write(Text(http::status::not_found, "no download\n"), keep_alive);
+			return;
+		}
+		http::response<http::span_body<const std::byte>> res{ http::status::ok, version_ };
+		res.set(http::field::content_type, "application/octet-stream");
+		res.set(http::field::cache_control, "no-store");
+		res.set(http::field::content_disposition, "attachment; filename=\"" + name + "\"");
+		res.body() = { bytes->data(), bytes->size() };
+		Write(std::move(res), keep_alive, std::move(bytes));
 	}
 
 	void ServeFile(std::string_view path, bool keep_alive)
@@ -1449,6 +1573,37 @@ void WebViewerListener::Stop()
 	}
 }
 
+std::optional<std::string> WebViewerListener::TakeDroppedModel()
+{
+	return impl_->drops.TakeRoot();
+}
+
+std::string WebViewerListener::OfferDownload(std::string filename, std::vector<std::byte> bytes)
+{
+	if (filename.empty() || bytes.empty()) {
+		throw std::invalid_argument("WebViewerListener::OfferDownload needs a filename and bytes");
+	}
+	Impl &core = *impl_;
+	std::string origin;
+	{
+		const std::lock_guard<std::mutex> lock(core.ui_mutex);
+		origin = core.ui_origin;
+	}
+	if (origin.empty()) {
+		throw std::runtime_error("no web UI holder to offer a download to");
+	}
+	// The name goes into a response header and the browser's save dialog: keep it to plain file name characters.
+	for (char &c : filename) {
+		if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '_' && c != '-') {
+			c = '_';
+		}
+	}
+	const std::lock_guard<std::mutex> lock(core.download_mutex);
+	core.download_name  = filename.substr(0, 100);
+	core.download_bytes = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+	return origin + "/download";
+}
+
 int WebViewerListener::Port() const
 {
 	return impl_->bound_port;
@@ -1508,6 +1663,7 @@ void WebViewerListener::DetachUiPort()
 		core.ui_generation.reset();
 		core.ui_window.Reset();
 		holder = std::exchange(core.ui_holder, {});
+		core.ui_origin.clear();
 	}
 	net::post(core.ioc, [holder] {
 		if (const auto session = holder.lock()) {

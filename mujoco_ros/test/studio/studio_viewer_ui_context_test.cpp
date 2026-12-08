@@ -29,6 +29,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -43,6 +44,7 @@ struct AppTestPeer
 	static std::mutex &PhysicsMutex(App &app) { return app.physics_mutex_; }
 	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
 	static bool HasModel(App &app) { return app.has_model(); }
+	static int BodyCount(App &app) { return app.model()->nbody; }
 	static int BodyId(App &app, const char *name) { return mj_name2id(app.model(), mjOBJ_BODY, name); }
 	static mjtNum Time(App &app) { return app.data()->time; }
 	static bool AnyAppliedForce(App &app)
@@ -178,6 +180,10 @@ struct Harness
 	std::atomic<bool> reload_world_available{ true };
 	std::atomic<int> reload_world_calls{ 0 };
 	std::string reload_world_error;
+	// What the host's download sink was handed (Save model from a Web viewer).
+	int offers = 0;
+	std::string offered_name;
+	std::vector<std::byte> offered_bytes;
 	std::unique_ptr<App> app;
 	ViewerUiContext web{ ViewerUiContext::Host::kWeb,
 		                  [this] { return web_allowed.load(); },
@@ -220,6 +226,12 @@ struct Harness
          if (!reload_world_error.empty()) {
             report_error(reload_world_error);
          }
+		};
+		config.web_offer_download = [this](std::string name, std::vector<std::byte> bytes) {
+			++offers;
+			offered_name  = std::move(name);
+			offered_bytes = std::move(bytes);
+			return std::string("http://browser.test/download");
 		};
 		app = std::make_unique<App>(std::move(config));
 		app->LoadModelFromFile(TEST_MODEL_FILE);
@@ -1036,6 +1048,132 @@ TEST(StudioViewerUiContext, WebScreenshotDoesNotOpenHostFileDialog)
 	EXPECT_NE(src.find("if (native && tmp_.picture_in_picture) {"), std::string::npos) << "PiP is native-only";
 	EXPECT_NE(src.find("if (native && ImGui::BeginMenu(\"Graphics Mode (Experimental)\"))"), std::string::npos)
 	    << "Graphics Mode is native-only";
+}
+
+// Save model from a Web viewer is a browser download of bytes the host serializes: no host file dialog (zenity), no
+// file the host user picks, and only an Active Web viewer may ask.
+TEST(StudioViewerUiContext, WebSaveModelDoesNotUseHostZenity)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	const auto offer = [&](ViewerUiContext &ctx, App::ModelFormat format) {
+		return h.Locked([&] { return h.app->OfferModelDownload(ctx, format); });
+	};
+
+	const std::size_t files_before = std::distance(fs::directory_iterator(h.dir), fs::directory_iterator{});
+	EXPECT_EQ(offer(h.web, App::ModelFormat::kMjb), "http://browser.test/download");
+	ASSERT_EQ(h.offers, 1);
+	EXPECT_EQ(fs::path(h.offered_name).extension(), ".mjb");
+	std::unique_ptr<mjModel, void (*)(mjModel *)> compiled(
+	    mj_loadModelBuffer(h.offered_bytes.data(), static_cast<int>(h.offered_bytes.size())), mj_deleteModel);
+	ASSERT_NE(compiled, nullptr) << "the offered bytes are the model in MJB form";
+	EXPECT_EQ(compiled->nbody, h.Locked([&] { return AppTestPeer::BodyCount(*h.app); }));
+
+	EXPECT_EQ(offer(h.web, App::ModelFormat::kXml), "http://browser.test/download");
+	ASSERT_EQ(h.offers, 2);
+	EXPECT_EQ(fs::path(h.offered_name).extension(), ".xml");
+	char error[200] = { 0 };
+	const std::string xml(reinterpret_cast<const char *>(h.offered_bytes.data()), h.offered_bytes.size());
+	std::unique_ptr<mjSpec, void (*)(mjSpec *)> spec(mj_parseXMLString(xml.c_str(), nullptr, error, sizeof(error)),
+	                                                 mj_deleteSpec);
+	EXPECT_NE(spec, nullptr) << "the offered bytes are MJCF: " << error;
+
+	// No host dialog, no file left behind in the temp or working dirs the host user could see.
+	EXPECT_EQ(AppTestPeer::OpenDialog(*h.app), App::FileDialog_None);
+	EXPECT_EQ(std::distance(fs::directory_iterator(h.dir), fs::directory_iterator{}),
+	          static_cast<std::ptrdiff_t>(files_before));
+
+	// The menu action tells the viewer's own browser to open the URL (an open-URL clipboard message).
+	ASSERT_TRUE(h.port->PushInput(Encode({})));
+	h.port->DriveFrame([&] {
+		h.app->BuildWebFrame(h.web);
+		h.Locked([&] { EXPECT_TRUE(h.app->RequestModelDownload(h.web, App::ModelFormat::kXml)); });
+	});
+	constexpr std::uint8_t kKindClipboard      = 5;
+	constexpr std::uint16_t kClipboardOpenUrl  = 1;
+	constexpr std::size_t kClipboardHeaderSize = 8;
+	bool opened                                = false;
+	for (const Bytes &message : h.port->TakeMessages().messages) {
+		if (message.size() > kClipboardHeaderSize && std::to_integer<std::uint8_t>(message[6]) == kKindClipboard) {
+			std::uint16_t flags;
+			std::memcpy(&flags, message.data() + 4, sizeof(flags));
+			const std::string url(reinterpret_cast<const char *>(message.data()) + kClipboardHeaderSize,
+			                      message.size() - kClipboardHeaderSize);
+			opened = opened || ((flags & kClipboardOpenUrl) != 0 && url == "http://browser.test/download");
+		}
+	}
+	EXPECT_TRUE(opened) << "the browser was not told to open the download URL";
+	EXPECT_EQ(h.offers, 3);
+
+	// Refused without handing out bytes: Passive Web, a denying guard, and the native viewer (it saves through its
+	// own dialog).
+	const int offers = h.offers;
+	h.web_active     = false;
+	EXPECT_EQ(offer(h.web, App::ModelFormat::kXml), "");
+	h.web_active  = true;
+	h.web_allowed = false;
+	EXPECT_EQ(offer(h.web, App::ModelFormat::kMjb), "");
+	h.native_allowed = true;
+	EXPECT_EQ(offer(h.app->native_ui_context(), App::ModelFormat::kXml), "");
+	EXPECT_EQ(h.offers, offers);
+
+	// The Web File menu offers the download, never the host dialog.
+	std::ifstream in(TEST_APP_SOURCE);
+	ASSERT_TRUE(in) << TEST_APP_SOURCE;
+	const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const std::size_t native_item = src.find("MenuItem(\"Save XML\"");
+	ASSERT_NE(native_item, std::string::npos);
+	const std::size_t web_item = src.find("MenuItem(\"Save XML\"", native_item + 1);
+	ASSERT_NE(web_item, std::string::npos) << "Active Web needs its own Save XML item";
+	const std::string web_branch = src.substr(web_item, 400);
+	EXPECT_NE(web_branch.find("RequestModelDownload("), std::string::npos);
+	EXPECT_EQ(web_branch.find("OpenFileDialog("), std::string::npos) << "a Web save must not reach a host dialog";
+}
+
+// A model a Web viewer dropped loads through the same guarded request as any load.
+TEST(StudioViewerUiContext, DroppedModelLoadFollowsTheViewersRole)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	const fs::path other = h.dir / "dropped.xml";
+	{
+		std::ofstream(other) << "<mujoco model=\"dropped\"><worldbody><body name=\"only\"><geom size=\"0.1\"/>"
+		                        "</body></worldbody></mujoco>";
+	}
+	const std::uint64_t before = AppTestPeer::ModelChange(*h.app);
+
+	h.web_allowed = false;
+	EXPECT_FALSE(h.app->RequestDroppedModelLoad(h.web, other.string())) << "a Passive viewer cannot load";
+	EXPECT_FALSE(AppTestPeer::LoadPending(*h.app));
+	EXPECT_THROW(h.app->RequestDroppedModelLoad(h.app->native_ui_context(), other.string()), std::logic_error);
+
+	// The conversion step (a URDF is composed and compiled) must not run for a viewer the guard refuses.
+	int prepared       = 0;
+	const auto prepare = [&](std::string uploaded) {
+		++prepared;
+		return uploaded;
+	};
+	EXPECT_FALSE(h.app->RequestDroppedModelLoad(h.web, other.string(), prepare));
+	EXPECT_EQ(prepared, 0) << "no conversion for a refused viewer";
+
+	h.web_allowed = true;
+	EXPECT_FALSE(h.app->RequestDroppedModelLoad(h.web, other.string(), [](std::string) { return std::string{}; }))
+	    << "a refused conversion loads nothing";
+	EXPECT_FALSE(AppTestPeer::LoadPending(*h.app));
+	EXPECT_TRUE(h.app->RequestDroppedModelLoad(h.web, other.string(), prepare));
+	EXPECT_EQ(prepared, 1);
+	EXPECT_TRUE(AppTestPeer::LoadPending(*h.app));
+	h.NativeFrames(2);
+	EXPECT_GT(AppTestPeer::ModelChange(*h.app), before);
+	EXPECT_GE(AppTestPeer::BodyId(*h.app, "only"), 0) << "the dropped model replaced the loaded one";
 }
 
 // Host files and the host settings file stay out of reach of an Active Web viewer.

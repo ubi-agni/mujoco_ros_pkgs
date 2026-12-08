@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,17 @@ class WebUiPort;
 } // namespace mujoco::studio
 
 namespace mujoco_ros::studio::web {
+
+/// Bounds on what one `/drop` may make the host hold. Every frame counts whole (name and length prefix included)
+/// toward `max_total_bytes`.
+struct DropLimits
+{
+	/// Largest single file; the stock client refuses files above 64 MiB as well.
+	std::size_t max_file_bytes  = std::size_t{ 64 } << 20;
+	std::size_t max_total_bytes = std::size_t{ 256 } << 20;
+	std::size_t max_files       = 4096;
+	std::size_t max_name_bytes  = 4096;
+};
 
 struct WebViewerOptions
 {
@@ -33,6 +45,7 @@ struct WebViewerOptions
 	/// thread and from the threads calling the listener, so it must be thread-safe. It should not throw: an exception
 	/// on the listener thread stops the listener like any other listener-thread error.
 	std::function<void(const std::string &)> log_debug;
+	DropLimits drop_limits;
 };
 
 /**
@@ -71,7 +84,9 @@ private:
  * HTTP: `/` and the client files from the dist dir, `/assets/<file>` from the Studio assets dir, `/model[?...]`
  * from the model store. WebSocket: `/state` streams the latest state payload to every browser, with roster text and
  * `state_ack` flow control; `/ui` gives one browser (the holder) the Studio UI through the attached WebUiPort;
- * `/drop` is accepted only from the Active `/ui` holder and refused with 4004 for anyone else.
+ * `/drop` is accepted only from the Active `/ui` holder and refused with 4004 for anyone else; its files are
+ * written to a private temp dir and the root model is handed over by `TakeDroppedModel`. `GET /download` serves the
+ * one file offered by `OfferDownload`.
  *
  * Roles. Every `/state` session is registered in `registry` as a Passive ViewerKind::Web connection and never holds
  * Active. The `/ui` holder is registered as kUiHolderId once its session starts, and only it can be Active:
@@ -142,6 +157,16 @@ public:
 	/// (see UiWindowOpen).
 	void PublishUiFrame(std::vector<std::vector<std::byte>> frame_batch, std::uint64_t frame_index,
 	                    std::uint64_t session_generation);
+
+	/// The model file of the newest complete drop from the Active `/ui` holder, once; nullopt when none is waiting.
+	/// Any thread.
+	std::optional<std::string> TakeDroppedModel();
+
+	/// Serves `bytes` at `GET /download` as an attachment named `filename` (replacing any earlier offer) and returns
+	/// the absolute URL the `/ui` holder's browser opens to save it (the stock client opens only absolute URLs, on
+	/// the origin of the page it runs in). Throws std::invalid_argument for empty bytes or an empty filename and
+	/// std::runtime_error while no `/ui` holder has a session.
+	std::string OfferDownload(std::string filename, std::vector<std::byte> bytes);
 
 	/// Browser sessions admitted on `/state`.
 	int ClientCount() const;

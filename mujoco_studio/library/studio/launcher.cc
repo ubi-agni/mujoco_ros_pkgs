@@ -88,6 +88,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	    .reload_world_available = std::move(config.reload_world_available),
 	    .reload_world           = std::move(config.reload_world),
 	    .ensure_live_spec       = std::move(config.ensure_live_spec),
+	    .web_offer_download     = config.web_ui.enable ? config.web_ui.offer_download : nullptr,
 	    .log_debug              = config.log_debug,
 	});
 
@@ -147,6 +148,13 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 			});
 			if (!app.NativeUiContextsCurrent()) {
 				throw std::logic_error("LaunchStudio: the Web UI frame left another Dear ImGui context current");
+			}
+			// A drop comes from the holder's page, which has drawn a frame by then, so its context exists. One that
+			// arrives first waits in the callback's queue.
+			if (web.take_dropped_model && web_ctx) {
+				if (std::string dropped = web.take_dropped_model(); !dropped.empty()) {
+					app.RequestDroppedModelLoad(*web_ctx, std::move(dropped), web.prepare_dropped_model);
+				}
 			}
 			if (web.window_open()) {
 				UiFrameBatch batch = web_port->TakeMessages();

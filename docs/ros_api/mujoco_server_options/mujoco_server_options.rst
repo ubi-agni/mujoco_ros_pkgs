@@ -286,7 +286,28 @@ the Active slot of the native viewer is unaffected.
   never quits the server.
 * The browser UI hides the SpecEditor, GuiPlugin windows, file dialogs,
   picture-in-picture, screenshot and print, and the graphics mode menu.
-* Dropping a model on the page is refused.
+* Only the Active UI holder can drop files on the page. The drop follows the
+  stock viewer's rules: it picks the root model among ``.xml``, ``.urdf``,
+  ``.mjb``, ``.mjz`` and ``.zip`` files, and the server loads it as a hand-load.
+  A dropped ``.urdf`` is converted and composed into the built-in default world,
+  with its SRDF taken from the same drop (``<stem>.srdf``, or the only ``.srdf``).
+  A drop with no loadable model, or with an unsafe file name, is refused with
+  WebSocket close code 1008 and loads nothing. The server checks each file as
+  it arrives: names are limited to 4096 bytes and a drop to 4096 files (1008).
+  A drop is limited to 64 MiB per file and 256 MiB in total, counting names and
+  length prefixes (close code 1009). Only the Active UI holder's drop socket may
+  send messages above 4 KiB. A model that fails to load is reported in the
+  server log and the previous model stays; the files of the two newest drops
+  are kept so that it can reload. A saved XML of a dropped URDF still points at
+  the server's temporary mesh paths.
+* **Save XML** and **Save MJB** in the File menu of the Active browser UI
+  download the model through the browser (``/download``). The server never opens
+  a dialog on the host. A model loaded as MJB has no source spec, so only
+  **Save MJB** works for it. The browser opens the download in a new tab, so a
+  popup blocker can stop it: allow popups for the page.
+* Opening a URDF or SRDF from a topic is not a browser action. Use the
+  description-bundle parameters (``urdf_source:=topic``) and the Control API
+  *Reload world* for that.
 
 Network exposure
 ^^^^^^^^^^^^^^^^
@@ -315,8 +336,9 @@ Limits
 * A browser that does not read fast enough is closed when more than 16 MiB of
   output wait for it (WebSocket close code 1008).
 * Close codes the browser client understands: 4001 (the UI slot is taken, or no
-  UI is available), 4002 (the session is full), 4003 (inactive), 4004 (model
-  drop refused). 1011 reports an internal error.
+  UI is available), 4002 (the session is full), 4003 (inactive), 4004 (drop
+  refused: the viewer is not the Active UI holder). 1011 reports an internal
+  error.
 * At most 256 connections are open at once.
 
 Access Control and Logging

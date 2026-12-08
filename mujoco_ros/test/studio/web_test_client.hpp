@@ -114,6 +114,17 @@ bool WaitFor(Pred pred, std::chrono::milliseconds limit = kTimeout)
 	return true;
 }
 
+/// One `/drop` frame of the stock client: u32 name length (little-endian), the relative name, the file bytes.
+inline Bytes DropFrame(const std::string &name, const std::string &content)
+{
+	Bytes frame(4 + name.size() + content.size());
+	const auto name_size = static_cast<std::uint32_t>(name.size());
+	std::memcpy(frame.data(), &name_size, 4);
+	std::memcpy(frame.data() + 4, name.data(), name.size());
+	std::memcpy(frame.data() + 4 + name.size(), content.data(), content.size());
+	return frame;
+}
+
 inline void WriteFile(const fs::path &path, const std::string &content)
 {
 	fs::create_directories(path.parent_path());
@@ -179,8 +190,16 @@ struct WsMessage
 class WsClient
 {
 public:
-	WsClient(int port, const std::string &target) : ws_(ioc_)
+	/// `headers` replace those of the upgrade request, e.g. Origin and Host as a browser sends them.
+	WsClient(int port, const std::string &target, const Headers &headers = {}) : ws_(ioc_)
 	{
+		if (!headers.empty()) {
+			ws_.set_option(websocket::stream_base::decorator([headers](websocket::request_type &req) {
+				for (const auto &[name, value] : headers) {
+					req.set(name, value);
+				}
+			}));
+		}
 		auto &tcp_layer = beast::get_lowest_layer(ws_);
 		tcp_layer.expires_after(kTimeout);
 		if (const auto ec = Await(ioc_, [&](auto h) { tcp_layer.async_connect(Loopback(port), h); })) {

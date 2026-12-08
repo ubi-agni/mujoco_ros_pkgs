@@ -157,6 +157,7 @@ App::App(Config config)
     , reload_world_available_(std::move(config.reload_world_available))
     , reload_world_(std::move(config.reload_world))
     , ensure_live_spec_(std::move(config.ensure_live_spec))
+    , web_offer_download_(std::move(config.web_offer_download))
     , log_debug_(std::move(config.log_debug))
     , native_ui_context_(ViewerUiContext::Host::kNative, may_mutate_, std::move(config.viewer_role),
                          std::move(config.take_control))
@@ -519,6 +520,95 @@ bool App::SaveModel(ViewerUiContext &ctx, const std::string &path, ModelFormat f
 		mj_saveModel(model(), path.c_str(), nullptr, 0);
 	}
 	return true;
+}
+
+std::string App::OfferModelDownload(ViewerUiContext &ctx, ModelFormat format)
+{
+	// The native window saves through its own dialog; only an Active Web viewer may take the host's model.
+	if (IsNative(ctx) || !IsActiveWeb(ctx)) {
+		WarnMutationDenied("model download");
+		return {};
+	}
+	if (!web_offer_download_) {
+		RecordLoadError("Save model: this host cannot offer downloads");
+		return {};
+	}
+	if (!has_model()) {
+		RecordLoadError("Save model: no model is loaded");
+		return {};
+	}
+
+	std::vector<std::byte> bytes;
+	const std::string stem = model()->names[0] != '\0' ? std::string(model()->names) : "model";
+	std::string filename;
+	if (format == ModelFormat::kMjb) {
+		bytes.resize(static_cast<std::size_t>(mj_sizeModel(model())));
+		mj_saveModel(model(), nullptr, bytes.data(), static_cast<int>(bytes.size()));
+		filename = stem + ".mjb";
+	} else {
+		// XML comes from the spec the model was compiled from; a model loaded as MJB has none.
+		if (!has_spec()) {
+			RecordLoadError("Save model as XML needs the source MJCF, which this model (loaded as MJB) does not have; "
+			                "save it as MJB");
+			return {};
+		}
+		char error[1000] = { 0 };
+		std::string text(1 << 16, '\0');
+		int result = mj_saveXMLString(spec(), text.data(), static_cast<int>(text.size()), error, sizeof(error));
+		if (result > 0) {
+			// Too small: the result is the size needed.
+			text.assign(static_cast<std::size_t>(result) + 1, '\0');
+			result = mj_saveXMLString(spec(), text.data(), static_cast<int>(text.size()), error, sizeof(error));
+		}
+		if (result != 0) {
+			RecordLoadError(std::string("Save model as XML failed: ") + error);
+			return {};
+		}
+		text.resize(std::strlen(text.c_str()));
+		bytes.resize(text.size());
+		std::memcpy(bytes.data(), text.data(), text.size());
+		filename = stem + ".xml";
+	}
+	if (bytes.empty()) {
+		RecordLoadError("Save model failed: the model has no bytes");
+		return {};
+	}
+	std::string url = web_offer_download_(std::move(filename), std::move(bytes));
+	if (url.empty()) {
+		RecordLoadError("Save model: the host could not offer the download");
+	}
+	return url;
+}
+
+bool App::RequestModelDownload(ViewerUiContext &ctx, ModelFormat format)
+{
+	const std::string url = OfferModelDownload(ctx, format);
+	if (url.empty()) {
+		return false;
+	}
+	// The Web UI port sends clipboard text with this prefix to the browser as a URL to open.
+	ImGui::SetClipboardText(("\x01OPEN_URL:" + url).c_str());
+	return true;
+}
+
+bool App::RequestDroppedModelLoad(ViewerUiContext &ctx, std::string model_file,
+                                  const std::function<std::string(std::string)> &prepare)
+{
+	if (IsNative(ctx)) {
+		throw std::logic_error("RequestDroppedModelLoad needs a Web viewer context");
+	}
+	if (!MutationAllowed(ctx.may_mutate)) {
+		WarnMutationDenied("model load");
+		return false;
+	}
+	if (prepare) {
+		model_file = prepare(std::move(model_file));
+		if (model_file.empty()) {
+			return false;
+		}
+	}
+	std::unique_lock<std::mutex> lock(physics_mutex_);
+	return RequestModelLoad(ctx, std::move(model_file));
 }
 
 void App::InitEmptyModel()
@@ -3023,6 +3113,18 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 				}
 				if (ImGui::MenuItem("Print Data", "Ctrl+D")) {
 					OpenFileDialog(ctx, FileDialog_PrintData);
+				}
+				ImGui::EndDisabled();
+				ImGui::Separator();
+			} else if (host_tooling && web_offer_download_) {
+				// An Active Web viewer saves through its browser: the host serializes the model, it never opens a
+				// host dialog or writes a file the host user picked.
+				ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+				if (ImGui::MenuItem("Save XML")) {
+					RequestModelDownload(ctx, ModelFormat::kXml);
+				}
+				if (ImGui::MenuItem("Save MJB")) {
+					RequestModelDownload(ctx, ModelFormat::kMjb);
 				}
 				ImGui::EndDisabled();
 				ImGui::Separator();

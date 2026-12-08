@@ -4,6 +4,7 @@
 #include <mujoco_ros/plugin_adapter.hpp>
 #include <mujoco_ros/rendering/offscreen_host.hpp>
 #include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_ros/studio/dropped_model.hpp>
 #include <mujoco_ros/studio/initial_load.hpp>
 #include <mujoco_ros/studio/studio_adapter.hpp>
 #include <mujoco_ros/studio/studio_control_backend.hpp>
@@ -21,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -280,6 +282,43 @@ int RunStudioServer(const StudioServerOptions &options)
 			}
 			CheckSendable(bytes, kMaxUiBatchBytes, "UI frame batch");
 			listener->PublishUiFrame(std::move(messages), frame_index, session_generation);
+		};
+	}
+	// Converted models of the two newest dropped URDFs: the loaded one and its replacement, so a replacement that
+	// fails to load leaves the loaded model's file. Only the LaunchStudio thread touches them.
+	TempFile dropped_temp;
+	TempFile older_dropped_temp;
+	if (listener) {
+		// The listener keeps only files an Active browser UI uploaded.
+		config.web_ui.take_dropped_model = [&]() -> std::string {
+			return listener->TakeDroppedModel().value_or(std::string{});
+		};
+		// A URDF is converted here, on the LaunchStudio thread that loads it as the startup description is, and
+		// only after the uploader's guard allowed the load.
+		config.web_ui.prepare_dropped_model = [&](std::string uploaded) -> std::string {
+			try {
+				DroppedModelLoad dropped = PrepareDroppedModel(uploaded, options.bundle.value_or(DescriptionBundle{}));
+				if (!dropped.temp_file.empty()) {
+					if (!older_dropped_temp.path.empty()) {
+						std::remove(older_dropped_temp.path.c_str());
+					}
+					older_dropped_temp.path = std::move(dropped_temp.path);
+					dropped_temp.path       = dropped.temp_file;
+				}
+				return dropped.model_file;
+			} catch (const std::exception &e) {
+				// A bad upload must not end the server.
+				backend.ControlLogError(std::string("Dropped model refused: ") + e.what());
+				return {};
+			}
+		};
+		config.web_ui.offer_download = [&](std::string filename, std::vector<std::byte> bytes) -> std::string {
+			try {
+				return listener->OfferDownload(std::move(filename), std::move(bytes));
+			} catch (const std::exception &e) {
+				backend.ControlLogError(std::string("Save model download refused: ") + e.what());
+				return {};
+			}
 		};
 	}
 	std::exception_ptr web_error;

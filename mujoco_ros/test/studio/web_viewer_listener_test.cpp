@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -765,10 +766,10 @@ TEST_F(WebViewerListenerTest, DropAcceptedOnlyForActiveUiHolder)
 	const auto holder = ClaimUi("a");
 	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
 
-	// The Active /ui holder's drop stays open. The oversized text frame ends it with 1008, so a close of 4004
-	// would mean it was refused.
+	// The Active /ui holder's drop stays open until its end marker. The oversized text frame ends it with 1008, so a
+	// close of 4004 would mean it was refused.
 	const auto accepted = Ws("/drop?sid=a");
-	accepted->SendBinary(AsBytes("file"));
+	accepted->SendBinary(DropFrame("a.xml", "<mujoco/>"));
 	EXPECT_EQ(Barrier(*accepted).size(), 0u);
 	EXPECT_EQ(accepted->CloseCode(), 1008);
 
@@ -794,12 +795,295 @@ TEST_F(WebViewerListenerTest, DropClosedWhenHolderLosesActive)
 	StartWithUi();
 	const auto holder = ClaimUi("a");
 	const auto drop   = Ws("/drop?sid=a");
-	drop->SendBinary(AsBytes("file"));
+	drop->SendBinary(DropFrame("a.xml", "<mujoco/>"));
 	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
 	ASSERT_TRUE(registry_.TryStealControl(1));
-	drop->SendBinary(AsBytes("more"));
+	drop->SendBinary(DropFrame("b.xml", "<mujoco/>"));
 	EXPECT_FALSE(drop->Read());
 	EXPECT_EQ(drop->CloseCode(), 4004) << "a demoted holder's open drop socket is closed on its next message";
+}
+
+/// Sends `files` as the stock client does (one frame each, then the empty end marker) and waits for the server's
+/// close; returns the close code.
+int DropFiles(WsClient &drop, const std::vector<std::pair<std::string, std::string>> &files, bool end_marker = true)
+{
+	for (const auto &[name, content] : files) {
+		drop.SendBinary(DropFrame(name, content));
+	}
+	if (end_marker) {
+		drop.SendBinary(Bytes{});
+	}
+	drop.ReadUntilClose();
+	return drop.CloseCode();
+}
+
+TEST_F(WebViewerListenerTest, DropOfCompleteFileSetIsTakenOnce)
+{
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	EXPECT_FALSE(listener.TakeDroppedModel()) << "nothing dropped yet";
+
+	// Larger than any /ui message: the drop socket carries whole files.
+	const std::string big_mesh(200 * 1024, 'm');
+	const auto drop = Ws("/drop?sid=a");
+	EXPECT_EQ(
+	    DropFiles(*drop, { { "robot/scene.xml", "<mujoco model=\"dropped\"/>" }, { "robot/mesh/a.stl", big_mesh } }),
+	    1000);
+
+	std::optional<std::string> root;
+	ASSERT_TRUE(WaitFor([&] { return (root = listener.TakeDroppedModel()).has_value(); })) << "the drop never arrived";
+	EXPECT_EQ(fs::path(*root).filename(), "scene.xml");
+	std::ifstream model(*root);
+	ASSERT_TRUE(model) << *root;
+	EXPECT_EQ(std::string(std::istreambuf_iterator<char>(model), {}), "<mujoco model=\"dropped\"/>");
+	const fs::path mesh = fs::path(*root).parent_path() / "mesh" / "a.stl";
+	ASSERT_TRUE(fs::exists(mesh)) << "assets next to the model must arrive too";
+	EXPECT_EQ(fs::file_size(mesh), big_mesh.size());
+	EXPECT_FALSE(listener.TakeDroppedModel()) << "a drop is delivered once";
+
+	// The next drop replaces the previous one's files.
+	const auto second = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*second, { { "other.urdf", "<robot name=\"r\"/>" } }), 1000);
+	std::optional<std::string> next;
+	ASSERT_TRUE(WaitFor([&] { return (next = listener.TakeDroppedModel()).has_value(); }));
+	EXPECT_EQ(fs::path(*next).filename(), "other.urdf");
+	EXPECT_TRUE(fs::exists(*root)) << "the model that is loaded keeps its files until a later drop has replaced it";
+
+	const auto third = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*third, { { "third.xml", "<mujoco/>" } }), 1000);
+	std::optional<std::string> last;
+	ASSERT_TRUE(WaitFor([&] { return (last = listener.TakeDroppedModel()).has_value(); }));
+	EXPECT_FALSE(fs::exists(*root)) << "older drops' temp files must be removed";
+	EXPECT_TRUE(fs::exists(*next));
+
+	listener_.reset();
+	EXPECT_FALSE(fs::exists(*last)) << "the listener removes the drop's temp files when it stops";
+	EXPECT_FALSE(fs::exists(*next));
+}
+
+TEST_F(WebViewerListenerTest, DropPicksTheRootModelLikeTheStockViewer)
+{
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	const auto root_of          = [&](const std::vector<std::pair<std::string, std::string>> &files) {
+      const auto drop = Ws("/drop?sid=a");
+      EXPECT_EQ(DropFiles(*drop, files), 1000);
+      std::optional<std::string> root;
+      EXPECT_TRUE(WaitFor([&] { return (root = listener.TakeDroppedModel()).has_value(); }));
+      return root.value_or("");
+	};
+	const auto ends_with = [](const std::string &path, const std::string &tail) {
+		return path.size() > tail.size() && path.compare(path.size() - tail.size(), tail.size(), tail) == 0 &&
+		       path[path.size() - tail.size() - 1] == '/';
+	};
+	// The only loadable file wins; other file types are assets.
+	EXPECT_TRUE(ends_with(root_of({ { "m.xml", "<mujoco/>" }, { "tex.png", "png" } }), "m.xml"));
+	// Shallowest depth first; at one depth: named after its folder, then scene.xml, then alphabetical.
+	EXPECT_TRUE(ends_with(root_of({ { "deep/x.xml", "<mujoco/>" }, { "b.xml", "<mujoco/>" }, { "a.xml", "<mujoco/>" } }),
+	                      "a.xml"));
+	EXPECT_TRUE(ends_with(root_of({ { "cards/other.xml", "<mujoco/>" }, { "cards/cards.xml", "<mujoco/>" } }),
+	                      "cards/cards.xml"));
+	EXPECT_TRUE(ends_with(root_of({ { "a.xml", "<mujoco/>" }, { "scene.xml", "<mujoco/>" } }), "scene.xml"));
+	EXPECT_TRUE(ends_with(root_of({ { "robot.URDF", "<robot/>" }, { "robot.srdf", "<robot/>" } }), "robot.URDF"))
+	    << "an SRDF is a companion of the URDF, never the root";
+}
+
+TEST_F(WebViewerListenerTest, BadDropsAreRefusedAndDeliverNothing)
+{
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	using Files                 = std::vector<std::pair<std::string, std::string>>;
+	const Files escaping        = { { "../evil.xml", "<mujoco/>" } };
+	const Files absolute        = { { "/etc/evil.xml", "<mujoco/>" } };
+	const Files backslash       = { { "a\\b.xml", "<mujoco/>" } };
+	const Files srdf_only       = { { "robot.srdf", "<robot/>" } };
+	const Files no_files        = {};
+	for (const Files &files : { escaping, absolute, backslash, srdf_only }) {
+		const auto drop = Ws("/drop?sid=a");
+		EXPECT_EQ(DropFiles(*drop, files), 1008) << files.front().first;
+	}
+	{
+		const auto drop = Ws("/drop?sid=a");
+		EXPECT_EQ(DropFiles(*drop, no_files), 1000) << "an empty drop is a no-op";
+	}
+	{
+		// A drop that never reaches its end marker (the connection dies) is discarded whole.
+		auto drop = Ws("/drop?sid=a");
+		drop->SendBinary(DropFrame("half.xml", "<mujoco/>"));
+		drop->Close();
+	}
+	// A malformed frame (name longer than the frame) is a protocol error, not silently skipped.
+	{
+		const auto drop = Ws("/drop?sid=a");
+		drop->SendBinary(AsBytes("file"));
+		drop->ReadUntilClose();
+		EXPECT_EQ(drop->CloseCode(), 1008);
+	}
+	// Sync point: a good drop afterwards is the first and only thing delivered.
+	const auto good = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*good, { { "good.xml", "<mujoco/>" } }), 1000);
+	std::optional<std::string> root;
+	ASSERT_TRUE(WaitFor([&] { return (root = listener.TakeDroppedModel()).has_value(); }));
+	EXPECT_EQ(fs::path(*root).filename(), "good.xml");
+	EXPECT_FALSE(fs::exists(fs::path(*root).parent_path().parent_path() / "evil.xml"));
+}
+
+TEST_F(WebViewerListenerTest, DropFromPassiveHolderDeliversNothing)
+{
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.TryStealControl(1));
+	const auto drop = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*drop, { { "m.xml", "<mujoco/>" } }), 4004);
+	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
+}
+
+/// Small limits so the tests do not have to send hundreds of MiB.
+void UseSmallDropLimits(WebViewerOptions &options)
+{
+	options.drop_limits.max_file_bytes  = 2048;
+	options.drop_limits.max_total_bytes = 8192;
+	options.drop_limits.max_files       = 8;
+	options.drop_limits.max_name_bytes  = 64;
+}
+
+TEST_F(WebViewerListenerTest, DropRefusesABadNameWhenItArrivesNotAtTheEndMarker)
+{
+	UseSmallDropLimits(options_);
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	const auto drop             = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*drop, { { "../evil.xml", "<mujoco/>" } }, false), 1008)
+	    << "the upload must stop at the bad name, not run on to its end marker";
+	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
+}
+
+TEST_F(WebViewerListenerTest, DropRefusesLongNamesAndTooManyFiles)
+{
+	UseSmallDropLimits(options_);
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	{
+		const auto drop = Ws("/drop?sid=a");
+		EXPECT_EQ(DropFiles(*drop, { { std::string(65, 'n') + ".xml", "<mujoco/>" } }, false), 1008)
+		    << "a name above the limit";
+	}
+	{
+		std::vector<std::pair<std::string, std::string>> files;
+		for (int i = 0; i < 9; ++i) {
+			files.emplace_back("f" + std::to_string(i) + ".xml", "<mujoco/>");
+		}
+		const auto drop = Ws("/drop?sid=a");
+		EXPECT_EQ(DropFiles(*drop, files, false), 1008) << "more files than the limit, with no end marker sent";
+	}
+	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
+	{
+		std::vector<std::pair<std::string, std::string>> files;
+		for (int i = 0; i < 8; ++i) {
+			files.emplace_back("g" + std::to_string(i) + ".xml", "<mujoco/>");
+		}
+		const auto drop = Ws("/drop?sid=a");
+		EXPECT_EQ(DropFiles(*drop, files), 1000) << "exactly the limit is fine";
+	}
+}
+
+TEST_F(WebViewerListenerTest, DropTotalCountsNamesAndFrameOverheadNotJustContent)
+{
+	UseSmallDropLimits(options_);
+	options_.drop_limits.max_total_bytes = 400;
+	WebViewerListener &listener          = StartWithUi();
+	const auto holder                    = ClaimUi("a");
+	// Eight empty files with 60-byte names: no content at all, but 64 bytes a frame, 512 in all.
+	const auto drop = Ws("/drop?sid=a");
+	for (int i = 0; i < 8; ++i) {
+		drop->SendBinary(DropFrame(std::to_string(i) + std::string(59, 'x'), ""));
+	}
+	drop->ReadUntilClose();
+	EXPECT_EQ(drop->CloseCode(), 1009) << "frames of empty files still count toward the total";
+	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
+}
+
+TEST_F(WebViewerListenerTest, DropRefusesAFileAboveTheLimitWith1009)
+{
+	UseSmallDropLimits(options_);
+	WebViewerListener &listener = StartWithUi();
+	const auto holder           = ClaimUi("a");
+	const auto drop             = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*drop, { { "big.xml", std::string(4096, 'x') } }, false), 1009);
+	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
+
+	const auto fits = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*fits, { { "ok.xml", std::string(2000, ' ') + "<mujoco/>" } }), 1000);
+}
+
+TEST_F(WebViewerListenerTest, OnlyTheActiveHoldersDropSocketGetsTheLargeMessageLimit)
+{
+	UseSmallDropLimits(options_);
+	std::mutex log_mutex;
+	std::string log;
+	options_.log_debug = [&](const std::string &line) {
+		const std::lock_guard<std::mutex> lock(log_mutex);
+		log += line + "\n";
+	};
+	StartWithUi();
+	const auto holder = ClaimUi("a");
+	const auto has    = [&](const std::string &text) {
+      const std::lock_guard<std::mutex> lock(log_mutex);
+      return log.find(text) != std::string::npos;
+	};
+	// Not the holder: refused, and the socket never takes a message above the common 4 KiB limit, so a stranger
+	// cannot make the host buffer a whole-file message.
+	const auto stranger = Ws("/drop?sid=ghost");
+	stranger->ReadUntilClose();
+	EXPECT_EQ(stranger->CloseCode(), 4004);
+	EXPECT_TRUE(WaitFor([&] { return has("[web] /drop refused; message limit 4096 bytes"); }));
+	EXPECT_FALSE(has("from the Active holder"));
+
+	// The holder gets room for one file at the limit plus its prefix and name: 2048 + 4 + 64.
+	const auto drop = Ws("/drop?sid=a");
+	EXPECT_EQ(DropFiles(*drop, { { "m.xml", "<mujoco/>" } }), 1000);
+	EXPECT_TRUE(has("[web] /drop from the Active holder; message limit 2116 bytes"));
+
+	// A stranger's oversized frame still ends in the refusal.
+	const auto big = Ws("/drop?sid=ghost");
+	big->SendBinary(Bytes(6000, std::byte{ 'x' }));
+	big->ReadUntilClose();
+	EXPECT_EQ(big->CloseCode(), 4004);
+}
+
+TEST_F(WebViewerListenerTest, OfferedDownloadIsServedAsAttachment)
+{
+	WebViewerListener &listener = StartWithUi();
+	EXPECT_EQ(Get(P(), "/download").result_int(), 404) << "nothing offered yet";
+	EXPECT_THROW(listener.OfferDownload("saved.xml", AsBytes("x")), std::runtime_error)
+	    << "no /ui holder to open the download in";
+
+	// A browser sends its page origin; the stock client opens only absolute URLs.
+	const std::string origin = "http://127.0.0.1:" + std::to_string(P());
+	const std::string host   = "127.0.0.1:" + std::to_string(P());
+	WsClient holder(P(), "/ui?sid=a", { { "Origin", origin }, { "Host", host } });
+	holder.SendBinary(Hello());
+	ASSERT_TRUE(holder.Read());
+
+	const std::string xml = "<mujoco model=\"saved\"/>";
+	const std::string url = listener.OfferDownload("saved.xml", AsBytes(xml));
+	EXPECT_EQ(url, origin + "/download");
+	auto res = Get(P(), "/download");
+	ASSERT_EQ(res.result_int(), 200);
+	EXPECT_EQ(res.body(), xml);
+	EXPECT_EQ(std::string(res[http::field::content_disposition]), "attachment; filename=\"saved.xml\"");
+	EXPECT_EQ(std::string(res[http::field::cache_control]), "no-store");
+
+	// A newer offer replaces the older one; the filename cannot inject header syntax or paths.
+	listener.OfferDownload("a/b\"\r\nX-Evil: 1.mjb", AsBytes("MJB"));
+	res = Get(P(), "/download");
+	ASSERT_EQ(res.result_int(), 200);
+	EXPECT_EQ(res.body(), "MJB");
+	EXPECT_EQ(res.find("X-Evil"), res.end());
+	EXPECT_EQ(std::string(res[http::field::content_disposition]).find_first_of("/\r\n"), std::string::npos);
+	EXPECT_THROW(listener.OfferDownload("", AsBytes("x")), std::invalid_argument);
+	EXPECT_THROW(listener.OfferDownload("x.xml", {}), std::invalid_argument);
 }
 
 TEST_F(WebViewerListenerTest, PublishUiFrameWhileInFlightThrows)

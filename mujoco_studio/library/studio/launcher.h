@@ -55,6 +55,21 @@ struct WebUiConfig
 	std::function<void(std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
 	                   std::uint64_t session_generation)>
 	    publish_frame;
+
+	// Optional. Asked once per loop iteration after the Web frame: the path of a model file the Web viewer uploaded,
+	// once, or empty. It loads under the Web viewer's guard like any model load, so a viewer that is no longer
+	// allowed to mutate loses it. Unset: dropped files are never loaded.
+	std::function<std::string()> take_dropped_model;
+
+	// Optional. Turns the uploaded path into the file to load (a URDF becomes a composed model), or returns empty to
+	// refuse it. It runs only after the viewer's guard allowed the load, so a demoted viewer triggers no conversion.
+	// A throw ends LaunchStudio, so the callback handles bad uploads itself. Unset: the uploaded path loads as is.
+	std::function<std::string(std::string uploaded)> prepare_dropped_model;
+
+	// Optional. Save model of an Active Web viewer: the host serves `bytes` as a download named `filename` and
+	// returns the absolute URL the viewer's browser opens. Returns empty when it cannot. Runs on the LaunchStudio
+	// thread. Unset: a Web viewer has no Save model.
+	std::function<std::string(std::string filename, std::vector<std::byte> bytes)> offer_download;
 };
 
 struct LauncherConfig

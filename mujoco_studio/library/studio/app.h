@@ -99,6 +99,9 @@ public:
 		// See LauncherConfig::ensure_live_spec. Unset: a model without a spec keeps none.
 		std::function<mjSpec *(std::string &error)> ensure_live_spec;
 
+		// See WebUiConfig::offer_download. Unset: a Web viewer has no Save model.
+		std::function<std::string(std::string filename, std::vector<std::byte> bytes)> web_offer_download;
+
 		// Optional verbose breadcrumb sink (empty: silent).
 		std::function<void(const std::string &)> log_debug;
 	};
@@ -217,6 +220,21 @@ public:
 	bool RequestReloadWorld(ViewerUiContext &ctx);
 	bool ReloadWorldAvailable() const;
 	bool SaveModel(ViewerUiContext &ctx, const std::string &path, ModelFormat format);
+	// Save model for an Active Web viewer: serializes the loaded model in `format`, hands the bytes to the host's
+	// download sink and returns the URL its browser opens to save them; empty, with nothing offered, when refused
+	// (not an Active Web viewer, no model, no sink, or the model cannot be written in that format). Never opens a
+	// host file dialog or writes a file the host user chose. A model loaded from a compiled file (.mjb) can only be
+	// saved as .mjb: XML needs the source MJCF.
+	std::string OfferModelDownload(ViewerUiContext &ctx, ModelFormat format);
+	// OfferModelDownload and tell the viewer's browser to open the URL. Call while the viewer's Dear ImGui context
+	// is current (inside its frame).
+	bool RequestModelDownload(ViewerUiContext &ctx, ModelFormat format);
+	// Loads a model file a Web viewer dropped at the next update, under the same guard as any model load. `prepare`
+	// (optional) turns the uploaded path into the file to load and runs only once the guard allows the load; an empty
+	// result refuses the drop. Takes the physics lock itself, so it may run between frames on the LaunchStudio
+	// thread. Throws std::logic_error for the native context, which has its own drop handling.
+	bool RequestDroppedModelLoad(ViewerUiContext &ctx, std::string model_file,
+	                             const std::function<std::string(std::string)> &prepare = nullptr);
 	// Compiles the SpecEditor's spec into the model at the next update.
 	bool RequestRecompile(ViewerUiContext &ctx);
 	// Advances the paused simulation by one physics step.
@@ -483,6 +501,7 @@ private:
 	std::function<bool()> reload_world_available_;
 	std::function<void(std::function<void(std::string)>)> reload_world_;
 	std::function<mjSpec *(std::string &error)> ensure_live_spec_;
+	std::function<std::string(std::string, std::vector<std::byte>)> web_offer_download_;
 	// Whether the host's spec still describes the loaded model; see BuildModel. full_load_seen_ marks the host's own
 	// initial load as consumed.
 	bool live_spec_claimed_ = true;

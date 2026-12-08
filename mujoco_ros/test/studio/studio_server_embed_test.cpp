@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <limits>
 #include <memory>
@@ -553,6 +554,82 @@ TEST_F(StudioServerWebViewer, HeadlessServerFirstUiHolderBecomesActive)
 		reset_seen = read_height() > -0.2;
 	}
 	EXPECT_TRUE(reset_seen) << "the first UI holder of a headless server is Active, so its reset must reach the sim";
+	EXPECT_EQ(Quit(), 0);
+}
+
+// The Active browser UI holder drops a model file on the page: the host loads it. An MJCF loads as uploaded; a URDF
+// with its SRDF is composed like a startup description.
+TEST_F(StudioServerWebViewer, ActiveDropUrdfOrMjcfLoadsModel)
+{
+	std::atomic<StudioServerHandle *> server{ nullptr };
+	options_.on_ready = [this, &server](StudioServerHandle &h) {
+		web_port_.store(h.WebViewerPort());
+		server.store(&h);
+		ready_.store(true);
+	};
+	const int port = LaunchReady();
+	auto ui        = ClaimUi(port, "holder");
+	ASSERT_TRUE(ui) << "the first browser UI of a headless server is the Active holder";
+	ASSERT_TRUE(ui->SendBinary(web_client::Input()));
+	ASSERT_FALSE(ReadUiBatch(*ui).empty()) << "the holder got no UI frame";
+
+	const auto has = [&](mjtObj type, const char *name) {
+		bool found = false;
+		try {
+			server.load()->WithBorrowedModel(
+			    [&](const mjModel *model, const mjData *) { found = mj_name2id(model, type, name) >= 0; });
+		} catch (const std::runtime_error &) {
+			// Studio is between two models.
+		}
+		return found;
+	};
+	const auto drop = [&](const std::vector<std::pair<std::string, std::string>> &files) {
+		WsClient socket(port, "/drop?sid=holder");
+		for (const auto &[name, content] : files) {
+			EXPECT_TRUE(socket.SendBinary(web_client::DropFrame(name, content)));
+		}
+		EXPECT_TRUE(socket.SendBinary(web_client::Bytes{}));
+		socket.ReadUntilClose();
+		EXPECT_EQ(socket.CloseCode(), 1000);
+	};
+	ASSERT_FALSE(has(mjOBJ_BODY, "dropped_body"));
+
+	drop({ { "dropped/scene.xml", R"(<mujoco model="dropped"><worldbody><body name="dropped_body">
+	  <freejoint/><geom size="0.1"/></body></worldbody></mujoco>)" } });
+	EXPECT_TRUE(WaitUntil([&] { return has(mjOBJ_BODY, "dropped_body"); }, 20s)) << "the dropped MJCF never loaded";
+
+	const auto read = [](const std::string &name) {
+		std::ifstream in(std::string(TEST_RESOURCES_DIR) + "/" + name, std::ios::binary);
+		return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	};
+	// A base with mass, so the default base mode (free base for a heavy root) compiles.
+	std::string urdf                = read("two_link_robot.urdf");
+	const std::string massless_base = "<link name=\"base_link\"/>";
+	ASSERT_NE(urdf.find(massless_base), std::string::npos);
+	urdf.replace(urdf.find(massless_base), massless_base.size(),
+	             "<link name=\"base_link\"><inertial><mass value=\"1\"/><inertia ixx=\"0.01\" ixy=\"0\" ixz=\"0\" "
+	             "iyy=\"0.01\" iyz=\"0\" izz=\"0.01\"/></inertial></link>");
+	drop({ { "robot.urdf", urdf }, { "robot.srdf", read("two_link_robot.srdf") } });
+	EXPECT_TRUE(WaitUntil([&] { return has(mjOBJ_JOINT, "joint_1"); }, 30s)) << "the dropped URDF never loaded";
+	EXPECT_FALSE(has(mjOBJ_BODY, "dropped_body")) << "the dropped URDF replaces the previous model";
+	EXPECT_EQ(Quit(), 0);
+}
+
+// Web Active is off: the holder is Passive, so its drop is refused and the model stays.
+TEST_F(StudioServerWebViewer, PassiveDropDoesNotLoadModel)
+{
+	options_.allow_web_active = false;
+	const int port            = LaunchReady();
+	auto ui                   = ClaimUi(port, "holder");
+	ASSERT_TRUE(ui);
+	ASSERT_TRUE(ui->SendBinary(web_client::Input()));
+	ASSERT_FALSE(ReadUiBatch(*ui).empty());
+
+	WsClient socket(port, "/drop?sid=holder");
+	socket.SendBinary(web_client::DropFrame("m.xml", "<mujoco/>"));
+	socket.SendBinary(web_client::Bytes{});
+	socket.ReadUntilClose();
+	EXPECT_EQ(socket.CloseCode(), 4004);
 	EXPECT_EQ(Quit(), 0);
 }
 

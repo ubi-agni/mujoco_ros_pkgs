@@ -784,6 +784,25 @@ if(TARGET description_prepare_test)
   target_link_libraries(description_prepare_test ${PROJECT_NAME} project_option)
 endif()
 
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(dropped_model_test studio/dropped_model_test.cpp TIMEOUT 60)
+  target_link_libraries(dropped_model_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(dropped_model_test studio/dropped_model_test.cpp TIMEOUT 60)
+endif()
+if(TARGET dropped_model_test)
+  target_sources(dropped_model_test PRIVATE
+    ../src/studio/dropped_model.cpp
+    ../src/studio/initial_load.cpp
+    ../src/studio/description_prepare.cpp
+  )
+  target_include_directories(dropped_model_test PRIVATE ${PROJECT_SOURCE_DIR}/include ${GENERATED_HEADERS_DIR})
+  target_compile_definitions(dropped_model_test PRIVATE
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+  )
+  target_link_libraries(dropped_model_test ${PROJECT_NAME} project_option)
+endif()
+
 # Topic sources need a ROS 2 graph; the ROS 1 twin has no test here because rostest needs a master.
 if(ROS_VERSION EQUAL 2)
   ament_add_gtest(description_source_resolve_test studio/description_source_resolve_test.cpp TIMEOUT 60)

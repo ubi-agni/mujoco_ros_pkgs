@@ -1534,7 +1534,7 @@ TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
 	EXPECT_EQ(count("ViewerRoleGui(ctx);"), 1);
 	EXPECT_EQ(count("AttemptTakeControl(ctx.role, ctx.take_control"), 1);
 	// Gated GUI sections that call MutationAllowed (same sites as AppRoutesSharedWritesThroughGateHelpers).
-	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 11);
+	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 12);
 }
 
 // App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
@@ -1564,7 +1564,7 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("GuardSharedModelWrites(ctx.may_mutate"), 2);
 	EXPECT_EQ(count("GuardSharedDataWrites(ctx.may_mutate"), 3) << "Joints/Controls/State must be host-guarded";
 	EXPECT_EQ(count("RunIfAllowed(ctx.may_mutate"), 2) << "viewer reset and keyframe selection must be gated";
-	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 11) << "gated GUI sections";
+	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 12) << "gated GUI sections";
 	EXPECT_EQ(count("MutationAllowed(may_mutate_)"), 0) << "UI sites read the guard of the viewer being drawn";
 	EXPECT_EQ(count("ResetPhysics();"), 6)
 	    << "only LoadKeyframe API, autoreset, ViewerReset, SelectKeyframe and the embedder's SimControl reset hook may "

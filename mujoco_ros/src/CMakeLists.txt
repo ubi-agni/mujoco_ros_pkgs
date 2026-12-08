@@ -170,9 +170,11 @@ add_library(mujoco_ros_studio_adapter OBJECT
   studio/studio_control_backend.cpp
   studio/initial_load.cpp
   studio/description_prepare.cpp
+  studio/dropped_model.cpp
   studio/studio_server.cpp
   studio/viewer_registry.cpp
   studio/web/asset_probe.cpp
+  studio/web/drop_store.cpp
   studio/web/web_frame.cpp
   studio/web/web_viewer_listener.cpp
 )
