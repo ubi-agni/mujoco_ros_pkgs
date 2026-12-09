@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): a compiled model that fails to load sets a load error instead of crashing.
+// Changed by us (David P. Leins): a compiled model that fails to load sets a load error instead of crashing; a file
+// without an extension is parsed as MJCF.
 
 #include "studio/sim/model_holder.h"
 
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <span> // NOLINT
 #include <stdexcept>
@@ -117,6 +119,9 @@ void ModelHolder::InitFromFile(std::string_view filepath)
 {
 	if (filepath.ends_with(".mjb")) {
 		model_ = mj_loadModel(filepath.data(), vfs_);
+	} else if (std::filesystem::path(filepath).extension().empty()) {
+		// No extension for mj_parse to pick a decoder by, which is how MJCF files without one used to load.
+		spec_ = mj_parseXML(filepath.data(), vfs_, error_, sizeof(error_));
 	} else {
 		spec_ = mj_parse(filepath.data(), nullptr, vfs_, error_, sizeof(error_));
 	}

@@ -13,8 +13,8 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
-// guarded viewer actions and the Web UI frame; embedder reset and reload hook; speed init re-applies the preset;
-// a browser-moved camera is left alone.
+// guarded viewer actions and the Web UI frame; embedder reset, reload and model load hooks; speed init re-applies the
+// preset; a browser-moved camera is left alone.
 
 #include "studio/app.h"
 
@@ -170,6 +170,13 @@ App::App(Config config)
 			                            pending_sim_reload_("superseded by a newer reload request");
 		                            }
 		                            pending_sim_reload_ = std::move(done);
+	                            },
+	                        .load =
+	                            [this](SimControl::ModelSource source, std::function<void(std::string)> done) {
+		                            if (pending_sim_load_) {
+			                            pending_sim_load_->second("superseded by a newer load request");
+		                            }
+		                            pending_sim_load_.emplace(std::move(source), std::move(done));
 	                            } });
 	native_ui_context_.camera       = &camera_;
 	native_ui_context_.perturb      = &perturb_;
@@ -1555,6 +1562,20 @@ void App::RunSimReload(const std::function<void(std::string)> &done)
 	done(load_failed_ ? (load_error_.empty() ? std::string("the model failed to load") : load_error_) : std::string());
 }
 
+// A full load of a new model, not a reload of the current one: the camera is not kept. The embedder is the authority,
+// so the viewer role does not gate it. A failed load leaves the empty model (as the GUI does) and is reported to
+// `done`.
+void App::RunSimLoad(const SimControl::ModelSource &source, const std::function<void(std::string)> &done)
+{
+	if (source.xml.empty()) {
+		BuildModel(FileModel(source.path));
+	} else {
+		const auto *bytes = reinterpret_cast<const std::byte *>(source.xml.data());
+		BuildModel(BufferModel{ { bytes, source.xml.size() }, "text/xml", "" });
+	}
+	done(load_failed_ ? (load_error_.empty() ? std::string("the model failed to load") : load_error_) : std::string());
+}
+
 void App::ProcessPendingLoads()
 {
 	std::optional<std::string> posted_error;
@@ -1571,6 +1592,12 @@ void App::ProcessPendingLoads()
 		const auto done     = std::move(pending_sim_reload_);
 		pending_sim_reload_ = nullptr;
 		RunSimReload(done);
+	}
+
+	if (pending_sim_load_) {
+		const auto request = std::move(*pending_sim_load_);
+		pending_sim_load_.reset();
+		RunSimLoad(request.first, request.second);
 	}
 
 	if (TakeIfAllowed(pending_reload_guard_, pending_reload_)) {

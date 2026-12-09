@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): pause, single-step, speed, reset and reload port for embedders.
+// Changed by us (David P. Leins): pause, single-step, speed, reset, reload and model load port for embedders.
 
 #include "studio/sim/sim_control.h"
 
@@ -66,6 +66,19 @@ void SimControl::RequestReload(std::function<void(std::string)> done)
 		return;
 	}
 	hooks_.reload(std::move(done));
+}
+
+void SimControl::RequestLoad(ModelSource source, std::function<void(std::string)> done)
+{
+	if (!hooks_.load) {
+		done("the App installed no load hook");
+		return;
+	}
+	if (source.path.empty() == source.xml.empty()) {
+		done("a model load needs exactly one of a path or MJCF text");
+		return;
+	}
+	hooks_.load(std::move(source), std::move(done));
 }
 
 float SimControl::GetSpeed() const

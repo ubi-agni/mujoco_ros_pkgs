@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Changed by us (David P. Leins): pause, single-step, speed, reset and reload port for embedders.
+// Changed by us (David P. Leins): pause, single-step, speed, reset, reload and model load port for embedders.
 
 #ifndef MUJOCO_STUDIO_SIM_SIM_CONTROL_H_
 #define MUJOCO_STUDIO_SIM_SIM_CONTROL_H_
@@ -52,10 +52,18 @@ public:
 	void SetExactSpeed(float speed);
 
 	// What the App does for an embedder's reset and reload. Set once by the App that owns this port.
+	// A model an embedder asks Studio to load: a file path, or MJCF text. Exactly one is non-empty.
+	struct ModelSource
+	{
+		std::string path;
+		std::string xml;
+	};
+
 	struct Hooks
 	{
 		std::function<void()> reset;
 		std::function<void(std::function<void(std::string)>)> reload;
+		std::function<void(ModelSource, std::function<void(std::string)>)> load;
 	};
 	void SetHooks(Hooks hooks);
 
@@ -67,6 +75,12 @@ public:
 	// string on success or the failure text. `done` runs on the App's UI thread under the physics lock. A
 	// request still pending when another arrives is answered with a "superseded" failure.
 	void RequestReload(std::function<void(std::string)> done);
+
+	// Loads `source` as a new model at the App's next frame, then calls `done` with an empty string on success or
+	// the failure text. `done` runs on the App's UI thread under the physics lock. A failed load leaves Studio with
+	// its empty model, as the GUI's load does, so callers check what they can before asking. A request still pending
+	// when another arrives is answered with a "superseded" failure.
+	void RequestLoad(ModelSource source, std::function<void(std::string)> done);
 
 private:
 	Hooks hooks_;

@@ -29,22 +29,24 @@ namespace mujoco_ros::studio {
  * Off-thread waits on the physics thread are bounded: ControlWithPhysicsLock throws std::runtime_error when Studio
  * runs no physics update in time (the abandoned work is never run later).
  *
- * Model string loads are not available on the Studio host yet and throw std::logic_error.
- * Reset and reload wait for Studio to run them on the physics thread (a reload returns once the new model is bound);
- * inside a physics callback they throw std::logic_error. Reload world without a session is a stock reload plus a
- * warning.
- * Attach from an MJCF string is: the calling thread parses it and queues a request, the physics thread stages it
- * (a copy of the live spec with the child attached), Studio compiles the copy and installs it with the running
- * dynamics mapped by joint and actuator name (TakeAttachRequest / StageSpecChange / FinishModelSwap, driven by the
- * adapter), and the call returns only once Studio decided. A refusal throws std::runtime_error with the prior model,
- * spec and dynamics kept.
- * Detach by body name takes the same path with the body's subtree deleted from the staged copy; an unknown name is
- * refused the same way.
- * Reload world is: it composes the session's cached robot into the re-parsed world on the calling thread (a failure
- * throws there and nothing changes), hands the compiled model to the physics thread, which installs it while keeping
- * the running dynamics (TakeWorldSwap / FinishWorldSwap, driven by the adapter), and returns only once Studio decided.
- * A refusal throws std::runtime_error with the prior model kept. It rebuilds exactly world + session robot: plugin
- * attachments and SpecEditor additions are not carried, nor mocap poses or userdata.
+ * A model load takes a file path or MJCF text (a path when it ends in .xml, .mjb or .mjz or names a regular file) and
+ * returns once Studio has the request: the operational status is 1 until the new model is bound and 0 again after,
+ * whatever the outcome, and ControlLoadResult then tells which. The calling thread first loads the model the way Studio
+ * will, so one that does not load is refused with the running model untouched; only a load that fails after that
+ * (the file changed in between) leaves Studio with its empty model, as Studio's own load does. One load is in flight at
+ * a time, a second throws std::runtime_error. Reset and reload wait for Studio to run them on the physics thread (a
+ * reload returns once the new model is bound); inside a physics callback they throw std::logic_error. Reload world
+ * without a session is a stock reload plus a warning. Attach from an MJCF string is: the calling thread parses it and
+ * queues a request, the physics thread stages it (a copy of the live spec with the child attached), Studio compiles the
+ * copy and installs it with the running dynamics mapped by joint and actuator name (TakeAttachRequest / StageSpecChange
+ * / FinishModelSwap, driven by the adapter), and the call returns only once Studio decided. A refusal throws
+ * std::runtime_error with the prior model, spec and dynamics kept. Detach by body name takes the same path with the
+ * body's subtree deleted from the staged copy; an unknown name is refused the same way. Reload world is: it composes
+ * the session's cached robot into the re-parsed world on the calling thread (a failure throws there and nothing
+ * changes), hands the compiled model to the physics thread, which installs it while keeping the running dynamics
+ * (TakeWorldSwap / FinishWorldSwap, driven by the adapter), and returns only once Studio decided. A refusal throws
+ * std::runtime_error with the prior model kept. It rebuilds exactly world + session robot: plugin attachments and
+ * SpecEditor additions are not carried, nor mocap poses or userdata.
  */
 class StudioControlBackend : public middleware::IControlBackend
 {
@@ -163,6 +165,7 @@ public:
 	void ControlRequestShutdown() override;
 	/// True once Core asked for shutdown; the Studio host polls it as a quit request.
 	bool ShutdownRequested() const { return control_state_.IsShutdownRequested(); }
+	/// 0 when idle, 1 while a model load is in flight.
 	int ControlOperationalStatus() override;
 	std::size_t ControlMaxModelStringLength() const override;
 	void ControlQueueModelStringLoad(const std::string &model) override;
@@ -221,6 +224,20 @@ private:
 	std::mutex attach_mutex_;
 	std::deque<std::shared_ptr<AttachRequest>> pending_attaches_;
 	std::shared_ptr<AttachRequest> in_flight_attach_;
+
+	/// Studio finished the load Core queued (physics lock held, called from Studio's load request); `error` is empty
+	/// when the model is installed. Studio installs a model either way, which still has to be bound before the load
+	/// counts as done.
+	void OnLoadDone(std::string error);
+	/// Ends the load in flight with its outcome; a no-op when none is.
+	void FinishLoad(bool ok, std::string error);
+
+	std::atomic<bool> load_in_flight_{ false };
+	// Studio installed a model for the load; the next OnModelBound ends it.
+	std::atomic<bool> load_awaiting_bind_{ false };
+	mutable std::mutex load_result_mutex_;
+	bool load_ok_ = false;
+	std::string load_error_;
 
 	// Physics lock held.
 	std::optional<bool> port_paused_;

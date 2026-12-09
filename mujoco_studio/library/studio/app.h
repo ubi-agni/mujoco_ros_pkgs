@@ -13,7 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
-// guarded viewer actions and the Web UI frame; embedder reset and reload hook.
+// guarded viewer actions and the Web UI frame; embedder reset, reload and model load hooks.
 
 #ifndef MUJOCO_STUDIO_APP_H_
 #define MUJOCO_STUDIO_APP_H_
@@ -32,6 +32,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -422,6 +423,7 @@ private:
 
 	void ProcessPendingLoads();
 	void RunSimReload(const std::function<void(std::string)> &done);
+	void RunSimLoad(const SimControl::ModelSource &source, const std::function<void(std::string)> &done);
 
 	void MainMenuGui(ViewerUiContext &ctx);
 	void ViewerRoleGui(ViewerUiContext &ctx);
@@ -486,6 +488,8 @@ private:
 	MutationGuard pending_reload_guard_;
 	// An embedder's reload (SimControl::RequestReload); not gated by the viewer role.
 	std::function<void(std::string)> pending_sim_reload_;
+	// An embedder's model load (SimControl::RequestLoad); not gated by the viewer role.
+	std::optional<std::pair<SimControl::ModelSource, std::function<void(std::string)>>> pending_sim_load_;
 	bool recompile_spec_ = false;
 	MutationGuard recompile_spec_guard_;
 	std::function<void()> pending_op_;

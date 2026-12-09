@@ -1,17 +1,20 @@
 #include <mujoco_ros/studio/studio_control_backend.hpp>
 
 #include <mujoco/mujoco.h>
+#include <studio/sim/model_holder.h>
 #include <studio/sim/sim_control.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -37,9 +40,37 @@ constexpr auto kModelSwapTimeout = std::chrono::seconds(60);
 
 thread_local bool in_physics_callback = false;
 
-[[noreturn]] void ThrowUnsupported(const char *operation)
+// Upper bound on the text of one model load request, an MJCF string or a path.
+constexpr std::size_t kMaxModelStringLength = std::size_t{ 1 } << 20;
+
+// A path when it names a model file by extension or an existing regular file, otherwise MJCF text. A missing file
+// that ends in a model extension is still a path, so it fails as a missing file instead of as unparseable text.
+bool IsModelPath(const std::string &model)
 {
-	throw std::logic_error(std::string(operation) + " is not supported by the Studio host yet");
+	for (const char *extension : { ".xml", ".mjb", ".mjz" }) {
+		const std::string suffix(extension);
+		if (model.size() > suffix.size() && model.compare(model.size() - suffix.size(), suffix.size(), suffix) == 0) {
+			return true;
+		}
+	}
+	std::error_code ignored;
+	return std::filesystem::is_regular_file(model, ignored);
+}
+
+// Loads `source` with the loader Studio uses, so a model Studio would refuse is known before it drops the running one.
+// Returns why it does not load, empty when it does.
+std::string CheckModelLoads(const mujoco::studio::SimControl::ModelSource &source)
+{
+	try {
+		const auto holder =
+		    source.xml.empty() ?
+		        mujoco::studio::ModelHolder::FromFile(source.path) :
+		        mujoco::studio::ModelHolder::FromBuffer(
+		            { reinterpret_cast<const std::byte *>(source.xml.data()), source.xml.size() }, "text/xml", "");
+		return holder->ok() ? std::string() : std::string(holder->error());
+	} catch (const std::exception &e) {
+		return e.what();
+	}
 }
 
 using SpecPtr = std::unique_ptr<mjSpec, decltype(&mj_deleteSpec)>;
@@ -150,6 +181,10 @@ void StudioControlBackend::OnModelBound(mjModel *model, mjData *data)
 	data_.store(data);
 	++model_generation_;
 	control_state_.PublishOperationalIdle();
+	// The model of a load Studio installed is operational now, so the caller may use it.
+	if (load_awaiting_bind_.exchange(false)) {
+		load_in_flight_.store(false);
+	}
 }
 
 void StudioControlBackend::OnModelEdited()
@@ -260,6 +295,8 @@ void StudioControlBackend::Close()
 		}
 	}
 	model_.store(nullptr);
+	// A load caller never waits for a Studio that has stopped.
+	FinishLoad(false, "the Studio host shut down");
 	control_state_.RequestShutdown();
 }
 
@@ -753,22 +790,97 @@ void StudioControlBackend::ControlRequestShutdown()
 
 int StudioControlBackend::ControlOperationalStatus()
 {
-	ThrowUnsupported("Operational status");
+	return load_in_flight_.load() ? 1 : 0;
 }
 
 std::size_t StudioControlBackend::ControlMaxModelStringLength() const
 {
-	ThrowUnsupported("Loading a model from string");
+	return kMaxModelStringLength;
 }
 
-void StudioControlBackend::ControlQueueModelStringLoad(const std::string & /*model*/)
+void StudioControlBackend::FinishLoad(bool ok, std::string error)
 {
-	ThrowUnsupported("Loading a model from string");
+	if (!load_in_flight_.load()) {
+		return;
+	}
+	{
+		std::lock_guard<std::mutex> lock(load_result_mutex_);
+		load_ok_    = ok;
+		load_error_ = std::move(error);
+	}
+	load_awaiting_bind_.store(false);
+	load_in_flight_.store(false);
 }
 
-bool StudioControlBackend::ControlLoadResult(char * /*load_error*/, int /*error_sz*/)
+void StudioControlBackend::ControlQueueModelStringLoad(const std::string &model)
 {
-	ThrowUnsupported("Model load result");
+	if (in_physics_callback) {
+		throw std::logic_error("A model load cannot start inside a physics callback: it waits for the physics thread");
+	}
+	if (port_.load() == nullptr) {
+		throw std::logic_error("A model load needs a running Studio host");
+	}
+	bool idle = false;
+	if (!load_in_flight_.compare_exchange_strong(idle, true)) {
+		throw std::runtime_error("A model load is already in flight");
+	}
+	{
+		std::lock_guard<std::mutex> lock(load_result_mutex_);
+		load_ok_    = false;
+		load_error_ = "the model load is still in flight";
+	}
+	load_awaiting_bind_.store(false);
+
+	mujoco::studio::SimControl::ModelSource source;
+	std::string error;
+	if (model.empty()) {
+		error = "an empty model is a reload request, not a model load";
+	} else {
+		(IsModelPath(model) ? source.path : source.xml) = model;
+		error                                           = CheckModelLoads(source);
+	}
+	if (!error.empty()) {
+		ControlLogError("Model load refused, prior model kept: " + error);
+		FinishLoad(false, std::move(error));
+		return;
+	}
+	try {
+		// Not awaited: the status reports progress, and Studio only runs the request in its next update.
+		Submit([this, source = std::move(source)](mujoco::studio::SimControl &port) mutable {
+			port.RequestLoad(std::move(source), [this](std::string result) { OnLoadDone(std::move(result)); });
+		});
+	} catch (const std::exception &e) {
+		FinishLoad(false, e.what());
+		throw;
+	}
+}
+
+void StudioControlBackend::OnLoadDone(std::string error)
+{
+	if (!load_in_flight_.load()) {
+		return;
+	}
+	if (!error.empty()) {
+		ControlLogError("Model load failed: " + error);
+	}
+	// Studio installs a new model either way (the loaded one, or its empty model after a failure), so the load ends at
+	// the next OnModelBound and not before.
+	{
+		std::lock_guard<std::mutex> lock(load_result_mutex_);
+		load_ok_    = error.empty();
+		load_error_ = std::move(error);
+	}
+	load_awaiting_bind_.store(true);
+}
+
+bool StudioControlBackend::ControlLoadResult(char *load_error, int error_sz)
+{
+	std::lock_guard<std::mutex> lock(load_result_mutex_);
+	const bool in_flight = load_in_flight_.load();
+	if (load_error != nullptr && error_sz > 0) {
+		std::snprintf(load_error, static_cast<std::size_t>(error_sz), "%s", load_error_.c_str());
+	}
+	return !in_flight && load_ok_;
 }
 
 std::string StudioControlBackend::AttachChild(SpecPtr child, const std::string &parent_name)
