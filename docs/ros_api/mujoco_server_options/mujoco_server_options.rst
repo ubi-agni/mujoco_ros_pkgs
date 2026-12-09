@@ -292,10 +292,10 @@ one viewer at a time. By default a browser may become Active. With
 * **Taking control from another viewer.** There is no control queue. The native
   window can take control from an Active browser. A browser cannot take control
   from the native window: the request is ignored. The server has one UI slot,
-  and only the browser that holds it can be Active. Other browsers are spectators
-  and cannot take control from it. They get control only after the Active browser
-  leaves and one of them takes the UI slot. The viewer that lost control stays
-  connected as Passive and keeps the UI slot if it had one.
+  and only the browser that holds it can be Active. Another browser can take
+  control from it with **Force control**: the UI slot moves to that browser and
+  the previous holder becomes a spectator. The native window taking control
+  leaves the browser connected as Passive with its UI slot.
 * A Passive UI holder can pause, resume and change the speed, and use its own
   camera and display settings. Passive viewers (the native window too) can not
   unload the model, change the thread count, write the keyframe index, open file
