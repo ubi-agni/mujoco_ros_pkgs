@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -30,13 +31,49 @@ struct WebStateSlot
 /// model).
 void CaptureState(const mjModel &model, const mjData &data, WebStateSlot &slot);
 
+/// The `/ui` holder's camera and input mapping, which the controlling browser needs to move the camera as the host
+/// would.
+struct ControllerView
+{
+	mjvCamera camera{};
+	/// Numbered as in studio/ux/interaction.h (tumble, free, tracking, then the model's cameras).
+	int camera_index    = 0;
+	bool mouse_focus    = false;
+	bool keyboard_focus = false;
+	/// Changes whenever the host moves the camera itself; the browser adopts the streamed camera only then.
+	std::uint32_t camera_generation = 0;
+};
+
 /**
  * Serializes `slot` as a browser state payload stamped with `model_crc32`. `model` is the model the browser fetched
- * (the bundle's); the render block carries the slot's live opt, vis and stat, a free camera framed on the model
- * statistics, and the library default perturb, visualization options and scene render flags. Throws
- * std::invalid_argument when the slot's state does not fit `model`.
+ * (the bundle's); the render block carries the slot's live opt, vis and stat, the library default perturb,
+ * visualization options and scene render flags, and a camera: the controller's when `controller` is set, else a free
+ * camera framed on the model statistics that a spectator's browser keeps moving itself. Throws std::invalid_argument
+ * when the slot's state does not fit `model`.
  */
-std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32);
+std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32,
+                                         const ControllerView *controller = nullptr);
+
+/**
+ * Hands the camera between the controlling browser and the host with the stock client's rules: the browser moves the
+ * camera within the mode the host streamed and sends it back tagged with the generation it builds on; the host
+ * starts a new generation whenever it changes the camera itself, so a browser camera that predates that change is
+ * dropped instead of undoing it. Not thread-safe.
+ */
+class ClientCameraSync
+{
+public:
+	/// Adopts `message`, a ClientCameraMessage from the browser (lookat, distance, azimuth and elevation only), unless
+	/// it is malformed, non-finite, built on another generation, in another camera mode, or the host changed the
+	/// camera since it last streamed it. Returns whether `camera` was updated.
+	bool Apply(mjvCamera &camera, const std::vector<std::byte> &message);
+	/// The generation to stream with `camera`; starts a new one if the host changed it since the last call or Apply.
+	std::uint32_t UpdateGeneration(const mjvCamera &camera);
+
+private:
+	std::uint32_t generation_ = 0;
+	std::optional<std::array<double, 10>> synced_;
+};
 
 /// Default spacing of state payloads: 60 Hz.
 inline constexpr std::chrono::microseconds kStatePublishInterval{ 16666 };
@@ -91,6 +128,17 @@ public:
 	/// the last capture has not passed. Returns whether it captured. Allocates only while one of the three buffer slots
 	/// is smaller than the state, so at most once per slot for each larger model.
 	bool Capture(const mjModel &model, const mjData &data, Clock::time_point now);
+
+	/// The LaunchStudio thread, before the `/ui` holder's frame: adopts the camera its browser sent (see
+	/// ClientCameraSync::Apply). Returns whether `camera`, the holder's own, was updated.
+	bool AdoptClientCamera(mjvCamera &camera, const std::vector<std::byte> &message);
+	/// The LaunchStudio thread, after the holder's frame: streams `camera` and the holder's input mapping to every
+	/// browser from the next state on. Starts a new camera generation when the host changed the camera since the last
+	/// call.
+	void SetControllerView(const mjvCamera &camera, int camera_index, bool mouse_focus, bool keyboard_focus);
+	/// No holder drew a frame: the last camera and generation stay in the states (no browser jumps), but no browser has
+	/// the focus to move it. Any thread.
+	void ClearControllerView();
 	/// Rethrows the exception that stopped the worker, if any.
 	void ThrowIfFailed() const;
 	/// Joins the worker; idempotent. Captures after this are never published.

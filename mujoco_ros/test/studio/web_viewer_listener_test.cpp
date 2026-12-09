@@ -760,6 +760,44 @@ TEST_F(WebViewerListenerTest, UiInputReachesWebContextOnly)
 	})) << "the holder's input never reached the UI";
 }
 
+// The binary /state message is the browser's camera: only the Active /ui holder's reaches the host, newest first.
+TEST_F(WebViewerListenerTest, OnlyTheActiveHoldersCameraMessageIsQueued)
+{
+	WebViewerListener &listener = StartWithUi();
+	WsClient spectator(P(), "/state?sid=b");
+	WsClient holder_state(P(), "/state?sid=a");
+	const auto holder = ClaimUi("a");
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+	const auto first  = AsBytes(std::string(72, 'f'));
+	const auto second = AsBytes(std::string(72, 's'));
+
+	spectator.SendBinary(first);
+	Barrier(spectator);
+	EXPECT_FALSE(listener.TakeClientCamera()) << "a spectator's camera was queued";
+
+	holder_state.SendBinary(first);
+	holder_state.SendBinary(second);
+	Barrier(holder_state);
+	const auto taken = listener.TakeClientCamera();
+	ASSERT_TRUE(taken) << "the Active holder's camera was dropped";
+	EXPECT_EQ(AsString(*taken), AsString(second)) << "the newest camera wins";
+	EXPECT_FALSE(listener.TakeClientCamera()) << "a camera is taken once";
+}
+
+TEST_F(WebViewerListenerTest, PassiveHoldersCameraMessageIsDropped)
+{
+	WebViewerListener &listener = StartWithUi();
+	WsClient holder_state(P(), "/state?sid=a");
+	const auto holder = ClaimUi("a");
+	ASSERT_EQ(registry_.Register(1, ViewerKind::Native), ViewerRole::Passive);
+	ASSERT_TRUE(registry_.TryStealControl(1));
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Passive);
+
+	holder_state.SendBinary(AsBytes(std::string(72, 'p')));
+	Barrier(holder_state);
+	EXPECT_FALSE(listener.TakeClientCamera()) << "a Passive holder's camera was queued";
+}
+
 TEST_F(WebViewerListenerTest, DropAcceptedOnlyForActiveUiHolder)
 {
 	StartWithUi();

@@ -12,6 +12,7 @@
 #include <studio/io/resources.h>
 #include <studio/launcher.h>
 #include <studio/sim/step_control.h>
+#include <studio/ux/interaction.h>
 #include <studio/ux/plugin.h>
 #include <studio/ux/viewer_role.h>
 #include <studio/ux/viewer_ui_context.h>
@@ -798,6 +799,51 @@ TEST(StudioViewerUiContext, WebPerturbDragAppliesNoForce)
 	EXPECT_TRUE(web_perturb_active) << "the drag must reach the Web viewer's own perturb";
 	EXPECT_FALSE(native_perturb_active);
 	EXPECT_FALSE(force_seen);
+}
+
+// While the viewer's browser moves the camera itself (the Active holder), the host's own mouse and key handling leaves
+// the camera alone; otherwise the same input moves it, so the two never move it twice.
+TEST(StudioViewerUiContext, ClientDrivenWebCameraIgnoresHostMouseAndKeys)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.WebFrame();
+
+	const float x = kScreenWidth / 2.0f;
+	const float y = kScreenHeight / 2.0f;
+	auto drag     = [&](bool client_moves) {
+      h.Locked([&] {
+         h.web.client_moves_camera = client_moves;
+         h.web.camera_idx          = mujoco::studio::kTumbleCameraIdx;
+      });
+      const double before = h.Locked([&] { return h.web.camera->azimuth; });
+      h.WebFrame({ .mouse_x = x, .mouse_y = y });
+      h.WebFrame({ .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
+      for (int i = 1; i <= 10; ++i) {
+         h.WebFrame({ .mouse_x = x + 6.0f * i, .mouse_y = y, .mouse_down = 1 });
+      }
+      h.WebFrame({ .mouse_x = x + 60.0f, .mouse_y = y });
+      return h.Locked([&] { return h.web.camera->azimuth; }) - before;
+	};
+	EXPECT_EQ(drag(/*client_moves=*/true), 0.0) << "the host orbited a camera its browser moves";
+	EXPECT_NE(drag(/*client_moves=*/false), 0.0) << "the drag must orbit the camera when the host moves it";
+
+	auto fly = [&](bool client_moves) {
+		h.Locked([&] {
+			h.web.client_moves_camera = client_moves;
+			h.web.camera_idx          = mujoco::studio::kFreeCameraIdx;
+			h.web.camera->type        = mjCAMERA_FREE;
+		});
+		const double before = h.Locked([&] { return h.web.camera->lookat[0] + h.web.camera->lookat[1]; });
+		for (int i = 0; i < 10; ++i) {
+			h.WebFrame({ .keys = { ImGuiKey_W } });
+		}
+		h.WebFrame();
+		return h.Locked([&] { return h.web.camera->lookat[0] + h.web.camera->lookat[1]; }) - before;
+	};
+	EXPECT_EQ(fly(/*client_moves=*/true), 0.0) << "the host flew a camera its browser moves";
+	EXPECT_NE(fly(/*client_moves=*/false), 0.0) << "W must fly the fly camera when the host moves it";
 }
 
 TEST(StudioViewerUiContext, WebInputLeavesNativeUiStateUnchanged)

@@ -15,9 +15,11 @@
 #include <atomic>
 #include <cfloat>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -73,7 +75,9 @@ using mujoco::studio::Bytes;
 using mujoco::studio::WebUiPort;
 using mujoco_ros::studio::web::BuildStatePayload;
 using mujoco_ros::studio::web::CaptureState;
+using mujoco_ros::studio::web::ClientCameraSync;
 using mujoco_ros::studio::web::Clock;
+using mujoco_ros::studio::web::ControllerView;
 using mujoco_ros::studio::web::ModelStore;
 using mujoco_ros::studio::web::PublishGate;
 using mujoco_ros::studio::web::WebStatePublisher;
@@ -230,6 +234,130 @@ TEST(WebFrame, PayloadCameraFramesScene)
 	EXPECT_EQ(p.view.viewer_input.mouse_focus, 0) << "a spectator never drives the viewer's input mapping";
 	EXPECT_EQ(p.view.viewer_input.keyboard_focus, 0);
 	EXPECT_EQ(p.view.extra_geom_count, 0u);
+}
+
+TEST(WebFrame, PayloadCarriesTheControllersCameraAndInputMapping)
+{
+	Sim sim(kOneBody);
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	ControllerView view;
+	mjv_defaultFreeCamera(sim.model.get(), &view.camera);
+	view.camera.azimuth    = 33;
+	view.camera.elevation  = -12;
+	view.camera.distance   = 4.5;
+	view.camera.lookat[0]  = 2;
+	view.camera_index      = -2;
+	view.mouse_focus       = true;
+	view.keyboard_focus    = true;
+	view.camera_generation = 7;
+	const Parsed p         = Parse(BuildStatePayload(*sim.model, slot, 1, &view));
+
+	EXPECT_EQ(p.render.camera.azimuth, 33);
+	EXPECT_EQ(p.render.camera.elevation, -12);
+	EXPECT_EQ(p.render.camera.distance, 4.5);
+	EXPECT_EQ(p.render.camera.lookat[0], 2);
+	EXPECT_EQ(p.view.viewer_input.camera_index, -2);
+	EXPECT_EQ(p.view.viewer_input.mouse_focus, 1);
+	EXPECT_EQ(p.view.viewer_input.keyboard_focus, 1);
+	EXPECT_EQ(p.view.viewer_input.camera_generation, 7u);
+}
+
+// ---- Browser camera hand-off (stock ClientCameraSync rules) ----
+
+std::vector<std::byte> CameraMessage(const mjvCamera &camera, std::uint32_t generation)
+{
+	const mujoco::studio::ClientCameraMessage message = mujoco::studio::MakeClientCameraMessage(camera, generation);
+	std::vector<std::byte> bytes(sizeof(message));
+	std::memcpy(bytes.data(), &message, sizeof(message));
+	return bytes;
+}
+
+mjvCamera Orbited(mjvCamera camera)
+{
+	camera.azimuth += 30;
+	camera.elevation -= 5;
+	camera.distance *= 2;
+	camera.lookat[0] += 1;
+	return camera;
+}
+
+mjvCamera FreeCamera()
+{
+	mjvCamera camera;
+	mjv_defaultFreeCamera(Sim(kOneBody).model.get(), &camera);
+	return camera;
+}
+
+TEST(ClientCamera, AdoptsTheBrowsersOrbitWithoutStartingAGeneration)
+{
+	ClientCameraSync sync;
+	mjvCamera camera = FreeCamera();
+	ASSERT_EQ(sync.UpdateGeneration(camera), 0u);
+
+	const mjvCamera orbit = Orbited(camera);
+	ASSERT_TRUE(sync.Apply(camera, CameraMessage(orbit, 0)));
+	EXPECT_EQ(camera.azimuth, orbit.azimuth);
+	EXPECT_EQ(camera.elevation, orbit.elevation);
+	EXPECT_EQ(camera.distance, orbit.distance);
+	EXPECT_EQ(camera.lookat[0], orbit.lookat[0]);
+	EXPECT_EQ(sync.UpdateGeneration(camera), 0u) << "an adopted browser camera is not a host change";
+}
+
+TEST(ClientCamera, DropsWhatTheBrowserMayNotSet)
+{
+	ClientCameraSync sync;
+	const mjvCamera start = FreeCamera();
+	mjvCamera camera      = start;
+	sync.UpdateGeneration(camera);
+	auto unchanged = [&](const std::vector<std::byte> &message) {
+		return !sync.Apply(camera, message) && camera.azimuth == start.azimuth && camera.distance == start.distance;
+	};
+
+	EXPECT_TRUE(unchanged(CameraMessage(Orbited(start), 1))) << "another generation";
+
+	mjvCamera tracking   = Orbited(start);
+	tracking.type        = mjCAMERA_TRACKING;
+	tracking.trackbodyid = 1;
+	EXPECT_TRUE(unchanged(CameraMessage(tracking, 0))) << "the browser never switches the camera mode";
+	mjvCamera fixed  = Orbited(start);
+	fixed.fixedcamid = 3;
+	EXPECT_TRUE(unchanged(CameraMessage(fixed, 0))) << "the browser never sets a camera index";
+	mjvCamera ortho    = Orbited(start);
+	ortho.orthographic = 1;
+	EXPECT_TRUE(unchanged(CameraMessage(ortho, 0)));
+
+	mjvCamera nan_camera = Orbited(start);
+	nan_camera.azimuth   = std::nan("");
+	EXPECT_TRUE(unchanged(CameraMessage(nan_camera, 0)));
+	mjvCamera inf_camera = Orbited(start);
+	inf_camera.distance  = INFINITY;
+	EXPECT_TRUE(unchanged(CameraMessage(inf_camera, 0)));
+
+	std::vector<std::byte> truncated = CameraMessage(Orbited(start), 0);
+	truncated.pop_back();
+	EXPECT_TRUE(unchanged(truncated));
+	std::vector<std::byte> bad_magic = CameraMessage(Orbited(start), 0);
+	bad_magic[0]                     = std::byte{ 0 };
+	EXPECT_TRUE(unchanged(bad_magic));
+	EXPECT_TRUE(unchanged({}));
+}
+
+TEST(ClientCamera, HostChangeStartsAGenerationAndStaleOrbitIsDropped)
+{
+	ClientCameraSync sync;
+	mjvCamera camera = FreeCamera();
+	sync.UpdateGeneration(camera);
+
+	// The host moved the camera (a view gizmo, a pick): a browser camera built on the old view must not undo it.
+	camera.azimuth += 90;
+	const double host_azimuth = camera.azimuth;
+	EXPECT_FALSE(sync.Apply(camera, CameraMessage(Orbited(camera), 0))) << "the change is not streamed yet";
+	EXPECT_EQ(sync.UpdateGeneration(camera), 1u);
+	EXPECT_FALSE(sync.Apply(camera, CameraMessage(Orbited(camera), 0))) << "built on the generation before";
+	EXPECT_EQ(camera.azimuth, host_azimuth);
+	EXPECT_TRUE(sync.Apply(camera, CameraMessage(Orbited(camera), 1)));
+	EXPECT_EQ(sync.UpdateGeneration(camera), 1u);
 }
 
 TEST(WebFrame, PayloadRejectsStateOfAnotherModel)
@@ -391,6 +519,53 @@ TEST(WebFrame, ZeroClientsSkipsCapture)
 	EXPECT_NO_THROW(publisher.ThrowIfFailed());
 }
 
+TEST(WebFrame, PublisherStreamsTheControllersViewUntilItLeaves)
+{
+	Sim sim(kOneBody);
+	Recorder recorder;
+	WebStatePublisher publisher(recorder.Sink());
+	publisher.OnModelLoaded(sim.model.get());
+	Clock::time_point now = kT0;
+	auto latest_after     = [&](const std::function<void()> &act) {
+      const std::size_t before = recorder.PayloadCount();
+      act();
+      EXPECT_TRUE(WaitFor([&] {
+         now += 20ms;
+         publisher.Capture(*sim.model, *sim.data, now);
+         return recorder.PayloadCount() > before + 1;
+      }));
+      const std::lock_guard<std::mutex> lock(recorder.mutex);
+      return Parse(recorder.payloads.back());
+	};
+
+	const Parsed spectator = latest_after([] {});
+	EXPECT_EQ(spectator.view.viewer_input.mouse_focus, 0);
+	EXPECT_EQ(spectator.view.viewer_input.camera_generation, 0u);
+
+	mjvCamera camera    = FreeCamera();
+	camera.azimuth      = 77;
+	const Parsed holder = latest_after([&] { publisher.SetControllerView(camera, -2, true, true); });
+	EXPECT_EQ(holder.render.camera.azimuth, 77);
+	EXPECT_EQ(holder.view.viewer_input.camera_index, -2);
+	EXPECT_EQ(holder.view.viewer_input.mouse_focus, 1);
+	EXPECT_EQ(holder.view.viewer_input.keyboard_focus, 1);
+
+	// A host-side change reaches the next state with a new generation.
+	camera.azimuth += 20;
+	const Parsed moved = latest_after([&] { publisher.SetControllerView(camera, -2, true, true); });
+	EXPECT_EQ(moved.render.camera.azimuth, 97);
+	EXPECT_EQ(moved.view.viewer_input.camera_generation, holder.view.viewer_input.camera_generation + 1);
+
+	// No holder frame: the last camera stays (no jump for other browsers) but nobody has the focus to move it.
+	const Parsed left = latest_after([&] { publisher.ClearControllerView(); });
+	EXPECT_EQ(left.render.camera.azimuth, 97);
+	EXPECT_EQ(left.view.viewer_input.camera_generation, moved.view.viewer_input.camera_generation);
+	EXPECT_EQ(left.view.viewer_input.mouse_focus, 0);
+	EXPECT_EQ(left.view.viewer_input.keyboard_focus, 0);
+	publisher.Stop();
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+}
+
 TEST(WebFrame, ReloadPublishesNewBundleAndCrc)
 {
 	Sim one(kOneBody);
@@ -524,6 +699,21 @@ protected:
 				port_ = nullptr;
 				++closings_;
 			};
+			config.web_ui.adopt_client_camera = [this](mjvCamera &camera) {
+				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
+				camera.lookat[0] = kAdoptedLookatX;
+				return client_moves_camera_.load();
+			};
+			config.web_ui.publish_camera = [this](const mujoco::studio::WebCameraView *view) {
+				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
+				const std::lock_guard<std::mutex> lock(view_mutex_);
+				if (view == nullptr) {
+					++null_views_;
+					return;
+				}
+				++views_;
+				last_view_ = { view->camera->lookat[0], view->camera_index, view->mouse_focus, view->keyboard_focus };
+			};
 			config.web_ui.window_open   = [] { return true; };
 			config.web_ui.publish_frame = [this](std::vector<Bytes> messages, std::uint64_t, std::uint64_t) {
 				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
@@ -553,6 +743,36 @@ protected:
 		thread_.join();
 		return exited_.get();
 	}
+
+	static constexpr double kAdoptedLookatX = 12.5;
+	struct SeenView
+	{
+		double lookat_x     = 0;
+		int camera_index    = 0;
+		bool mouse_focus    = false;
+		bool keyboard_focus = false;
+	};
+	int Views()
+	{
+		const std::lock_guard<std::mutex> lock(view_mutex_);
+		return views_;
+	}
+	int NullViews()
+	{
+		const std::lock_guard<std::mutex> lock(view_mutex_);
+		return null_views_;
+	}
+	SeenView LastView()
+	{
+		const std::lock_guard<std::mutex> lock(view_mutex_);
+		return last_view_;
+	}
+
+	std::atomic<bool> client_moves_camera_{ false };
+	std::mutex view_mutex_;
+	int views_      = 0;
+	int null_views_ = 0;
+	SeenView last_view_;
 
 	std::thread thread_;
 	std::future<int> exited_;
@@ -599,6 +819,49 @@ TEST_F(WebUiLoop, NoHeadlessFrameWithoutHolder)
 	EXPECT_EQ(role_calls_.load(), roles) << "a Web frame was built after the holder left";
 	EXPECT_EQ(publishes_.load(), publishes);
 	EXPECT_EQ(empty_publishes_.load(), 0);
+	EXPECT_EQ(Quit(), 0);
+}
+
+// The camera hand-off hooks run around the holder's frame on the LaunchStudio thread: the host adopts the browser's
+// camera into the holder's own camera before the frame, and the frame's result is what the browser is shown.
+TEST_F(WebUiLoop, CameraHooksSeeTheHoldersCameraAroundTheFrame)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	StartSession(Port());
+	client_moves_camera_ = true;
+	ASSERT_TRUE(Port().PushInput(Input()));
+	// The first frame resets the new holder's camera to the model's default after the hook ran; later ones keep it.
+	ASSERT_TRUE(WaitFor([&] { return Views() > 0 && LastView().lookat_x == kAdoptedLookatX; }))
+	    << "the view is not the camera the adopt hook edited";
+	SeenView view = LastView();
+	EXPECT_EQ(view.camera_index, -3) << "a fresh holder starts in the tumble camera";
+	EXPECT_TRUE(view.mouse_focus) << "the browser that moves the camera gets the mouse focus";
+	EXPECT_TRUE(view.keyboard_focus);
+
+	// The host moves the camera: nobody else may move it, whatever the UI focus is.
+	client_moves_camera_ = false;
+	ASSERT_TRUE(WaitFor([&] {
+		view = LastView();
+		return !view.mouse_focus;
+	}));
+	EXPECT_FALSE(view.keyboard_focus);
+	EXPECT_EQ(foreign_thread_calls_.load(), 0) << "a camera hook ran off the LaunchStudio thread";
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(WebUiLoop, CameraViewIsWithdrawnWithoutAHolderFrame)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	ASSERT_TRUE(WaitFor([&] { return NullViews() > 0; })) << "no holder, yet no empty view was published";
+	EXPECT_EQ(Views(), 0);
+
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return Views() > 0; }));
+	Port().EndSession();
+	WaitIterations(3);
+	const int nulls = NullViews();
+	EXPECT_TRUE(WaitFor([&] { return NullViews() > nulls; })) << "the holder left but its view stayed published";
 	EXPECT_EQ(Quit(), 0);
 }
 

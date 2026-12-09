@@ -13,7 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): embedder callbacks, quit request and signal handling; the Web viewer's headless
-// UI frame.
+// UI frame and its camera hand-off.
 
 #ifndef MUJOCO_STUDIO_LAUNCHER_H_
 #define MUJOCO_STUDIO_LAUNCHER_H_
@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include <mujoco/mujoco.h>
+
 #include "studio/sim/sim_control.h"
 #include "studio/ux/mutation_guard.h"
 #include "studio/ux/viewer_role.h"
@@ -31,6 +33,18 @@
 namespace mujoco::studio {
 
 class WebUiPort;
+
+// The Web viewer's camera as of one Web frame, with the input mapping its browser needs when it moves the camera.
+struct WebCameraView
+{
+	const mjvCamera *camera = nullptr;
+	// As in ux/interaction.h (kTumbleCameraIdx, kFreeCameraIdx, ...).
+	int camera_index = 0;
+	// The browser's mouse and keyboard move the camera: its 3D view has the focus and the host does not move the
+	// camera itself. Both are false while the host moves it.
+	bool mouse_focus    = false;
+	bool keyboard_focus = false;
+};
 
 // The Studio UI of one Web viewer, drawn headless in the LaunchStudio loop right after each native frame, on the
 // LaunchStudio thread. The callbacks run on that thread; exceptions from them, and from drawing the frame, end
@@ -55,6 +69,14 @@ struct WebUiConfig
 	std::function<void(std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
 	                   std::uint64_t session_generation)>
 	    publish_frame;
+
+	// Optional. Before each Web frame, with the Web viewer's own camera: adopts a camera its browser sent. Returns
+	// whether the browser moves the camera itself now; the frame then does not move it from the mouse or keys.
+	std::function<bool(mjvCamera &camera)> adopt_client_camera;
+
+	// Optional. After each Web frame, the Web viewer's camera as the browser should see it. Null when no frame was
+	// drawn (no holder, or its browser has sent no input yet). The view is valid for the call only.
+	std::function<void(const WebCameraView *view)> publish_camera;
 
 	// Optional. Asked once per loop iteration after the Web frame: the path of a model file the Web viewer uploaded,
 	// once, or empty. It loads under the Web viewer's guard like any model load, so a viewer that is no longer

@@ -254,6 +254,9 @@ struct Core
 	bool ApplyControl(ControlIntent intent);
 	/// True for the `/ui` holder's page while the registry has it Active.
 	bool DropAllowed(const std::string &sid) const;
+	/// True for the `/ui` holder's page while the registry has it Active; no lease, for a message that changes no shared
+	/// simulation state.
+	bool IsActiveHolder(const std::string &sid) const;
 	void WakeStateStreams();
 	void SendUiBatch(const std::weak_ptr<WsSession> &holder, std::uint64_t generation,
 	                 std::vector<std::vector<std::byte>> &messages);
@@ -289,6 +292,10 @@ struct Core
 
 	// Count() is read from any thread.
 	SessionTable sessions;
+
+	// The newest `/state` camera message of the Active `/ui` holder's browser, taken once by the LaunchStudio thread.
+	std::mutex camera_mutex;
+	std::optional<std::vector<std::byte>> client_camera;
 
 	// Latest state payload: written by PublishState, read here.
 	std::mutex state_mutex;
@@ -499,10 +506,14 @@ private:
 			return;
 		}
 		if (endpoint == Endpoint::kState) {
-			// Binary /state messages carry the client camera message, which a Passive viewer never applies: dropped
-			// unparsed.
+			// Binary /state messages carry the client camera message. Only the Active `/ui` holder's browser moves the
+			// camera the host streams; anyone else's is dropped unparsed.
 			if (text) {
 				OnStateText(beast::buffers_to_string(buffer_.data()));
+			} else if (core_.IsActiveHolder(sid)) {
+				const auto *data = static_cast<const std::byte *>(buffer_.data().data());
+				const std::lock_guard<std::mutex> lock(core_.camera_mutex);
+				core_.client_camera.emplace(data, data + buffer_.size());
 			}
 		} else if (endpoint == Endpoint::kUi) {
 			OnUiMessage(text);
@@ -1315,6 +1326,11 @@ bool Core::DropAllowed(const std::string &sid) const
 	       static_cast<bool>(registry.TryAcquireActiveOperation(WebViewerListener::kUiHolderId));
 }
 
+bool Core::IsActiveHolder(const std::string &sid) const
+{
+	return sessions.IsHolderSid(sid) && registry.Role(WebViewerListener::kUiHolderId) == ViewerRole::Active;
+}
+
 void Core::WakeStateStreams()
 {
 	// Cleared first: a payload published meanwhile posts another wake rather than being missed.
@@ -1577,6 +1593,14 @@ void WebViewerListener::Stop()
 std::optional<std::string> WebViewerListener::TakeDroppedModel()
 {
 	return impl_->drops.TakeRoot();
+}
+
+std::optional<std::vector<std::byte>> WebViewerListener::TakeClientCamera()
+{
+	const std::lock_guard<std::mutex> lock(impl_->camera_mutex);
+	std::optional<std::vector<std::byte>> message;
+	message.swap(impl_->client_camera);
+	return message;
 }
 
 std::string WebViewerListener::OfferDownload(std::string filename, std::vector<std::byte> bytes)

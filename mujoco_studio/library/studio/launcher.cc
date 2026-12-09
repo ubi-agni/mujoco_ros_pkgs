@@ -13,7 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): embedder callbacks, quit request and signal handling; the Web viewer's headless
-// UI frame.
+// UI frame and its camera hand-off.
 
 #include "studio/launcher.h"
 
@@ -136,6 +136,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 			}
 			// Here, not in a plugin or UI hook: those run under the physics lock BuildWebFrame takes, and Dear
 			// ImGui's current context is a global only this thread may switch.
+			bool drew = false;
 			web_port->DriveFrame([&] {
 				const std::uint64_t session = web_port->SessionGeneration();
 				if (!web_ctx || session != web_ctx_session) {
@@ -144,8 +145,23 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 					                                            TakeControlRequest{});
 					web_ctx_session = session;
 				}
+				if (web.adopt_client_camera) {
+					web_ctx->client_moves_camera = web.adopt_client_camera(*web_ctx->camera);
+				}
 				app.BuildWebFrame(*web_ctx);
+				drew = true;
+				if (web.publish_camera) {
+					// Read while the holder's Dear ImGui context is current: its focus decides who may move the camera.
+					const CameraInput input = ReadImGuiCameraInput();
+					const bool client       = web_ctx->client_moves_camera;
+					const WebCameraView view{ web_ctx->camera, web_ctx->camera_idx, client && input.mouse_focus,
+						                       client && input.keyboard_focus };
+					web.publish_camera(&view);
+				}
 			});
+			if (web.publish_camera && !drew) {
+				web.publish_camera(nullptr);
+			}
 			if (!app.NativeUiContextsCurrent()) {
 				throw std::logic_error("LaunchStudio: the Web UI frame left another Dear ImGui context current");
 			}

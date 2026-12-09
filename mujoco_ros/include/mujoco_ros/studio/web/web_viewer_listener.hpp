@@ -162,6 +162,10 @@ public:
 	/// Any thread.
 	std::optional<std::string> TakeDroppedModel();
 
+	/// The newest `/state` binary message (a ClientCameraMessage, unparsed) of the Active `/ui` holder's browser, once;
+	/// nullopt when none is waiting. Messages of spectators and of a Passive holder are dropped on arrival. Any thread.
+	std::optional<std::vector<std::byte>> TakeClientCamera();
+
 	/// Serves `bytes` at `GET /download` as an attachment named `filename` (replacing any earlier offer) and returns
 	/// the absolute URL the `/ui` holder's browser opens to save it (the stock client opens only absolute URLs, on
 	/// the origin of the page it runs in). Throws std::invalid_argument for empty bytes or an empty filename and

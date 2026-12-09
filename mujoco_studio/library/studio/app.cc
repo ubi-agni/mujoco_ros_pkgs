@@ -13,7 +13,8 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): SimControl port, load-failure flag, ModelPlugin post_reset; per-viewer UI contexts,
-// guarded viewer actions and the Web UI frame; embedder reset and reload hook; speed init re-applies the preset.
+// guarded viewer actions and the Web UI frame; embedder reset and reload hook; speed init re-applies the preset;
+// a browser-moved camera is left alone.
 
 #include "studio/app.h"
 
@@ -1738,8 +1739,11 @@ void App::HandleMouseEvents(ViewerUiContext &ctx)
 		}
 	}
 
-	// Camera drags and wheel (Ctrl drags are left to the perturbation above).
-	MoveCameraWithMouse(model(), ctx.camera, ctx.camera_idx == kFreeCameraIdx, ReadImGuiCameraInput());
+	// Camera drags and wheel (Ctrl drags are left to the perturbation above). A browser that moves its camera itself
+	// does it there; picking below still acts on the host.
+	if (!ctx.client_moves_camera) {
+		MoveCameraWithMouse(model(), ctx.camera, ctx.camera_idx == kFreeCameraIdx, ReadImGuiCameraInput());
+	}
 
 	// Left double click.
 	if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -1964,7 +1968,8 @@ void App::HandleKeyboardEvents(ViewerUiContext &ctx)
 		ctx.camera_idx = SetCamera(model(), ctx.camera, ctx.camera_idx - 1);
 	} else if (has_model() && ImGui_IsChordJustPressed(ImGuiKey_RightBracket)) {
 		ctx.camera_idx = SetCamera(model(), ctx.camera, ctx.camera_idx + 1);
-	} else if ((!is_freecam_wasd || !MoveCameraWithKeys(model(), ctx.camera, ReadImGuiCameraInput(), &ctx.cam_speed)) &&
+	} else if ((!is_freecam_wasd || ctx.client_moves_camera ||
+	            !MoveCameraWithKeys(model(), ctx.camera, ReadImGuiCameraInput(), &ctx.cam_speed)) &&
 	           IsNative(ctx)) {
 		// Unless WASD/QE flew the fly camera, offer the keys to plugins. Key
 		// handlers act on the host, so only the native viewer reaches them.

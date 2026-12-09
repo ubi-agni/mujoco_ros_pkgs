@@ -30,10 +30,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -681,6 +683,175 @@ TEST_F(StudioServerWebViewer, UiHolderCannotReset)
 		ASSERT_LE(height, last) << "the falling body went back up: the Web holder reset the simulation";
 		last = height;
 	}
+	EXPECT_EQ(Quit(), 0);
+}
+
+// Camera modes of ViewerInputState::camera_index (studio/ux/interaction.h).
+constexpr int kTumbleCameraIdx = -3;
+constexpr int kFreeCameraIdx   = -2;
+
+/// The camera a state payload streams and the input mapping that goes with it.
+struct StreamedCamera
+{
+	mjvCamera camera;
+	mujoco::studio::ViewerInputState input;
+};
+
+/// Reads state payloads (acking each) until one satisfies `pred`; returns it, or nullopt after `limit` payloads.
+std::optional<StreamedCamera> ReadCameraUntil(WsClient &state, const std::function<bool(const StreamedCamera &)> &pred,
+                                              int limit = 200)
+{
+	for (int i = 0; i < limit; ++i) {
+		const auto payload = state.ReadBinary();
+		if (!payload) {
+			return std::nullopt;
+		}
+		state.SendText("state_ack");
+		mujoco::studio::StatePayloadView view;
+		if (!mujoco::studio::ParseStatePayload(payload->data(), payload->size(), &view) || view.render_state == nullptr) {
+			throw std::runtime_error("malformed state payload");
+		}
+		mujoco::studio::RenderStateView render;
+		mujoco::studio::ParseRenderState(view.render_state, &render);
+		const StreamedCamera streamed{ render.camera, view.viewer_input };
+		if (pred(streamed)) {
+			return streamed;
+		}
+	}
+	return std::nullopt;
+}
+
+web_client::Bytes ClientCamera(const mjvCamera &camera, std::uint32_t generation)
+{
+	const mujoco::studio::ClientCameraMessage message = mujoco::studio::MakeClientCameraMessage(camera, generation);
+	web_client::Bytes bytes(sizeof(message));
+	std::memcpy(bytes.data(), &message, sizeof(message));
+	return bytes;
+}
+
+/// The browser's orbit: a camera moved within the mode the host streamed.
+mjvCamera Orbited(mjvCamera camera)
+{
+	camera.azimuth += 30;
+	camera.elevation -= 5;
+	camera.distance *= 2;
+	camera.lookat[0] += 1;
+	return camera;
+}
+
+bool SameView(const mjvCamera &a, const mjvCamera &b)
+{
+	return a.azimuth == b.azimuth && a.elevation == b.elevation && a.distance == b.distance &&
+	       a.lookat[0] == b.lookat[0] && a.lookat[1] == b.lookat[1] && a.lookat[2] == b.lookat[2];
+}
+
+class StudioServerWebCamera : public StudioServerWebViewer
+{
+protected:
+	/// Claims `/ui` as `sid` and draws its first frame, so the Web viewer's context exists.
+	std::unique_ptr<WsClient> StartHolder(int port, const std::string &sid)
+	{
+		auto ui = ClaimUi(port, sid);
+		if (!ui || !ui->SendBinary(web_client::Input()) || ReadUiBatch(*ui).empty()) {
+			return nullptr;
+		}
+		return ui;
+	}
+
+	/// One UI frame of the holder's browser, optionally with a named key held.
+	void UiFrame(WsClient &ui, std::optional<int> key = std::nullopt)
+	{
+		ASSERT_TRUE(ui.SendBinary(web_client::Input(key)));
+		const auto batch = ReadUiBatch(ui);
+		ASSERT_FALSE(batch.empty()) << "the holder got no UI frame";
+		ASSERT_TRUE(ui.SendText("ui_ack=" + std::to_string(web_client::DrawFrameIndex(batch.back()))));
+	}
+};
+
+// The Active holder's browser moves the camera itself; the host adopts it and streams it back, so the 3D view follows
+// the orbit instead of staying where the host last put it.
+TEST_F(StudioServerWebCamera, ActiveHolderOrbitIsAdoptedAndStreamedBack)
+{
+	const int port = LaunchReady();
+	WsClient state(port, "/state?sid=holder");
+	const auto ui = StartHolder(port, "holder");
+	ASSERT_TRUE(ui) << "the first browser UI of a headless server is the Active holder";
+
+	const auto start = ReadCameraUntil(state, [](const StreamedCamera &s) { return s.input.mouse_focus != 0; });
+	ASSERT_TRUE(start) << "the Active holder's browser never got the mouse focus, so it cannot move the camera";
+	EXPECT_EQ(start->input.camera_index, kTumbleCameraIdx);
+
+	const mjvCamera orbit = Orbited(start->camera);
+	ASSERT_TRUE(state.SendBinary(ClientCamera(orbit, start->input.camera_generation)));
+	const auto echoed = ReadCameraUntil(state, [&](const StreamedCamera &s) { return SameView(s.camera, orbit); });
+	ASSERT_TRUE(echoed) << "the host never adopted the camera the Active holder's browser sent";
+	EXPECT_EQ(echoed->input.camera_generation, start->input.camera_generation)
+	    << "an adopted browser camera is not a host change";
+	EXPECT_EQ(Quit(), 0);
+}
+
+// A host-side camera change (here the next-camera key) starts a new generation, and a browser camera that still builds
+// on the old one no longer undoes it.
+TEST_F(StudioServerWebCamera, HostCameraChangeBumpsGenerationAndStaleOrbitIsDropped)
+{
+	const int port = LaunchReady();
+	WsClient state(port, "/state?sid=holder");
+	const auto ui = StartHolder(port, "holder");
+	ASSERT_TRUE(ui);
+	const auto start = ReadCameraUntil(state, [](const StreamedCamera &s) { return s.input.mouse_focus != 0; });
+	ASSERT_TRUE(start);
+
+	const int right_bracket = ImGuiKey_RightBracket - ImGuiKey_NamedKey_BEGIN;
+	UiFrame(*ui, right_bracket);
+	UiFrame(*ui);
+	const auto switched = ReadCameraUntil(
+	    state, [&](const StreamedCamera &s) { return s.input.camera_generation != start->input.camera_generation; });
+	ASSERT_TRUE(switched) << "a host camera change never started a new generation";
+	EXPECT_EQ(switched->input.camera_index, kFreeCameraIdx);
+
+	const mjvCamera stale = Orbited(switched->camera);
+	ASSERT_TRUE(state.SendBinary(ClientCamera(stale, start->input.camera_generation)));
+	EXPECT_FALSE(ReadCameraUntil(
+	    state, [&](const StreamedCamera &s) { return SameView(s.camera, stale); }, 40))
+	    << "a browser camera built on an old generation overrode the host's change";
+	EXPECT_EQ(Quit(), 0);
+}
+
+// Only the Active holder's browser drives the camera: a spectator's, or a Passive holder's, is never applied.
+TEST_F(StudioServerWebCamera, SpectatorCameraIsDropped)
+{
+	const int port = LaunchReady();
+	WsClient state(port, "/state?sid=holder");
+	WsClient spectator(port, "/state?sid=spectator");
+	const auto ui = StartHolder(port, "holder");
+	ASSERT_TRUE(ui);
+	const auto start = ReadCameraUntil(state, [](const StreamedCamera &s) { return s.input.mouse_focus != 0; });
+	ASSERT_TRUE(start);
+
+	const mjvCamera orbit = Orbited(start->camera);
+	ASSERT_TRUE(spectator.SendBinary(ClientCamera(orbit, start->input.camera_generation)));
+	EXPECT_FALSE(ReadCameraUntil(
+	    state, [&](const StreamedCamera &s) { return SameView(s.camera, orbit); }, 40))
+	    << "a spectator moved the controller's camera";
+	EXPECT_EQ(Quit(), 0);
+}
+
+TEST_F(StudioServerWebCamera, PassiveHolderCameraIsDropped)
+{
+	options_.allow_web_active = false;
+	const int port            = LaunchReady();
+	WsClient state(port, "/state?sid=holder");
+	const auto ui = StartHolder(port, "holder");
+	ASSERT_TRUE(ui);
+	const auto start = ReadCameraUntil(state, [](const StreamedCamera &) { return true; });
+	ASSERT_TRUE(start);
+	EXPECT_EQ(start->input.mouse_focus, 0) << "a Passive holder's browser must not move the camera itself";
+
+	const mjvCamera orbit = Orbited(start->camera);
+	ASSERT_TRUE(state.SendBinary(ClientCamera(orbit, start->input.camera_generation)));
+	EXPECT_FALSE(ReadCameraUntil(
+	    state, [&](const StreamedCamera &s) { return SameView(s.camera, orbit); }, 40))
+	    << "a Passive holder's camera was applied";
 	EXPECT_EQ(Quit(), 0);
 }
 

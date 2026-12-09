@@ -3,8 +3,10 @@
 #include <state_payload.h>
 #include <studio/ux/interaction.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <mutex>
@@ -49,7 +51,8 @@ void CaptureState(const mjModel &model, const mjData &data, WebStateSlot &slot)
 	slot.stat = model.stat;
 }
 
-std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32)
+std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32,
+                                         const ControllerView *controller)
 {
 	if (slot.state.size() != static_cast<std::size_t>(mj_stateSize(&model, slot.spec))) {
 		throw std::invalid_argument("BuildStatePayload: the state does not fit the model");
@@ -64,9 +67,76 @@ std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlo
 	// A spectator's view: its UI never has the focus, and the camera is the free camera the viewer tumbles.
 	mujoco::studio::ViewerInputState viewer_input;
 	viewer_input.camera_index = mujoco::studio::kTumbleCameraIdx;
+	if (controller != nullptr) {
+		camera                         = controller->camera;
+		viewer_input.mouse_focus       = controller->mouse_focus ? 1 : 0;
+		viewer_input.keyboard_focus    = controller->keyboard_focus ? 1 : 0;
+		viewer_input.camera_index      = controller->camera_index;
+		viewer_input.camera_generation = controller->camera_generation;
+	}
 	return mujoco::studio::SerializeStatePayload(model_crc32, slot.spec, slot.state.data(),
 	                                             slot.state.size() * sizeof(mjtNum), camera, perturb, vis_options,
 	                                             slot.opt, slot.vis, slot.stat, render_flags, nullptr, 0, viewer_input);
+}
+
+namespace {
+
+std::array<double, 10> CameraFields(const mjvCamera &camera)
+{
+	return { static_cast<double>(camera.type),
+		      static_cast<double>(camera.fixedcamid),
+		      static_cast<double>(camera.trackbodyid),
+		      static_cast<double>(camera.orthographic),
+		      camera.lookat[0],
+		      camera.lookat[1],
+		      camera.lookat[2],
+		      camera.distance,
+		      camera.azimuth,
+		      camera.elevation };
+}
+
+} // namespace
+
+bool ClientCameraSync::Apply(mjvCamera &camera, const std::vector<std::byte> &message)
+{
+	// The host changed the camera: UpdateGeneration starts a new generation, which this browser camera cannot build on.
+	if (synced_ && CameraFields(camera) != *synced_) {
+		return false;
+	}
+	mujoco::studio::ClientCameraMessage sent;
+	if (!mujoco::studio::ParseClientCameraMessage(message.data(), message.size(), &sent) ||
+	    sent.generation != generation_) {
+		return false;
+	}
+	// The browser never switches the camera mode: that is the host's, and it indexes cameras and bodies unchecked.
+	if (sent.type != camera.type || sent.fixedcamid != camera.fixedcamid || sent.trackbodyid != camera.trackbodyid ||
+	    sent.orthographic != camera.orthographic) {
+		return false;
+	}
+	const double floats[] = {
+		sent.lookat[0], sent.lookat[1], sent.lookat[2], sent.distance, sent.azimuth, sent.elevation
+	};
+	for (const double value : floats) {
+		if (!std::isfinite(value)) {
+			return false;
+		}
+	}
+	std::copy(std::begin(sent.lookat), std::end(sent.lookat), camera.lookat);
+	camera.distance  = sent.distance;
+	camera.azimuth   = sent.azimuth;
+	camera.elevation = sent.elevation;
+	synced_          = CameraFields(camera);
+	return true;
+}
+
+std::uint32_t ClientCameraSync::UpdateGeneration(const mjvCamera &camera)
+{
+	const auto fields = CameraFields(camera);
+	if (synced_ && fields != *synced_) {
+		++generation_;
+	}
+	synced_ = fields;
+	return generation_;
 }
 
 PublishGate::PublishGate(std::chrono::microseconds min_interval) : min_interval_(min_interval)
@@ -114,6 +184,12 @@ struct WebStatePublisher::Impl
 	void Serve(ModelPtr &model, std::uint64_t &serial, std::uint32_t &crc);
 
 	const Sink sink;
+
+	// The LaunchStudio thread only.
+	ClientCameraSync camera_sync;
+	// The `/ui` holder's view, read by the worker for every payload.
+	std::mutex view_mutex;
+	std::optional<ControllerView> view;
 
 	// Physics lock held.
 	PublishGate gate;
@@ -189,7 +265,12 @@ void WebStatePublisher::Impl::Serve(ModelPtr &model, std::uint64_t &serial, std:
 	const Slot &slot = slots[front];
 	// A state captured before the model change it raced with is dropped; the next capture follows soon.
 	if (model && slot.model_serial == serial) {
-		sink.publish_state(BuildStatePayload(*model, slot.state, crc));
+		std::optional<ControllerView> controller;
+		{
+			const std::lock_guard<std::mutex> lock(view_mutex);
+			controller = view;
+		}
+		sink.publish_state(BuildStatePayload(*model, slot.state, crc, controller ? &*controller : nullptr));
 	}
 }
 
@@ -232,6 +313,34 @@ bool WebStatePublisher::Capture(const mjModel &model, const mjData &data, Clock:
 	core.back         = core.ready.exchange(core.back | Impl::kFresh) & Impl::kIndexMask;
 	core.Wake();
 	return true;
+}
+
+bool WebStatePublisher::AdoptClientCamera(mjvCamera &camera, const std::vector<std::byte> &message)
+{
+	return impl_->camera_sync.Apply(camera, message);
+}
+
+void WebStatePublisher::SetControllerView(const mjvCamera &camera, int camera_index, bool mouse_focus,
+                                          bool keyboard_focus)
+{
+	Impl &core = *impl_;
+	ControllerView next;
+	next.camera            = camera;
+	next.camera_index      = camera_index;
+	next.mouse_focus       = mouse_focus;
+	next.keyboard_focus    = keyboard_focus;
+	next.camera_generation = core.camera_sync.UpdateGeneration(camera);
+	const std::lock_guard<std::mutex> lock(core.view_mutex);
+	core.view = next;
+}
+
+void WebStatePublisher::ClearControllerView()
+{
+	const std::lock_guard<std::mutex> lock(impl_->view_mutex);
+	if (impl_->view) {
+		impl_->view->mouse_focus    = false;
+		impl_->view->keyboard_focus = false;
+	}
 }
 
 void WebStatePublisher::ThrowIfFailed() const

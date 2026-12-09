@@ -275,6 +275,23 @@ int RunStudioServer(const StudioServerOptions &options)
          publisher->ThrowIfFailed();
          return listener->UiWindowOpen();
 		};
+		// Only the Active holder's browser moves the camera itself; a Passive holder's camera still reaches the browser
+		// through the stream, moved by the host. A message that waited while the holder lost Active is discarded.
+		config.web_ui.adopt_client_camera = [&](mjvCamera &camera) {
+			const bool active  = adapter.ViewerRoleStatus(UiHolder::kUiHolderId).active;
+			const auto message = listener->TakeClientCamera();
+			if (active && message) {
+				publisher->AdoptClientCamera(camera, *message);
+			}
+			return active;
+		};
+		config.web_ui.publish_camera = [&publisher](const mujoco::studio::WebCameraView *view) {
+			if (view == nullptr) {
+				publisher->ClearControllerView();
+			} else {
+				publisher->SetControllerView(*view->camera, view->camera_index, view->mouse_focus, view->keyboard_focus);
+			}
+		};
 		config.web_ui.publish_frame = [&listener](std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
 		                                          std::uint64_t session_generation) {
 			std::size_t bytes = 0;

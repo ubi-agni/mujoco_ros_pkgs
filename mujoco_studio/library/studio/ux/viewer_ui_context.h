@@ -89,6 +89,9 @@ struct ViewerUiContext
 	float explorer_split    = -1;
 
 	int camera_idx = kTumbleCameraIdx;
+	// Set while the viewer's browser moves the camera itself (and sends it back): drags, the wheel and the fly keys
+	// then leave the camera alone, so the host and the browser never move it twice.
+	bool client_moves_camera = false;
 	ViewGizmoAnimation view_gizmo_animation;
 	float cam_speed = kMinFlySpeed;
 
