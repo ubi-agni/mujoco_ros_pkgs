@@ -48,7 +48,7 @@ Active hybrid packages:
 | --- | :---: | :---: |
 | Core MuJoCo server | yes | yes |
 | GUI and headless rendering | yes | yes |
-| Opt-in browser web viewer (Passive) | yes | yes |
+| Opt-in browser web viewer (Active by default; opt out) | yes | yes |
 | Camera streams | yes | yes |
 | Pluginlib-based MuJoCo plugins | yes | yes |
 | Services/actions for simulation control | yes | yes |
@@ -109,14 +109,14 @@ roslaunch mujoco_ros launch_server.launch
 ros2 launch mujoco_ros launch_server.launch.xml
 ```
 
-Browser web viewer (Passive; needs `pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1`):
+Browser web viewer (Active by default on headless / first UI claim; needs `pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1`):
 
 ```bash
 roslaunch mujoco_ros launch_server.launch use_sim_time:=false web_viewer:=true
 ros2 launch mujoco_ros launch_server.launch.xml use_sim_time:=false web_viewer:=true
 ```
 
-Open the URL from the `Web viewer ready` log line. Optional `web_viewer_port:=<port>` (`0` = free port). Details: `docs/ros_api/mujoco_server_options/mujoco_server_options.rst`.
+Open the URL from the `Web viewer ready` log line. Optional `web_viewer_port:=<port>` (`0` = free port). Pass `web_viewer_allow_active:=false` to keep every browser Passive. Details: `docs/ros_api/mujoco_server_options/mujoco_server_options.rst`.
 
 Plugin examples:
 
