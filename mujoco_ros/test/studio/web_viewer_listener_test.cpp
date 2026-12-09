@@ -536,6 +536,42 @@ TEST_F(WebViewerListenerTest, ForceControlStealsWebActiveWhenAllowed)
 	EXPECT_EQ(registry_.ActiveSlot(), ActiveSlotState::Occupied);
 }
 
+TEST_F(WebViewerListenerTest, ForceControlHandoffsUiFromWebActiveToOtherBrowser)
+{
+	StartWithUi();
+	WsClient first_state(P(), "/state?sid=a");
+	const auto first_ui = ClaimUi("a");
+	ASSERT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+
+	WsClient second_state(P(), "/state?sid=b");
+	second_state.SendText("request_control");
+	ExpectNoGrant(Barrier(second_state));
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active) << "request_control never steals";
+
+	WsClient stealer(P(), "/state?sid=b");
+	stealer.SendText("force_control");
+	std::optional<std::string> text;
+	while ((text = stealer.ReadText()) && text->rfind("viewers=", 0) == 0) {
+	}
+	EXPECT_EQ(text, "grant");
+
+	EXPECT_FALSE(first_ui->Read());
+	EXPECT_EQ(first_ui->CloseCode(), 4001) << "the prior holder's /ui is closed as taken";
+
+	const auto second_ui = ClaimUi("b");
+	EXPECT_EQ(registry_.Role(WebViewerListener::kUiHolderId), ViewerRole::Active);
+	EXPECT_EQ(registry_.ActiveSlot(), ActiveSlotState::Occupied);
+
+	// The prior holder is a spectator now: its force_control steals back.
+	WsClient former(P(), "/state?sid=a");
+	former.SendText("force_control");
+	while ((text = former.ReadText()) && text->rfind("viewers=", 0) == 0) {
+	}
+	EXPECT_EQ(text, "grant");
+	EXPECT_FALSE(second_ui->Read());
+	EXPECT_EQ(second_ui->CloseCode(), 4001);
+}
+
 TEST_F(WebViewerListenerTest, ForceControlOnVacantSlotTakesIt)
 {
 	// A native viewer is registered but Passive, and the slot is vacant: the Web /ui holder falls through to Take.

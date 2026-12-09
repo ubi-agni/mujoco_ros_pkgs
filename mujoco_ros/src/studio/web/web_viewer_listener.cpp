@@ -252,6 +252,9 @@ struct Core
 	/// Gives the `/ui` holder what its page asked for: a vacant Active slot for any intent, a steal only for kSteal.
 	/// False when it asked for nothing, is not registered yet, or the registry refused.
 	bool ApplyControl(ControlIntent intent);
+	/// Web↔Web steal: when the `/ui` holder is Active, closes its `/ui` (4001) so the slot frees for the stealer.
+	/// A Passive holder (Native or another Web viewer Active) is left alone.
+	void ReleaseUiOfActiveWebHolder();
 	/// True for the `/ui` holder's page while the registry has it Active.
 	bool DropAllowed(const std::string &sid) const;
 	/// True for the `/ui` holder's page while the registry has it Active; no lease, for a message that changes no shared
@@ -657,6 +660,9 @@ private:
 				core_.Debug(std::string("[web] ") + name + " from the UI holder changed nothing");
 			}
 			return;
+		}
+		if (intent == ControlIntent::kSteal) {
+			core_.ReleaseUiOfActiveWebHolder();
 		}
 		if (core_.sessions.ReserveUi(sid, now, intent)) {
 			core_.Debug(std::string("[web] UI slot reserved for a browser sending ") + name);
@@ -1318,6 +1324,25 @@ bool Core::ApplyControl(ControlIntent intent)
 		return true;
 	}
 	return intent == ControlIntent::kSteal && registry.TryStealControl(holder);
+}
+
+void Core::ReleaseUiOfActiveWebHolder()
+{
+	if (registry.Role(WebViewerListener::kUiHolderId) != ViewerRole::Active) {
+		return;
+	}
+	std::shared_ptr<WsSession> holder;
+	{
+		const std::lock_guard<std::mutex> lock(ui_mutex);
+		holder = ui_holder.lock();
+	}
+	if (!holder) {
+		// The UI port detached and the holder is already closing; the steal is refused until it has left.
+		LogWarning("force_control: the Active /ui holder has no open session; steal refused");
+		return;
+	}
+	Debug("[web] force_control: the Active /ui holder hands its slot over");
+	holder->Close(kCloseControllerTaken, "controller taken");
 }
 
 bool Core::DropAllowed(const std::string &sid) const
