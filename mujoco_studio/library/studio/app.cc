@@ -1504,6 +1504,9 @@ void App::OnModelLoaded(std::string_view filename, ModelKind model_kind)
 	const float desired = mju_log(100 * model->vis.global.realtime);
 	for (int i = 0; i < kPercentRealTime.size(); ++i) {
 		const float speed = std::stof(kPercentRealTime[i]);
+		if (std::isinf(speed)) {
+			continue;
+		}
 		const float error = mju_abs(mju_log(speed) - desired);
 		if (error < min_error) {
 			min_error = error;
@@ -2335,13 +2338,23 @@ void App::BuildUi(ViewerUiContext &ctx)
 	if (has_model() && step_control_.GetPauseState() == PauseState::kUnpaused) {
 		const float desired  = step_control_.GetSpeed();
 		const float measured = step_control_.GetSpeedMeasured();
-		if (desired != 100.0f || mju_abs(measured - desired) > 0.1f * desired) {
+		const bool unbound   = std::isinf(desired);
+		if (unbound || desired != 100.0f || mju_abs(measured - desired) > 0.1f * desired) {
 			char rtlabel[30];
-			bool misaligned = mju_abs(measured - desired) > 0.1f * desired;
-			if (misaligned) {
-				std::snprintf(rtlabel, sizeof(rtlabel), "%g%% (%-4.1f%%)", desired, measured);
+			if (unbound) {
+				const float avg = UnboundMeasuredSpeedPercent(step_control_);
+				if (avg > 0.f) {
+					std::snprintf(rtlabel, sizeof(rtlabel), "~%.0f%%", avg);
+				} else {
+					std::snprintf(rtlabel, sizeof(rtlabel), "unbound");
+				}
 			} else {
-				std::snprintf(rtlabel, sizeof(rtlabel), "%g%%", desired);
+				bool misaligned = mju_abs(measured - desired) > 0.1f * desired;
+				if (misaligned) {
+					std::snprintf(rtlabel, sizeof(rtlabel), "%g%% (%-4.1f%%)", desired, measured);
+				} else {
+					std::snprintf(rtlabel, sizeof(rtlabel), "%g%%", desired);
+				}
 			}
 			TextOverlay("Realtime", OverlayPos::kTopLeft, workspace_rect, rtlabel, ImVec4(0, 0, 0, 0), 2.0f);
 		}

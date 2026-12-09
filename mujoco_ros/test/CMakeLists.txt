@@ -468,6 +468,7 @@ elseif(ROS_VERSION EQUAL 2)
   ament_add_gtest(studio_sim_control_test studio/studio_sim_control_test.cpp TIMEOUT 60)
 endif()
 if(TARGET studio_sim_control_test)
+  target_compile_features(studio_sim_control_test PRIVATE cxx_std_20)
   target_compile_definitions(studio_sim_control_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"

@@ -44,6 +44,57 @@
 #include "studio/ux/interaction.h"
 
 namespace mujoco::studio {
+
+namespace {
+// Rolling mean of measured % realtime so unbound UI stays readable (raw samples jump every frame).
+float WindowedMeasuredSpeed(float sample, bool reset)
+{
+	constexpr int kWindow = 32;
+	static float buf[kWindow];
+	static int count = 0;
+	static int next  = 0;
+	static float sum = 0.f;
+	if (reset) {
+		count = 0;
+		next  = 0;
+		sum   = 0.f;
+	}
+	if (!(sample > 0.f) || !std::isfinite(sample)) {
+		return count > 0 ? sum / static_cast<float>(count) : -1.f;
+	}
+	if (count < kWindow) {
+		buf[next] = sample;
+		sum += sample;
+		++count;
+		next = (next + 1) % kWindow;
+	} else {
+		sum -= buf[next];
+		buf[next] = sample;
+		sum += sample;
+		next = (next + 1) % kWindow;
+	}
+	return sum / static_cast<float>(count);
+}
+} // namespace
+
+float UnboundMeasuredSpeedPercent(const StepControl &step_control)
+{
+	// Toolbar, slider, and overlay may all call this in one frame — feed the
+	// window once per frame so the average is not tripled.
+	static bool was_unbound    = false;
+	static float last_smoothed = -1.f;
+	static int last_frame      = -1;
+	const int frame            = ImGui::GetFrameCount();
+	const bool unbound         = std::isinf(step_control.GetSpeed());
+	if (frame == last_frame) {
+		return last_smoothed;
+	}
+	last_frame    = frame;
+	last_smoothed = WindowedMeasuredSpeed(step_control.GetSpeedMeasured(), unbound && !was_unbound);
+	was_unbound   = unbound;
+	return last_smoothed;
+}
+
 namespace {
 struct SpeedStatus
 {
@@ -53,12 +104,16 @@ struct SpeedStatus
 
 // Reports whether the measured step speed has drifted from the desired speed
 // enough for the toolbar to surface it, plus the measured value itself.
-static SpeedStatus IsSpeedMisaligned(const StepControl &step_control)
+SpeedStatus IsSpeedMisaligned(const StepControl &step_control)
 {
 	static bool misaligned = false;
 
-	const float desired   = step_control.GetSpeed();
-	const float measured  = step_control.GetSpeedMeasured();
+	const float desired  = step_control.GetSpeed();
+	const float measured = step_control.GetSpeedMeasured();
+	if (std::isinf(desired) || !(desired > 0.f) || !std::isfinite(measured) || !(measured > 0.f)) {
+		misaligned = false;
+		return { false, measured };
+	}
 	const float deviation = std::abs(measured - desired);
 
 	// Hysteresis: a raw threshold flips at exactly the 10% band edge, and
@@ -419,9 +474,15 @@ void StepControlGui(StepControl *step_control, int &speed_index)
 	                           ImGui::GetStyle().FramePadding.y));
 
 	const auto [misaligned, measured] = IsSpeedMisaligned(*step_control);
+	const bool unbound                = std::isinf(step_control->GetSpeed());
+	const float unbound_measured      = unbound ? UnboundMeasuredSpeedPercent(*step_control) : -1.f;
 
 	char speed_preview[64];
-	if (misaligned) {
+	if (unbound && unbound_measured > 0.f) {
+		snprintf(speed_preview, sizeof(speed_preview), "%s ~%.0f%%", ICON_FA_TACHOMETER, unbound_measured);
+	} else if (unbound) {
+		snprintf(speed_preview, sizeof(speed_preview), "%s unbound", ICON_FA_TACHOMETER);
+	} else if (misaligned) {
 		snprintf(speed_preview, sizeof(speed_preview), "%s %s (%-4.1f%%)", ICON_FA_TACHOMETER,
 		         kPercentRealTime[speed_index], measured);
 	} else {
@@ -443,7 +504,9 @@ void StepControlGui(StepControl *step_control, int &speed_index)
 	}
 
 	ImGui::PopStyleVar();
-	if (misaligned) {
+	if (unbound) {
+		ImGui::SetItemTooltip("%s", "Unbound (windowed measured % of real-time)");
+	} else if (misaligned) {
 		ImGui::SetItemTooltip("%s", "Desired Speed (Measured Speed)");
 	} else {
 		ImGui::SetItemTooltip("%s", "Desired Speed");
@@ -817,15 +880,21 @@ void SimulationGui(const SimulationGuiContext &ctx)
 
 		// Speed slider.
 		{
-			const int max_idx = kPercentRealTime.size() - 1;
-			int slider_val    = max_idx - (*ctx.speed_index);
-			float speed_pct   = std::stof(kPercentRealTime[(*ctx.speed_index)]);
+			const int max_idx     = kPercentRealTime.size() - 1;
+			int slider_val        = max_idx - (*ctx.speed_index);
+			const float speed_pct = std::stof(kPercentRealTime[(*ctx.speed_index)]);
 
 			char fmt[64];
-			const float desired  = ctx.step_control->GetSpeed();
-			const float measured = ctx.step_control->GetSpeedMeasured();
-			bool misaligned      = std::abs(measured - desired) > 0.1f * desired;
-			if (misaligned) {
+			const float desired          = ctx.step_control->GetSpeed();
+			const float measured         = ctx.step_control->GetSpeedMeasured();
+			const bool unbound           = std::isinf(desired) || std::isinf(speed_pct);
+			const float unbound_measured = unbound ? UnboundMeasuredSpeedPercent(*ctx.step_control) : -1.f;
+			bool misaligned              = !unbound && std::abs(measured - desired) > 0.1f * desired;
+			if (unbound && unbound_measured > 0.f) {
+				std::snprintf(fmt, sizeof(fmt), "~%.0f%%%%", unbound_measured);
+			} else if (unbound) {
+				std::snprintf(fmt, sizeof(fmt), "unbound");
+			} else if (misaligned) {
 				std::snprintf(fmt, sizeof(fmt), "%.1f%%%% (%.1f%%%%)", speed_pct, measured);
 			} else {
 				std::snprintf(fmt, sizeof(fmt), "%.1f%%%%", speed_pct);
@@ -835,7 +904,9 @@ void SimulationGui(const SimulationGuiContext &ctx)
 			if (ImGui::SliderInt("Speed", &slider_val, 0, max_idx, fmt)) {
 				SetSpeedIndex(ctx.step_control, *ctx.speed_index, max_idx - slider_val);
 			}
-			if (misaligned) {
+			if (unbound) {
+				ImGui::SetItemTooltip("%s", "Unbound (windowed measured % of real-time)");
+			} else if (misaligned) {
 				ImGui::SetItemTooltip("%s", "Desired Speed (Measured Speed)");
 			} else {
 				ImGui::SetItemTooltip("%s", "Percent of real-time");

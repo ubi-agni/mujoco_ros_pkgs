@@ -60,6 +60,9 @@ Maintainer / author: David P. Leins.
    by the viewer role. `App::sim_control()` returns it;
    `LauncherConfig::on_app_ready` hands it to the `LaunchStudio` caller.
    `launcher.h` no longer pulls in `app.h` (C++20, Filament headers).
+1a. `kPercentRealTime` (`studio/ux/gui.h`): presets include speeds above 100% and
+   unbound (`Inf`), so the speed slider, toolbar combo, and shortcuts can match
+   Control-API / Python RTF > 1 and unbound. Default App index stays at 100%.
 2. The build produces `libmujoco_studio.so` with Studio's static dependencies
    linked in and only `mujoco::studio` symbols exported
    (`studio/studio_library.lds`). Install component `studio_library` installs

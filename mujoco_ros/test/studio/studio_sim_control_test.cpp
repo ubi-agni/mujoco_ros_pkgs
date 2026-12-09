@@ -3,6 +3,7 @@
 #include <mujoco/mujoco.h>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
+#include <studio/ux/gui.h>
 #include <studio/ux/plugin.h>
 
 #include <signal.h>
@@ -256,29 +257,64 @@ TEST_F(StepControlFakeClock, UnboundResyncsToSingleStepAfterPauseThenRunsFree)
 	EXPECT_GE(data_->time - before, 10 * model_->opt.timestep);
 }
 
-// Unbound or exact speeds leave the GUI index on a preset the speed does not match; choosing that preset must still
-// apply it, or the GUI cannot undo the speed with one click.
+int IndexOfPercentPreset(float percent)
+{
+	for (int i = 0; i < static_cast<int>(mujoco::studio::kPercentRealTime.size()); ++i) {
+		const float value = std::stof(mujoco::studio::kPercentRealTime[i]);
+		if (std::isinf(percent) ? std::isinf(value) : value == percent) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// Unbound or exact speeds can leave the GUI index on a preset the speed does not match; choosing that preset must
+// still apply it, or the GUI cannot undo the speed with one click.
 TEST(StudioSimControl, ChoosingTheCurrentPresetAgainReappliesItAfterAnUnboundSpeed)
 {
 	FakeClock clock;
 	mujoco::studio::StepControl control(clock.Fn());
-	int speed_index = 0; // the "100%" preset
+	const int hundred = IndexOfPercentPreset(100.f);
+	ASSERT_GE(hundred, 0);
+	int speed_index = hundred;
 	SimControl port(&control, &speed_index);
+	mujoco::studio::SetSpeedIndex(&control, speed_index, hundred);
 	ASSERT_FLOAT_EQ(port.GetSpeed(), 100.f);
 
-	port.SetExactSpeed(std::numeric_limits<float>::infinity());
+	// Bypass SimControl so the index stays on 100% while the speed is unbound.
+	control.SetSpeed(std::numeric_limits<float>::infinity());
 	ASSERT_TRUE(std::isinf(port.GetSpeed()));
-	ASSERT_EQ(speed_index, 0) << "the index stays on the preset the unbound speed did not move off";
+	ASSERT_EQ(speed_index, hundred);
 
-	// SetSpeed snaps to the nearest preset, which is the index already selected.
-	port.SetSpeed(100.f);
+	mujoco::studio::SetSpeedIndex(&control, speed_index, hundred);
 	EXPECT_FLOAT_EQ(port.GetSpeed(), 100.f);
-	EXPECT_EQ(speed_index, 0);
 
 	port.SetExactSpeed(250.f);
 	ASSERT_FLOAT_EQ(port.GetSpeed(), 250.f);
 	port.SetSpeed(100.f);
 	EXPECT_FLOAT_EQ(port.GetSpeed(), 100.f);
+}
+
+TEST(StudioSimControl, GuiPresetsOfferFasterThanRealtimeAndUnbound)
+{
+	FakeClock clock;
+	mujoco::studio::StepControl control(clock.Fn());
+	const int hundred = IndexOfPercentPreset(100.f);
+	ASSERT_GE(hundred, 0);
+	int speed_index = hundred;
+	SimControl port(&control, &speed_index);
+	mujoco::studio::SetSpeedIndex(&control, speed_index, hundred);
+
+	ASSERT_GE(IndexOfPercentPreset(250.f), 0) << "GUI presets must list 250%";
+	ASSERT_GE(IndexOfPercentPreset(std::numeric_limits<float>::infinity()), 0) << "GUI presets must list unbound";
+
+	port.SetSpeed(250.f);
+	EXPECT_FLOAT_EQ(port.GetSpeed(), 250.f) << "250% must be a selectable preset, not snapped down to 100%";
+	EXPECT_EQ(speed_index, IndexOfPercentPreset(250.f));
+
+	port.SetSpeed(std::numeric_limits<float>::infinity());
+	EXPECT_TRUE(std::isinf(port.GetSpeed())) << "UI must reach unbound, not the max finite preset";
+	EXPECT_EQ(speed_index, IndexOfPercentPreset(std::numeric_limits<float>::infinity()));
 }
 
 } // namespace

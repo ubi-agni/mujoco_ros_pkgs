@@ -78,11 +78,23 @@ void SimControl::SetSpeed(float speed)
 	if (!(speed > 0)) {
 		mju_error("SimControl::SetSpeed: speed must be > 0, got %g", speed);
 	}
-	// The presets are log-spaced, so compare in log space.
+	if (std::isinf(speed)) {
+		for (int i = 0; i < static_cast<int>(kPercentRealTime.size()); ++i) {
+			if (std::isinf(std::stof(kPercentRealTime[i]))) {
+				SetSpeedIndex(step_control_, *speed_index_, i);
+				return;
+			}
+		}
+	}
+	// The finite presets are log-spaced, so compare in log space (skip Inf).
 	int nearest        = 0;
 	float nearest_dist = INFINITY;
-	for (int i = 0; i < kPercentRealTime.size(); ++i) {
-		const float dist = std::abs(std::log(std::stof(kPercentRealTime[i]) / speed));
+	for (int i = 0; i < static_cast<int>(kPercentRealTime.size()); ++i) {
+		const float preset = std::stof(kPercentRealTime[i]);
+		if (std::isinf(preset)) {
+			continue;
+		}
+		const float dist = std::abs(std::log(preset / speed));
 		if (dist < nearest_dist) {
 			nearest      = i;
 			nearest_dist = dist;
@@ -94,8 +106,10 @@ void SimControl::SetSpeed(float speed)
 void SimControl::SetExactSpeed(float speed)
 {
 	step_control_->SetSpeed(speed);
-	for (int i = 0; i < kPercentRealTime.size(); ++i) {
-		if (std::stof(kPercentRealTime[i]) == step_control_->GetSpeed()) {
+	const float applied = step_control_->GetSpeed();
+	for (int i = 0; i < static_cast<int>(kPercentRealTime.size()); ++i) {
+		const float preset = std::stof(kPercentRealTime[i]);
+		if (std::isinf(applied) ? std::isinf(preset) : preset == applied) {
 			*speed_index_ = i;
 			return;
 		}

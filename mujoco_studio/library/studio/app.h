@@ -324,8 +324,8 @@ private:
 
 		int key_idx = -1;
 
-		// Controls.
-		int speed_index = 0;
+		// Controls. Index 0 is Inf; default is realtime.
+		int speed_index = kPercentRealTimeRealtimeIndex;
 
 		// Picture-in-Picture.
 		std::vector<PipState> pips;

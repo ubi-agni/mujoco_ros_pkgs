@@ -13,8 +13,7 @@
 // limitations under the License.
 //
 // Changed by us (David P. Leins): the Simulation panel sets the keyframe index and thread count and single-steps
-// through callbacks;
-// ViewGizmoAnimation moved to camera_control.h.
+// through callbacks; ViewGizmoAnimation moved to camera_control.h; kPercentRealTime includes speeds above 100% and Inf.
 
 #ifndef MUJOCO_STUDIO_UX_GUI_H_
 #define MUJOCO_STUDIO_UX_GUI_H_
@@ -30,6 +29,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -84,23 +84,29 @@ void RescaleDock(float ratio);
 // be used to place additional elements (e.g. floating charts).
 ImVec4 ConfigureDockingLayout(bool show_toolbar = true, bool show_status_bar = false);
 
-// logarithmically spaced real-time slow-down coefficients (percent)
+// Log-spaced speed presets as percent of real time. Index 0 is unbound (Inf); then faster than
+// real time down through 100% to 0.1%. `std::stof` parses "Inf".
 // clang-format off
-static constexpr std::array<const char*, 31> kPercentRealTime = {
+static constexpr std::array<const char*, 42> kPercentRealTime = {
+"  Inf ", "1000 ", " 800 ", " 630 ", " 500 ", " 400 ", " 320 ", " 250 ", " 200 ", " 160 ", " 125 ",
 "100.0 ", " 80.0 ", " 63.0 ", " 50.0 ", " 40.0 ", " 32.0 ", " 25.0 ", " 20.0 ", " 16.0 ", " 13.0 ",
 " 10.0 ", "  8.0 ", "  6.3 ", "  5.0 ", "  4.0 ", "  3.2 ", "  2.5 ", "  2.0 ", "  1.6 ", "  1.3 ",
 "  1.0 ", "  0.8 ", "  0.63", "  0.5 ", "  0.4 ", "  0.32", "  0.25", "  0.2 ", "  0.16", "  0.13",
 "  0.1 ",
 };
 // clang-format on
+// Index of the "100.0 " realtime preset (default App / StepControl speed).
+static constexpr int kPercentRealTimeRealtimeIndex = 11;
+static_assert(std::string_view(kPercentRealTime[kPercentRealTimeRealtimeIndex]).find("100") != std::string_view::npos);
 
-// UX for controlling the simulation stepping. `speed_index` is an index into
-// kPercentRealTime, an array of available speeds (indices in range [0, 30] map
-// to real-time percentages in range [100%, 0.1%]).
+// UX for controlling the simulation stepping. `speed_index` indexes `kPercentRealTime`.
 void StepControlGui(StepControl *step_control, int &speed_index);
 
 // Sets the simulation speed index and updates the StepControl object.
 void SetSpeedIndex(StepControl *step_control, int &speed_index, int request_idx);
+
+// Windowed average of measured % realtime while unbound (Inf). Returns -1 if no samples yet.
+float UnboundMeasuredSpeedPercent(const StepControl &step_control);
 
 // Loads history frame `index` into `data`. A no-op if the requested frame is
 // empty.
