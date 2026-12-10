@@ -1852,6 +1852,26 @@ void App::HandleKeyboardEvents(ViewerUiContext &ctx)
 		return;
 	}
 
+	// Vis hotkeys (F6/F7, flag/group/wireframe toggles) edit the shared vis options that Active /state follows.
+	// Passive viewers must not change them; every other key (free cam, panels, ...) keeps working, so the
+	// viz state is restored on exit when MutationAllowed(ctx.may_mutate) denies.
+	struct VizRestore {
+		ViewerUiContext &ctx;
+		mjvOption vis;
+		std::array<mjtByte, mjNRNDFLAG> render;
+		explicit VizRestore(ViewerUiContext &c) : ctx(c), vis(*c.vis_options)
+		{
+			std::copy_n(c.render_flags, mjNRNDFLAG, render.begin());
+		}
+		~VizRestore()
+		{
+			if (!MutationAllowed(ctx.may_mutate)) {
+				*ctx.vis_options = vis;
+				std::copy(render.begin(), render.end(), ctx.render_flags);
+			}
+		}
+	} viz_restore(ctx);
+
 	constexpr auto ImGuiMod_CtrlShift = ImGuiMod_Ctrl | ImGuiMod_Shift;
 
 	bool is_freecam_wasd = ctx.camera_idx == kFreeCameraIdx;
@@ -2567,6 +2587,9 @@ void App::ModelOptionsGui(ViewerUiContext &ctx)
 			}
 		}
 
+		// Label and frame live in the shared vis options that Active /state follows: Active-only.
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
+
 		// Label selector.
 		{
 			char label_text[32];
@@ -2596,6 +2619,7 @@ void App::ModelOptionsGui(ViewerUiContext &ctx)
 				ImGui::EndCombo();
 			}
 		}
+		ImGui::EndDisabled();
 
 		// Copy camera button.
 		{
@@ -2614,14 +2638,18 @@ void App::ModelOptionsGui(ViewerUiContext &ctx)
 
 		ImGui::PopID();
 
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 		RenderingGui(model(), ctx.vis_options, ctx.render_flags, min_width);
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
 
 	ImGui::BeginChild("GroupsGui", { 0, 0 }, child_flags);
 	if (SectionHeader("Visibility Groups", node_flags, 0.65f)) {
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 		GroupsGui(model(), ctx.vis_options, min_width);
+		ImGui::EndDisabled();
 		ImGui::TreePop();
 	}
 	ImGui::EndChild();
@@ -3119,10 +3147,12 @@ void App::ToolBarGui(ViewerUiContext &ctx)
 		CameraSelectionGui(model(), data(), *ctx.camera, ctx.camera_idx);
 
 		ImGui::SameLine();
+		ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));
 		LabelSelectionGui(ctx.vis_options);
 
 		ImGui::SameLine();
 		FrameSelectionGui(ctx.vis_options);
+		ImGui::EndDisabled();
 
 		ImGui::EndTable();
 	}

@@ -1534,7 +1534,58 @@ TEST(ViewerRoleUi, AppWiresRoleBarAndDisablesActiveOnlyWidgets)
 	EXPECT_EQ(count("ViewerRoleGui(ctx);"), 1);
 	EXPECT_EQ(count("AttemptTakeControl(ctx.role, ctx.take_control"), 1);
 	// Gated GUI sections that call MutationAllowed (same sites as AppRoutesSharedWritesThroughGateHelpers).
-	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 12);
+	EXPECT_EQ(count("BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 16);
+}
+
+// Passive viewers must not edit the shared vis options (geom groups, render flags, label/frame) that Active /state
+// follows. App needs GL, so pin that each editor sits between a MutationAllowed BeginDisabled and EndDisabled.
+TEST(ViewerRoleUi, PassiveCannotChangeGeomGroupOrRenderFlags)
+{
+	std::ifstream in(TEST_STUDIO_APP_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_APP_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src  = ss.str();
+	const std::string gate = "ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate));";
+	auto gated             = [&](const std::string &call) {
+      const auto at = src.find(call);
+      if (at == std::string::npos) {
+         return false;
+      }
+      const auto begin = src.rfind(gate, at);
+      const auto end   = src.find("ImGui::EndDisabled();", at);
+      if (begin == std::string::npos || end == std::string::npos) {
+         return false;
+      }
+      // No other EndDisabled between the gate and the call: the gate still encloses it.
+      return src.find("ImGui::EndDisabled();", begin) > at;
+	};
+	EXPECT_TRUE(gated("RenderingGui(model(), ctx.vis_options, ctx.render_flags")) << "render flags";
+	EXPECT_TRUE(gated("GroupsGui(model(), ctx.vis_options")) << "geom groups";
+	EXPECT_TRUE(gated("ctx.vis_options->label = n;")) << "label";
+	EXPECT_TRUE(gated("ctx.vis_options->frame = n;")) << "frame";
+	EXPECT_TRUE(gated("LabelSelectionGui(ctx.vis_options)")) << "toolbar label";
+	EXPECT_TRUE(gated("FrameSelectionGui(ctx.vis_options)")) << "toolbar frame";
+	EXPECT_FALSE(gated("ctx.camera_idx = SetCamera(")) << "free/tumble camera selection stays per-viewer";
+
+	// Hotkeys: HandleKeyboardEvents must install the Passive restore guard before the first vis hotkey, and the
+	// guard must be keyed on MutationAllowed(ctx.may_mutate).
+	const auto fn = src.find("void App::HandleKeyboardEvents(");
+	ASSERT_NE(fn, std::string::npos);
+	const auto guard   = src.find("viz_restore(ctx);", fn);
+	const auto first_f = src.find("ctx.vis_options->frame = (", fn);
+	const auto first_t = src.find("ToggleFlag(ctx.vis_options->", fn);
+	const auto first_w = src.find("ToggleFlag(ctx.render_flags", fn);
+	ASSERT_NE(guard, std::string::npos) << "vis hotkeys need the Passive restore guard";
+	EXPECT_LT(guard, first_f);
+	EXPECT_LT(guard, first_t);
+	EXPECT_LT(guard, first_w);
+	const auto dtor = src.find("~VizRestore()", fn);
+	ASSERT_NE(dtor, std::string::npos);
+	const auto dtor_gate = src.find("if (!MutationAllowed(ctx.may_mutate))", dtor);
+	EXPECT_LT(dtor_gate, guard) << "restore is conditioned on MutationAllowed";
+	// Free-cam keys must remain outside the restore (they do not write vis options).
+	EXPECT_NE(src.find("MoveCameraWithKeys(model(), ctx.camera", fn), std::string::npos);
 }
 
 // App needs a GL context, so its call sites cannot run here: pin that they go through the gate helpers.
@@ -1565,7 +1616,7 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("GuardSharedModelWrites(ctx.may_mutate"), 2);
 	EXPECT_EQ(count("GuardSharedDataWrites(ctx.may_mutate"), 3) << "Joints/Controls/State must be host-guarded";
 	EXPECT_EQ(count("RunIfAllowed(ctx.may_mutate"), 2) << "viewer reset and keyframe selection must be gated";
-	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 12) << "gated GUI sections";
+	EXPECT_EQ(count("ImGui::BeginDisabled(!MutationAllowed(ctx.may_mutate))"), 16) << "gated GUI sections";
 	EXPECT_EQ(count("MutationAllowed(may_mutate_)"), 0) << "UI sites read the guard of the viewer being drawn";
 	EXPECT_EQ(count("ResetPhysics();"), 6)
 	    << "only LoadKeyframe API, autoreset, ViewerReset, SelectKeyframe and the embedder's SimControl reset hook may "
