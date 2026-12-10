@@ -140,6 +140,10 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 			web_port->DriveFrame([&] {
 				const std::uint64_t session = web_port->SessionGeneration();
 				if (!web_ctx || session != web_ctx_session) {
+					// The physics thread must not hold the context that is about to be destroyed. The native context stands
+					// in until this iteration publishes: its own guard still decides, so a Web holder applies nothing
+					// meanwhile.
+					app.SetActivePerturbContext(&app.native_ui_context());
 					// A new holder starts from a fresh UI state, never the previous holder's.
 					web_ctx = std::make_unique<ViewerUiContext>(ViewerUiContext::Host::kWeb, web.may_mutate, web.viewer_role,
 					                                            TakeControlRequest{});
@@ -162,9 +166,17 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 			if (web.publish_camera && !drew) {
 				web.publish_camera(nullptr);
 			}
-			if (web.publish_active_view) {
-				const auto host = web.active_host ? web.active_host() : std::nullopt;
-				web.publish_active_view(ResolveActiveContext(host, app.native_ui_context(), web_ctx.get()));
+			if (web.active_host || web.publish_active_view) {
+				const auto host         = web.active_host ? web.active_host() : std::nullopt;
+				ViewerUiContext *active = ResolveActiveContext(host, app.native_ui_context(), web_ctx.get());
+				// Physics applies the perturb of the same viewer the Web state follows. Without an active_host the
+				// native viewer stays the source.
+				if (web.active_host) {
+					app.SetActivePerturbContext(active);
+				}
+				if (web.publish_active_view) {
+					web.publish_active_view(active);
+				}
 			}
 			if (!app.NativeUiContextsCurrent()) {
 				throw std::logic_error("LaunchStudio: the Web UI frame left another Dear ImGui context current");
@@ -186,6 +198,8 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	} catch (...) {
 		error = std::current_exception();
 	}
+	// The physics thread outlives web_ctx, so it must stop reading it before it is destroyed.
+	app.SetActivePerturbContext(nullptr);
 	// The first error wins; teardown still runs so the port is detached before it is destroyed and the physics
 	// thread is woken before the App joins it.
 	if (web_port) {

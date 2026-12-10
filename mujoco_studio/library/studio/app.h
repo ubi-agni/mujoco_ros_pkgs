@@ -163,6 +163,13 @@ public:
 	// renderer use.
 	ViewerUiContext &native_ui_context() { return native_ui_context_; }
 
+	// Whose perturbation the physics step applies: the Active viewer's context (native or Web), or null while the
+	// slot is vacant (nothing is applied and the native perturbation is dropped). Until a host publishes one, the
+	// native context applies, which is right for a host without Web viewers. Takes the physics lock; the context
+	// must be unpublished (null) before it is destroyed. The step still asks that context's live guard each
+	// time, so a viewer that lost Active between two publications applies nothing.
+	void SetActivePerturbContext(ViewerUiContext *ctx);
+
 	// Pause, speed, and single-step controls shared with the GUI.
 	SimControl &sim_control() { return sim_control_; }
 
@@ -500,8 +507,10 @@ private:
 	SimProfiler profiler_;
 	SimHistory sim_history_;
 	SimulationTimelineState timeline_;
-	// The native viewer's guard. The physics thread applies the native perturb with it.
+	// The native viewer's guard.
 	MutationGuard may_mutate_;
+	// Guarded by physics_mutex_; see SetActivePerturbContext. Points at the native context until a host publishes.
+	ViewerUiContext *active_perturb_ctx_ = nullptr;
 	std::function<bool()> reload_world_available_;
 	std::function<void(std::function<void(std::string)>)> reload_world_;
 	std::function<mjSpec *(std::string &error)> ensure_live_spec_;

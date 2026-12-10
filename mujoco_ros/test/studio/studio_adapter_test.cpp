@@ -1559,7 +1559,8 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	EXPECT_EQ(count("TakeIfAllowed(pending_load_guard_, pending_load_)"), 1);
 	EXPECT_EQ(count("TakeIfAllowed(recompile_spec_guard_, recompile_spec_)"), 1);
 	EXPECT_EQ(count("TakeIfAllowed(may_mutate_"), 0) << "no queued request is judged by the native viewer's guard";
-	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 1);
+	EXPECT_EQ(count("ApplyViewerPerturb(guard, model(), data(), pert"), 1) << "one apply site for the Active perturb";
+	EXPECT_EQ(count("ApplyViewerPerturb(may_mutate_"), 0) << "the native guard must not judge another viewer's perturb";
 	EXPECT_EQ(count("mjv_applyPerturb"), 0) << "perturb must go through ApplyViewerPerturb";
 	EXPECT_EQ(count("GuardSharedModelWrites(ctx.may_mutate"), 2);
 	EXPECT_EQ(count("GuardSharedDataWrites(ctx.may_mutate"), 3) << "Joints/Controls/State must be host-guarded";
@@ -1571,6 +1572,28 @@ TEST(ViewerMutationGate, AppRoutesSharedWritesThroughGateHelpers)
 	       "call it raw";
 	EXPECT_EQ(count("pending_sim_reload_ = std::move(done)"), 1) << "the embedder's reload is the one ungated reload";
 	EXPECT_EQ(count("LoadHistoryFrame(sim_history_"), 1);
+}
+
+// The launcher is the only place that publishes the Active viewer's perturb to physics, and it needs a window and a
+// Web port to run: pin its three publication points (park before a Web context is replaced, per-iteration publish,
+// unpublish before the Web context is destroyed). The runtime behavior is covered by studio_viewer_ui_context_test.
+TEST(ViewerMutationGate, LauncherPublishesActivePerturbSourceAtEveryContextBoundary)
+{
+	std::ifstream in(TEST_STUDIO_LAUNCHER_SOURCE);
+	ASSERT_TRUE(in.good()) << TEST_STUDIO_LAUNCHER_SOURCE;
+	std::stringstream ss;
+	ss << in.rdbuf();
+	const std::string src = ss.str();
+	auto count            = [&](const std::string &needle) {
+      int n = 0;
+      for (auto pos = src.find(needle); pos != std::string::npos; pos = src.find(needle, pos + 1)) {
+         ++n;
+      }
+      return n;
+	};
+	EXPECT_EQ(count("app.SetActivePerturbContext(&app.native_ui_context());"), 1) << "park before web_ctx is replaced";
+	EXPECT_EQ(count("app.SetActivePerturbContext(active);"), 1) << "per-iteration publish of the resolved Active";
+	EXPECT_EQ(count("app.SetActivePerturbContext(nullptr);"), 1) << "unpublish before web_ctx is destroyed";
 }
 
 // Dear ImGui is private to libmujoco_studio, so whether the Console's host controls were drawn in a Web frame is not

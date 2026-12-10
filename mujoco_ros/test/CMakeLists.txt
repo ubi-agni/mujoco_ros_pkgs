@@ -564,6 +564,7 @@ if(TARGET studio_adapter_test)
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
     TEST_STUDIO_APP_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/app.cc"
+    TEST_STUDIO_LAUNCHER_SOURCE="${PROJECT_SOURCE_DIR}/../mujoco_studio/library/studio/launcher.cc"
   )
   target_link_libraries(studio_adapter_test mujoco_ros_studio_adapter project_option)
   # Studio headers (spec_editor.h) use C++20 std::span.

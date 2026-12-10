@@ -33,6 +33,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -47,6 +48,13 @@ struct AppTestPeer
 	static bool HasModel(App &app) { return app.has_model(); }
 	static int BodyCount(App &app) { return app.model()->nbody; }
 	static int BodyId(App &app, const char *name) { return mj_name2id(app.model(), mjOBJ_BODY, name); }
+	// Arms `pert` on `body` with its target a metre off the body, so a granted step applies a real force.
+	static void ArmPerturb(App &app, mjvPerturb *pert, int body)
+	{
+		pert->select = body;
+		mujoco::studio::InitPerturb(app.model(), app.data(), app.native_ui_context().camera, pert, mjPERT_TRANSLATE);
+		pert->refselpos[0] += 1.0;
+	}
 	static mjtNum Time(App &app) { return app.data()->time; }
 	static bool AnyAppliedForce(App &app)
 	{
@@ -292,6 +300,55 @@ struct Harness
 	{
 		const std::lock_guard<std::mutex> lock(AppTestPeer::PhysicsMutex(*app));
 		return fn();
+	}
+
+	// What LaunchStudio does once per loop iteration: the physics step applies the perturb of whoever holds Active.
+	void PublishActive(std::optional<ViewerUiContext::Host> host)
+	{
+		app->SetActivePerturbContext(mujoco::studio::ResolveActiveContext(host, app->native_ui_context(), &web));
+	}
+
+	// Lets the physics thread take at least `steps` steps, then reports whether any force was seen on the way.
+	bool ForceSeenOver(std::chrono::milliseconds span)
+	{
+		bool seen          = false;
+		const auto timeout = std::chrono::steady_clock::now() + span;
+		while (std::chrono::steady_clock::now() < timeout) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			seen = seen || Locked([&] { return AppTestPeer::AnyAppliedForce(*app); });
+		}
+		return seen;
+	}
+
+	// Ctrl + left drag across the viewport center, which no panel covers. No native frame runs meanwhile: the native
+	// viewer's own mouse handling would end a native drag. Returns whether the Web viewer's perturb became active and
+	// whether the physics thread applied a force while it was.
+	struct Drag
+	{
+		bool web_perturb_active = false;
+		bool force_seen         = false;
+	};
+	Drag WebCtrlDrag(int frames = 30)
+	{
+		const float x = kScreenWidth / 2.0f;
+		const float y = kScreenHeight / 2.0f;
+		WebFrame({ .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y });
+		WebFrame(
+		    { .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
+		Drag drag;
+		for (int i = 1; i <= frames; ++i) {
+			WebFrame({ .keys       = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl },
+			           .mouse_x    = x + 4.0f * i,
+			           .mouse_y    = y - 3.0f * i,
+			           .mouse_down = 1 });
+			// Let the physics thread step with whatever perturb is active.
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			Locked([&] {
+				drag.web_perturb_active = drag.web_perturb_active || web.perturb->active != 0;
+				drag.force_seen         = drag.force_seen || AppTestPeer::AnyAppliedForce(*app);
+			});
+		}
+		return drag;
 	}
 };
 
@@ -759,46 +816,210 @@ TEST(StudioViewerUiContext, LauncherReportsNativeUiVisibilityAfterGfxSettles)
 	EXPECT_TRUE(settled_first) << "before the App runs";
 }
 
-TEST(StudioViewerUiContext, WebPerturbDragAppliesNoForce)
+// Physical consequence: a perturbation moves bodies. The step applies the perturb of whoever holds Active, under that
+// viewer's live guard, and nothing for anyone else.
+TEST(StudioViewerUiContext, WebActivePerturbAppliesForceUnderLease)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+	h.Locked([&] { h.web.perturb->select = body; });
+
+	const Harness::Drag drag = h.WebCtrlDrag();
+	EXPECT_TRUE(drag.web_perturb_active) << "the drag must reach the Web viewer's own perturb";
+	EXPECT_TRUE(drag.force_seen) << "an Active Web viewer's drag must push the body";
+	h.Locked([&] { EXPECT_EQ(h.app->native_ui_context().perturb->active, 0) << "no second perturb copy"; });
+}
+
+TEST(StudioViewerUiContext, WebPerturbDeniedClearsForce)
 {
 	Harness h;
 	h.Start(/*native_active=*/true);
 	h.StartPort();
 	h.WebFrame();
-
 	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
 	ASSERT_GT(body, 0);
+
+	// A Web viewer that no longer holds the lease while still published as the source: the guard is asked live.
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body); });
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a denied Web viewer pushed a body";
 	h.Locked([&] {
-		h.web.perturb->select                      = body;
-		h.app->native_ui_context().perturb->select = body;
+		EXPECT_EQ(h.web.perturb->active, 0) << "a denied perturb must not replay on a later grant";
+		EXPECT_EQ(h.web.perturb->active2, 0);
 	});
 
-	// Ctrl + left drag across the viewport center, which no panel covers.
-	const float x = kScreenWidth / 2.0f;
-	const float y = kScreenHeight / 2.0f;
-	h.WebFrame({ .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y });
-	h.WebFrame(
-	    { .keys = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl }, .mouse_x = x, .mouse_y = y, .mouse_down = 1 });
-	// No native frame runs meanwhile: the native viewer's own mouse handling would end a native drag.
-	bool web_perturb_active    = false;
-	bool native_perturb_active = false;
-	bool force_seen            = false;
-	for (int i = 1; i <= 30; ++i) {
-		h.WebFrame({ .keys       = { ImGuiKey_ReservedForModCtrl, ImGuiKey_LeftCtrl },
-		             .mouse_x    = x + 4.0f * i,
-		             .mouse_y    = y - 3.0f * i,
-		             .mouse_down = 1 });
-		// Let the physics thread step with whatever perturb is active.
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		h.Locked([&] {
-			web_perturb_active    = web_perturb_active || h.web.perturb->active != 0;
-			native_perturb_active = native_perturb_active || h.app->native_ui_context().perturb->active != 0;
-			force_seen            = force_seen || AppTestPeer::AnyAppliedForce(*h.app);
-		});
+	// A Passive Web drag never arms a perturb, whoever the published source is.
+	h.PublishActive(ViewerUiContext::Host::kNative);
+	h.Locked([&] { h.web.perturb->select = body; });
+	const Harness::Drag drag = h.WebCtrlDrag();
+	EXPECT_FALSE(drag.web_perturb_active) << "a Passive viewer must not arm a perturbation";
+	EXPECT_FALSE(drag.force_seen);
+}
+
+TEST(StudioViewerUiContext, NativeActiveStillAppliesNativePerturb)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+
+	// Nothing published yet (a host without Web viewers): the native perturb applies.
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.app->native_ui_context().perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150)));
+
+	// Published native Active: the same.
+	h.Locked([&] { h.app->native_ui_context().perturb->active = 0; });
+	h.PublishActive(ViewerUiContext::Host::kNative);
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.app->native_ui_context().perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150)));
+}
+
+TEST(StudioViewerUiContext, VacantActiveAppliesNoPerturb)
+{
+	Harness h;
+	h.Start(/*native_active=*/true);
+	h.StartPort();
+	h.WebFrame();
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+
+	h.PublishActive(std::nullopt);
+	h.Locked([&] {
+		AppTestPeer::ArmPerturb(*h.app, h.app->native_ui_context().perturb, body);
+		AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body);
+	});
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a vacant slot must apply no perturbation";
+	h.Locked([&] { EXPECT_EQ(h.app->native_ui_context().perturb->active, 0) << "the native drag is dropped too"; });
+}
+
+// Demotion by a Native steal: the Web force stops at once (the stale source is denied by its live guard), no Web
+// perturb survives to replay, the Web `/state` follows Native, and Native's own perturb then applies.
+TEST(StudioViewerUiContext, NativeStealStopsWebPerturbAndPayloadFollowsNative)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+	h.Locked([&] { h.web.perturb->select = body; });
+
+	const Harness::Drag before = h.WebCtrlDrag();
+	ASSERT_TRUE(before.force_seen) << "precondition: the Web Active drag pushes the body";
+
+	// Native steals Active; the launcher has not republished yet.
+	h.native_allowed = true;
+	h.web_allowed    = false;
+	h.web_active     = false;
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(100))) << "the demoted Web viewer kept pushing";
+	h.Locked([&] { EXPECT_EQ(h.web.perturb->active, 0); });
+
+	// Its held drag keeps arriving but arms nothing.
+	const Harness::Drag after = h.WebCtrlDrag(10);
+	EXPECT_FALSE(after.web_perturb_active);
+	EXPECT_FALSE(after.force_seen);
+
+	// The next launcher iteration: the /state viz source and the physics source are the same Native context.
+	h.PublishActive(ViewerUiContext::Host::kNative);
+	ViewerUiContext &native = h.app->native_ui_context();
+	EXPECT_EQ(mujoco::studio::ResolveActiveContext(ViewerUiContext::Host::kNative, native, &h.web), &native);
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(100)));
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, native.perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "Native's own perturb applies after the steal";
+	h.Locked([&] { EXPECT_EQ(h.web.perturb->active, 0); });
+}
+
+// The Web perturb is reset lazily by the next Web frame, so physics can meet one that names a body the (swapped) model
+// no longer has. Out-of-range ids must never reach mjv_applyPerturb*.
+TEST(StudioViewerUiContext, StaleWebSelectAfterModelSwapAppliesNoForce)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+
+	// No Web frame runs from here on, so only the step's own check can catch it.
+	h.Locked([&] {
+		AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body);
+		h.web.perturb->select = AppTestPeer::BodyCount(*h.app) + 3;
+	});
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a stale select pushed a body";
+	h.Locked([&] {
+		EXPECT_EQ(h.web.perturb->active, 0);
+		EXPECT_EQ(h.web.perturb->select, 0) << "the stale perturb is reset, not kept";
+	});
+
+	// A stale flex id is as bad as a stale body id.
+	h.Locked([&] {
+		AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body);
+		h.web.perturb->flexselect = 1000;
+	});
+	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(150)));
+	h.Locked([&] { EXPECT_EQ(h.web.perturb->active, 0); });
+
+	// A valid perturb still applies afterwards.
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150)));
+}
+
+// Changing the source disarms the outgoing viewer's drag at once, whatever the step timing: the next launcher
+// iteration may republish before any step ran.
+TEST(StudioViewerUiContext, ChangingActiveSourceDisarmsTheOutgoingPerturb)
+{
+	Harness h;
+	h.Start(/*native_active=*/false);
+	h.web_allowed = true;
+	h.web_active  = true;
+	h.StartPort();
+	h.WebFrame();
+	const int body = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
+	ASSERT_GT(body, 0);
+	ViewerUiContext &native = h.app->native_ui_context();
+
+	// Web out, Native in: hold the physics lock so no step can run between arming and the republish.
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	{
+		std::lock_guard<std::mutex> hold(AppTestPeer::PhysicsMutex(*h.app));
+		AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body);
+		h.web.perturb->active2 = mjPERT_TRANSLATE;
 	}
-	EXPECT_TRUE(web_perturb_active) << "the drag must reach the Web viewer's own perturb";
-	EXPECT_FALSE(native_perturb_active);
-	EXPECT_FALSE(force_seen);
+	ASSERT_NE(h.Locked([&] { return h.web.perturb->active; }), 0) << "no step ran yet: precondition";
+	// The guards are never consulted by the swap itself, so allow both to prove the clear is not the deny path.
+	h.native_allowed = true;
+	h.PublishActive(ViewerUiContext::Host::kNative);
+	h.Locked([&] {
+		EXPECT_EQ(h.web.perturb->active, 0);
+		EXPECT_EQ(h.web.perturb->active2, 0);
+	});
+
+	// Native out, Web in: the native drag must not stay armed either.
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, native.perturb, body); });
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	h.Locked([&] {
+		EXPECT_EQ(native.perturb->active, 0) << "native stayed armed after Web took over";
+		EXPECT_EQ(native.perturb->active2, 0);
+	});
+
+	// Republishing the same source leaves a live drag alone.
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body); });
+	h.PublishActive(ViewerUiContext::Host::kWeb);
+	h.Locked([&] { EXPECT_NE(h.web.perturb->active, 0); });
 }
 
 // While the viewer's browser moves the camera itself (the Active holder), the host's own mouse and key handling leaves

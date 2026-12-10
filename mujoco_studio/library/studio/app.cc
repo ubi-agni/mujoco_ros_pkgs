@@ -178,6 +178,7 @@ App::App(Config config)
 		                            }
 		                            pending_sim_load_.emplace(std::move(source), std::move(done));
 	                            } });
+	active_perturb_ctx_             = &native_ui_context_;
 	native_ui_context_.camera       = &camera_;
 	native_ui_context_.perturb      = &perturb_;
 	native_ui_context_.vis_options  = &vis_options_;
@@ -780,6 +781,17 @@ void App::ResetPhysics(bool notify_plugins)
 	profiler_.ResetTimers();
 }
 
+void App::SetActivePerturbContext(ViewerUiContext *ctx)
+{
+	std::unique_lock<std::mutex> lock(physics_mutex_);
+	if (active_perturb_ctx_ && active_perturb_ctx_ != ctx) {
+		// A demoted viewer's drag must not wait for a step or a mouse event to disarm, nor replay if it regains Active.
+		active_perturb_ctx_->perturb->active  = 0;
+		active_perturb_ctx_->perturb->active2 = 0;
+	}
+	active_perturb_ctx_ = ctx;
+}
+
 void App::UpdatePhysics()
 {
 	if (!has_model()) {
@@ -802,8 +814,19 @@ void App::UpdatePhysics()
 
 	bool stepped = plugin_stepped;
 	if (!plugin_stepped) {
-		ApplyViewerPerturb(may_mutate_, model(), data(), &perturb_,
-		                   step_control_.GetPauseState() == PauseState::kNormalPaused);
+		// The one apply site. The Active viewer's live guard decides on every step, never a snapshot, so a viewer that
+		// lost Active since the host last published applies nothing. No source (vacant) takes the deny path on the
+		// native perturb, which also clears its force.
+		const MutationGuard no_guard;
+		const ViewerUiContext *source = active_perturb_ctx_;
+		const MutationGuard &guard    = source ? source->may_mutate : no_guard;
+		mjvPerturb *pert              = source ? source->perturb : &perturb_;
+		// A Web perturb is reset lazily by its next UI frame, so after a model swap it can still name a body or flex
+		// the new model does not have.
+		if (!IsPerturbSelectionValid(model(), *pert)) {
+			ResetPerturbForModelChange(pert);
+		}
+		ApplyViewerPerturb(guard, model(), data(), pert, step_control_.GetPauseState() == PauseState::kNormalPaused);
 
 		StepControl::Status status = step_control_.Advance(model(), data());
 		if (status == StepControl::Status::kPaused) {
@@ -1745,9 +1768,13 @@ void App::HandleMouseEvents(ViewerUiContext &ctx)
 		ctx.perturb->active = 0;
 	}
 
-	// Handle perturbation mouse actions.
+	// Handle perturbation mouse actions. Only the viewer that may mutate arms one: the step applies the Active
+	// viewer's perturb alone, so a Passive drag would otherwise sit armed and fire the moment it gains Active.
 	if (is_mouse_dragging && io.KeyCtrl) {
-		if (ctx.perturb->select > 0 && IsPerturbSelectionValid(model(), *ctx.perturb)) {
+		if (!MutationAllowed(ctx.may_mutate)) {
+			ctx.perturb->active  = 0;
+			ctx.perturb->active2 = 0;
+		} else if (ctx.perturb->select > 0 && IsPerturbSelectionValid(model(), *ctx.perturb)) {
 			mjtMouse action = mjMOUSE_NONE;
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				if (io.KeyAlt) {
