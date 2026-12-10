@@ -117,6 +117,21 @@ public:
 	/// Removes the body named `body_name` and its subtree; any body name is accepted, including robot bodies.
 	void DetachBody(const std::string &body_name, const std::string &admin_hash);
 
+	// --- Body / geom state (Studio RosAPI semantics) ---
+	// Setters verify the admin hash first (a bad one throws std::runtime_error before the host is touched), then
+	// check every requested change against the live model and throw std::invalid_argument, naming the offender,
+	// before anything is applied. A request that passes is applied in a fixed order: spec edits (geom type and size,
+	// which recompile the model and carry the running state over by name), then one model edit batch (body mass,
+	// geom friction) on the model that follows, then data writes (free-joint pose, twist, reset). A host failure in
+	// one stage (std::runtime_error) leaves the later stages unapplied but does not undo an earlier one.
+	// None of them may run inside a physics callback (std::logic_error: they wait for the physics thread) and all
+	// throw std::runtime_error when no model is bound.
+	void SetBodyState(const BodyStateEdit &edit, const std::string &admin_hash);
+	/// `name` is a body, else a geom whose parent body is meant.
+	BodyState GetBodyState(const std::string &name, const std::string &admin_hash);
+	void SetGeomProperties(const GeomPropertiesEdit &edit, const std::string &admin_hash);
+	GeomProperties GetGeomProperties(const std::string &geom, const std::string &admin_hash);
+
 	// --- Real-time factor ---
 	/// 0 = unbound, otherwise an exact multiple of real time (above 1 allowed). Waits for the host to apply it, so
 	/// not from a physics callback. Throws what IControlBackend::ControlSetRealTimeFactor throws; the prior factor

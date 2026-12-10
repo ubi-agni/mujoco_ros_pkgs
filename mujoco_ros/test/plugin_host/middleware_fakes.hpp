@@ -120,6 +120,18 @@ public:
 		real_time_factor = factor;
 	}
 	double ControlRealTimeFactor() const override { return real_time_factor; }
+	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &) override
+	{
+		throw std::logic_error("FakeControlBackend has no live model");
+	}
+	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)>) override
+	{
+		throw std::logic_error("FakeControlBackend has no live model");
+	}
+	void ControlEditSpec(const std::function<void(mjSpec &)> &) override
+	{
+		throw std::logic_error("FakeControlBackend has no live spec");
+	}
 	void ControlLogDebug(const std::string &) override {}
 	void ControlLogWarn(const std::string &) override {}
 	void ControlLogError(const std::string &message) override { errors.push_back(message); }

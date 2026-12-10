@@ -50,6 +50,9 @@ public:
 	void ControlDetachBody(const std::string &body_name) override;
 	void ControlSetRealTimeFactor(double factor) override;
 	double ControlRealTimeFactor() const override;
+	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read) override;
+	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) override;
+	void ControlEditSpec(const std::function<void(mjSpec &)> &edit) override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;

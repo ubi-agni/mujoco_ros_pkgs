@@ -1489,6 +1489,21 @@ double EnvControlBackend::ControlRealTimeFactor() const
 	throw std::logic_error("Reading the real-time factor through the Control API is not supported by MujocoEnv");
 }
 
+void EnvControlBackend::ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &)
+{
+	throw std::logic_error("Reading the live model through the Control API is not supported by MujocoEnv");
+}
+
+void EnvControlBackend::ControlApplyDataEdits(std::function<void(mjModel *, mjData *)>)
+{
+	throw std::logic_error("Editing the live data through the Control API is not supported by MujocoEnv");
+}
+
+void EnvControlBackend::ControlEditSpec(const std::function<void(mjSpec &)> &)
+{
+	throw std::logic_error("Spec edits through the Control API are not supported by MujocoEnv");
+}
+
 void EnvControlBackend::ControlLogDebug(const std::string &message)
 {
 	MJR_DEBUG("%s", message.c_str());

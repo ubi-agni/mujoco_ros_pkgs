@@ -129,6 +129,8 @@ struct StudioControlBackend::AttachRequest
 	// A Detach has no child: it deletes the body of this name, whose subtree goes with it.
 	bool detach = false;
 	std::string detach_body;
+	// A spec edit has no child either: it changes the staged copy of the live spec in place.
+	std::function<void(mjSpec &)> edit;
 	// Empty when installed, otherwise why the prior model was kept.
 	std::promise<std::string> outcome;
 };
@@ -970,7 +972,9 @@ void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &reque
 			if (waiting != pending_attaches_.end()) {
 				pending_attaches_.erase(waiting);
 				throw std::runtime_error(std::string("Timed out waiting for the Studio physics thread to ") +
-				                         (request->detach ? "detach" : "attach") +
+				                         (request->detach ? "detach" :
+				                          request->edit   ? "edit the spec" :
+				                                            "attach") +
 				                         "; the prior model is kept and the request is cancelled");
 			}
 		}
@@ -978,7 +982,9 @@ void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &reque
 	}
 	const std::string error = outcome.get();
 	if (!error.empty()) {
-		throw std::runtime_error(std::string(request->detach ? "Detach" : "Attach") +
+		throw std::runtime_error(std::string(request->detach ? "Detach" :
+		                                     request->edit   ? "Spec edit" :
+		                                                       "Attach") +
 		                         " refused, prior model kept: " + error);
 	}
 }
@@ -1004,6 +1010,11 @@ mjSpec *StudioControlBackend::StageSpecChange(mjSpec *live_spec, std::vector<std
 	if (!stage) {
 		throw std::runtime_error(std::string("cannot copy the live spec to stage the attach: ") +
 		                         mjs_getError(live_spec));
+	}
+	if (request.edit) {
+		// The edit throws before it changes anything, so the untouched stage is deleted normally.
+		request.edit(*stage);
+		return stage.release();
 	}
 	if (request.detach) {
 		const std::string &name = request.detach_body;
@@ -1056,6 +1067,31 @@ void StudioControlBackend::ControlDetachBody(const std::string &body_name)
 	request->detach      = true;
 	request->detach_body = body_name;
 	RunAttach(request);
+}
+
+void StudioControlBackend::ControlEditSpec(const std::function<void(mjSpec &)> &edit)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("A spec edit cannot run inside a physics callback: it waits for the physics thread");
+	}
+	if (!edit) {
+		throw std::invalid_argument("A spec edit needs an edit function");
+	}
+	auto request  = std::make_shared<AttachRequest>();
+	request->edit = edit;
+	RunAttach(request);
+}
+
+void StudioControlBackend::ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read)
+{
+	ControlWithPhysicsLock([&]() {
+		const mjModel *model = model_.load();
+		const mjData *data   = data_.load();
+		if (model == nullptr || data == nullptr) {
+			throw std::runtime_error("Studio has no bound model right now (loading or empty)");
+		}
+		read(*model, *data);
+	});
 }
 
 void StudioControlBackend::ControlSetRealTimeFactor(double factor)

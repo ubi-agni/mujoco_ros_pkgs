@@ -90,6 +90,46 @@ struct GeomFrictionEdit
 	std::optional<std::array<double, 3>> friction; ///< slide, spin, roll
 };
 
+/// One body request in Studio RosAPI terms: a field is a requested change when present. The request is refused whole,
+/// before anything is applied, when any requested change cannot be applied.
+/// `body` names a body, else a geom whose parent body is meant.
+struct BodyStateEdit
+{
+	std::string body;
+	std::optional<std::array<double, 7>> pose; ///< free-joint qpos: x y z, quaternion w x y z
+	std::optional<std::array<double, 6>> twist; ///< free-joint qvel
+	std::optional<double> mass;
+	/// Sets the free joint's qpos to qpos0, and its qvel to zero unless `twist` is set. Wins over `pose`.
+	bool reset_qpos = false;
+};
+
+/// A body with exactly one joint that is free reports its joint's qpos/qvel; any other body its Cartesian
+/// xpos/xquat and cvel.
+struct BodyState
+{
+	std::string name; ///< the resolved body, also when the request named one of its geoms
+	std::array<double, 7> pose{};
+	std::array<double, 6> twist{};
+	double mass = 0.0;
+};
+
+struct GeomPropertiesEdit
+{
+	std::string geom;
+	std::optional<double> body_mass; ///< mass of the body the geom belongs to
+	std::optional<std::array<double, 3>> friction; ///< slide, spin, roll
+	std::optional<int> type; ///< mjtGeom; applied through the spec
+	std::optional<std::array<double, 3>> size; ///< applied through the spec
+};
+
+struct GeomProperties
+{
+	double body_mass = 0.0;
+	std::array<double, 3> friction{};
+	std::array<double, 3> size{};
+	int type = 0; ///< mjtGeom
+};
+
 /// Applied atomically: either every edit lands or none does.
 struct ModelEditBatch
 {

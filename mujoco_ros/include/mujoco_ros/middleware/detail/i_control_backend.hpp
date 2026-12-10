@@ -92,6 +92,21 @@ public:
 	/// has none.
 	virtual double ControlRealTimeFactor() const = 0;
 
+	/// Off the physics thread: runs `read` under the physics lock with the live model and data. Throws
+	/// std::runtime_error when none is bound (loading or empty) or the physics thread does not take it in time, and
+	/// std::logic_error when the host cannot do this.
+	virtual void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read) = 0;
+	/// Off the physics thread: runs `apply` once on the physics thread with the live model and data, between steps.
+	/// It must check everything before it writes (nothing undoes a partial write); what it throws reaches the caller.
+	/// Throws std::runtime_error when none is bound or the physics thread does not take it in time (then `apply`
+	/// never runs), and std::logic_error inside a physics callback or when the host cannot do this.
+	virtual void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) = 0;
+	/// Off the physics thread: runs `edit` on a copy of the live spec, compiles the copy and installs it with the
+	/// running dynamics carried over by name, returning once the host decided and the new model is bound. `edit` must
+	/// throw before it modifies the spec when it cannot apply. Throws std::runtime_error when the host refuses (the
+	/// prior model, spec and dynamics stay) and std::logic_error when the host cannot do this.
+	virtual void ControlEditSpec(const std::function<void(mjSpec &)> &edit) = 0;
+
 	virtual void ControlLogDebug(const std::string &message) = 0;
 	virtual void ControlLogWarn(const std::string &message)  = 0;
 	virtual void ControlLogError(const std::string &message) = 0;

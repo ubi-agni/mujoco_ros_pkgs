@@ -659,6 +659,31 @@ if(TARGET studio_string_load_test)
 endif()
 
 if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_body_geom_edit_test studio/studio_body_geom_edit_test.cpp TIMEOUT 120)
+  target_link_libraries(studio_body_geom_edit_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_body_geom_edit_test studio/studio_body_geom_edit_test.cpp TIMEOUT 120)
+endif()
+if(TARGET studio_body_geom_edit_test)
+  target_sources(studio_body_geom_edit_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(studio_body_geom_edit_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_include_directories(studio_body_geom_edit_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${GENERATED_HEADERS_DIR}
+    ${MUJOCO_DIR}/include
+    ${MUJOCO_DIR}/include/SDL2
+  )
+  target_link_libraries(studio_body_geom_edit_test ${PROJECT_NAME} mujoco_ros_studio_adapter mujoco::studio project_option)
+  target_compile_features(studio_body_geom_edit_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
   catkin_add_gtest(studio_lazy_spec_test studio/studio_lazy_spec_test.cpp TIMEOUT 120)
   target_link_libraries(studio_lazy_spec_test gtest_main)
 elseif(ROS_VERSION EQUAL 2)

@@ -88,9 +88,9 @@ public:
 	/// until FinishModelSwap.
 	bool TakeAttachRequest();
 	/// Physics lock held, for the request TakeAttachRequest took: a copy of `live_spec` with the requested child
-	/// attached, or the requested body's subtree deleted, which the caller owns. A Detach adds the deleted body's name
-	/// to `removed_bodies`. Throws std::runtime_error (`live_spec` untouched) when the parent or body is unknown, a name
-	/// collides, or MuJoCo rejects the change.
+	/// attached, the requested body's subtree deleted, or the requested spec edit applied, which the caller owns. A
+	/// Detach adds the deleted body's name to `removed_bodies`. Throws std::runtime_error (`live_spec` untouched) when
+	/// the parent or body is unknown, a name collides, or MuJoCo rejects the change.
 	mjSpec *StageSpecChange(mjSpec *live_spec, std::vector<std::string> &removed_bodies);
 	/// Physics lock held: Studio decided the swap taken last (world swap or Attach); `error` is nullptr when the model
 	/// is installed, otherwise why the prior model was kept. Wakes the caller waiting for it.
@@ -140,7 +140,11 @@ public:
 	/// `apply` never runs); what `apply` throws reaches the caller. It must check everything before it writes, since
 	/// nothing undoes a partial write. Does not hold physics afterwards. std::logic_error inside a physics callback;
 	/// while a ControlHoldPhysics body is parked it times out like any other physics wait.
-	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply);
+	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) override;
+	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read) override;
+	/// The spec edit goes through the Attach/Detach swap (staged copy, compile, state mapped by name), so a refusal
+	/// throws std::runtime_error with the prior model, spec and dynamics kept.
+	void ControlEditSpec(const std::function<void(mjSpec &)> &edit) override;
 	/// Counts model installs (load, reload, recompile, attach); a view cached against an older value is stale.
 	std::uint64_t ControlModelGeneration() const;
 	bool ControlHasModel() const override;
