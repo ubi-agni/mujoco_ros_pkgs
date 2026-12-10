@@ -21,6 +21,8 @@ endif()
 
 # Fakes of the Middleware Core interfaces live with the Core tests in mujoco_nexus.
 set(MJR_NEXUS_TEST_MIDDLEWARE_DIR "${PROJECT_SOURCE_DIR}/../mujoco_nexus/test/middleware")
+# The GPU-free offscreen probe backend lives with the OffscreenHost tests in mujoco_nexus.
+set(MJR_NEXUS_TEST_RENDER_DIR "${PROJECT_SOURCE_DIR}/../mujoco_nexus/test/render")
 # The browser state payload codec is a private header of mujoco_nexus_studio.
 set(MJR_NEXUS_STUDIO_WEB_DIR "${PROJECT_SOURCE_DIR}/../mujoco_nexus/third_party/mujoco_studio_web")
 
@@ -48,6 +50,7 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
       ${CMAKE_CURRENT_SOURCE_DIR}/render
       ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
+      ${MJR_NEXUS_TEST_RENDER_DIR}
       ${PROJECT_SOURCE_DIR}/include
       ${GENERATED_HEADERS_DIR}
       ${mujoco_include_DIRS}
@@ -169,7 +172,7 @@ if(ROS_VERSION EQUAL 2)
   target_include_directories(camera_stream_sink_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
     ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/render
+    ${MJR_NEXUS_TEST_RENDER_DIR}
   )
   target_link_libraries(camera_stream_sink_test ${PROJECT_NAME} project_option)
 endif()
@@ -201,7 +204,6 @@ endfunction()
 add_render_core_unit_test(render_demand_test render/render_demand_test.cpp)
 add_render_core_unit_test(frame_boundary_test render/frame_boundary_test.cpp)
 add_render_core_unit_test(render_core_test render/render_core_test.cpp)
-add_render_core_unit_test(offscreen_host_test render/offscreen_host_test.cpp)
 if(TARGET render_core_test)
   target_include_directories(render_core_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${GENERATED_HEADERS_DIR})
 endif()

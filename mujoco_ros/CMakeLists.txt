@@ -309,10 +309,8 @@ install(FILES
 )
 
 if (ROS_VERSION EQUAL "1")
-  # mujoco_nexus installs the OffscreenHost header with the RenderCore that compiles it.
   install(DIRECTORY include/${PROJECT_NAME}/
     DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
-    PATTERN "rendering/offscreen_host.hpp" EXCLUDE
   )
 
   install(TARGETS ${PROJECT_NAME}
@@ -417,10 +415,8 @@ else()
     ament_export_dependencies(py_binding_tools pybind11_vendor)
   endif()
 
-  # mujoco_nexus installs the OffscreenHost header with the RenderCore that compiles it.
   install(DIRECTORY include/${PROJECT_NAME}
     DESTINATION include
-    PATTERN "rendering/offscreen_host.hpp" EXCLUDE
   )
 
   # Explicitly copy the generated header files

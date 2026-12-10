@@ -1,33 +1,15 @@
-# OffscreenHost still lives in mujoco_ros: the open fix/per-camera-offscreen-resolution branch edits it, so it
-# moves to this package together with the namespace rename. Until then it compiles here from the sibling tree and
-# its header is installed from this package only.
-set(_mjr_offscreen_host_dir "${PROJECT_SOURCE_DIR}/../mujoco_ros")
-if(NOT EXISTS "${_mjr_offscreen_host_dir}/src/rendering/offscreen_host.cpp"
-    OR NOT EXISTS "${_mjr_offscreen_host_dir}/include/mujoco_ros/rendering/offscreen_host.hpp")
-  message(FATAL_ERROR
-    "mujoco_ros_render_core compiles OffscreenHost from the sibling mujoco_ros source tree, which is missing at "
-    "${_mjr_offscreen_host_dir}")
-endif()
-set(_mjr_offscreen_host_include "${CMAKE_CURRENT_BINARY_DIR}/offscreen_host_include")
-configure_file(
-  "${_mjr_offscreen_host_dir}/include/mujoco_ros/rendering/offscreen_host.hpp"
-  "${_mjr_offscreen_host_include}/mujoco_ros/rendering/offscreen_host.hpp"
-  COPYONLY
-)
-
 add_library(mujoco_ros_render_core SHARED
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_demand.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/frame_boundary.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_backend.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_core.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_snapshot.cpp
-  ${_mjr_offscreen_host_dir}/src/rendering/offscreen_host.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/offscreen_host.cpp
 )
 
 target_include_directories(mujoco_ros_render_core
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
-    $<BUILD_INTERFACE:${_mjr_offscreen_host_include}>
     $<INSTALL_INTERFACE:include>
 )
 # Public headers use the GenerationId types the Middleware Core defines.
@@ -77,9 +59,6 @@ if(PROJECT_NAME STREQUAL "mujoco_nexus")
       RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
       ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     )
-    install(FILES "${_mjr_offscreen_host_include}/mujoco_ros/rendering/offscreen_host.hpp"
-      DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_ros/rendering
-    )
   else()
     install(TARGETS mujoco_ros_render_core
       EXPORT export_${PROJECT_NAME}
@@ -92,9 +71,6 @@ if(PROJECT_NAME STREQUAL "mujoco_nexus")
       LIBRARY DESTINATION lib
       RUNTIME DESTINATION lib
       ARCHIVE DESTINATION lib
-    )
-    install(FILES "${_mjr_offscreen_host_include}/mujoco_ros/rendering/offscreen_host.hpp"
-      DESTINATION include/mujoco_ros/rendering
     )
   endif()
 

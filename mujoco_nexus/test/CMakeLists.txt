@@ -60,6 +60,10 @@ add_mujoco_nexus_test(studio_host_harness_test
 )
 target_link_libraries(studio_host_harness_test mujoco_nexus_studio_test_support)
 
+add_mujoco_nexus_test(offscreen_host_test SOURCES render/offscreen_host_test.cpp)
+target_include_directories(offscreen_host_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/render)
+target_link_libraries(offscreen_host_test mujoco_ros_render_core)
+
 add_test(NAME render_backend_config_contract
   COMMAND ${CMAKE_COMMAND}
     -P ${PROJECT_SOURCE_DIR}/cmake/render_backend_config_test.cmake
