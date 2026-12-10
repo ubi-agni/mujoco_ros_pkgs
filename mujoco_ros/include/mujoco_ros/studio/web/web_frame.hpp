@@ -13,6 +13,10 @@
 
 #include <mujoco_ros/studio/web/session_table.hpp>
 
+namespace mujoco::studio {
+struct ViewerUiContext;
+}
+
 namespace mujoco_ros::studio::web {
 
 /// The live simulation state one browser state payload is built from.
@@ -52,6 +56,9 @@ struct ActiveViewState
 	mjtByte render_flags[mjNRNDFLAG];
 	mjvPerturb perturb;
 };
+
+/// Copies the visualization options, render flags and perturb `ctx` draws with. Call on the thread that owns `ctx`.
+ActiveViewState SnapshotActiveView(const mujoco::studio::ViewerUiContext &ctx);
 
 /**
  * Serializes `slot` as a browser state payload stamped with `model_crc32`. `model` is the model the browser fetched
@@ -147,6 +154,11 @@ public:
 	/// browser from the next state on. Starts a new camera generation when the host changed the camera since the last
 	/// call.
 	void SetControllerView(const mjvCamera &camera, int camera_index, bool mouse_focus, bool keyboard_focus);
+	/// The LaunchStudio thread, once per UI frame (never the physics thread): every state from now on carries `view`,
+	/// the Active viewer's visualization, until the next call.
+	void SetActiveViewState(const ActiveViewState &view);
+	/// The LaunchStudio thread: no viewer holds Active, so states carry the vacant defaults (geom group 2 hidden).
+	void ClearActiveViewState();
 	/// No holder drew a frame: the last camera and generation stay in the states (no browser jumps), but no browser has
 	/// the focus to move it. Any thread.
 	void ClearControllerView();

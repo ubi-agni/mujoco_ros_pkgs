@@ -625,6 +625,86 @@ TEST(WebFrame, PublisherStreamsTheControllersViewUntilItLeaves)
 	EXPECT_NO_THROW(publisher.ThrowIfFailed());
 }
 
+using mujoco::studio::ViewerUiContext;
+using mujoco_ros::studio::web::SnapshotActiveView;
+
+ViewerUiContext MakeContext(ViewerUiContext::Host host)
+{
+	return ViewerUiContext(host, [] { return true; }, nullptr, {});
+}
+
+// Drives captures until a payload newer than the call to `act` is on record, then parses it.
+struct ActiveFeed
+{
+	Sim sim{ kOneBody };
+	Recorder recorder;
+	WebStatePublisher publisher{ recorder.Sink() };
+	Clock::time_point now = kT0;
+
+	ActiveFeed() { publisher.OnModelLoaded(sim.model.get()); }
+	~ActiveFeed() { publisher.Stop(); }
+
+	Parsed LatestAfter(const std::function<void()> &act)
+	{
+		const std::size_t before = recorder.PayloadCount();
+		act();
+		EXPECT_TRUE(WaitFor([&] {
+			now += 20ms;
+			publisher.Capture(*sim.model, *sim.data, now);
+			return recorder.PayloadCount() > before + 1;
+		}));
+		const std::lock_guard<std::mutex> lock(recorder.mutex);
+		return Parse(recorder.payloads.back());
+	}
+};
+
+TEST(WebFrame, NativeActiveWebPayloadFollowsNativeFlags)
+{
+	ActiveFeed feed;
+	ViewerUiContext native = MakeContext(ViewerUiContext::Host::kNative);
+
+	const Parsed before = feed.LatestAfter([&] { feed.publisher.SetActiveViewState(SnapshotActiveView(native)); });
+	EXPECT_EQ(before.render.vis_options.flags[mjVIS_CONVEXHULL], native.vis_options->flags[mjVIS_CONVEXHULL]);
+
+	native.vis_options->flags[mjVIS_CONVEXHULL] = !native.vis_options->flags[mjVIS_CONVEXHULL];
+	native.render_flags[mjRND_WIREFRAME]        = !native.render_flags[mjRND_WIREFRAME];
+	const Parsed after = feed.LatestAfter([&] { feed.publisher.SetActiveViewState(SnapshotActiveView(native)); });
+	EXPECT_EQ(after.render.vis_options.flags[mjVIS_CONVEXHULL], native.vis_options->flags[mjVIS_CONVEXHULL]);
+	EXPECT_NE(after.render.vis_options.flags[mjVIS_CONVEXHULL], before.render.vis_options.flags[mjVIS_CONVEXHULL])
+	    << "the Web payload did not follow the native flag";
+	EXPECT_EQ(after.render.render_flags[mjRND_WIREFRAME], native.render_flags[mjRND_WIREFRAME]);
+}
+
+TEST(WebFrame, WebActivePayloadUsesWebContextOptions)
+{
+	ActiveFeed feed;
+	ViewerUiContext native                   = MakeContext(ViewerUiContext::Host::kNative);
+	ViewerUiContext web                      = MakeContext(ViewerUiContext::Host::kWeb);
+	web.vis_options->flags[mjVIS_CONVEXHULL] = !native.vis_options->flags[mjVIS_CONVEXHULL];
+	web.vis_options->geomgroup[3]            = !native.vis_options->geomgroup[3];
+
+	const Parsed p = feed.LatestAfter([&] { feed.publisher.SetActiveViewState(SnapshotActiveView(web)); });
+	EXPECT_EQ(p.render.vis_options.flags[mjVIS_CONVEXHULL], web.vis_options->flags[mjVIS_CONVEXHULL]);
+	EXPECT_EQ(p.render.vis_options.geomgroup[3], web.vis_options->geomgroup[3]);
+	EXPECT_NE(p.render.vis_options.flags[mjVIS_CONVEXHULL], native.vis_options->flags[mjVIS_CONVEXHULL]);
+}
+
+TEST(WebFrame, GeomGroup2OffInWebPayloadWhenActiveUsesDefaults)
+{
+	ActiveFeed feed;
+	ViewerUiContext web = MakeContext(ViewerUiContext::Host::kWeb);
+	// An Active viewer that never touched its options still hides the collision group.
+	const Parsed active = feed.LatestAfter([&] { feed.publisher.SetActiveViewState(SnapshotActiveView(web)); });
+	EXPECT_EQ(active.render.vis_options.geomgroup[2], 0);
+
+	// Flipping group 2 on in Active shows up, and vacating returns to hidden.
+	web.vis_options->geomgroup[2] = 1;
+	const Parsed shown = feed.LatestAfter([&] { feed.publisher.SetActiveViewState(SnapshotActiveView(web)); });
+	EXPECT_EQ(shown.render.vis_options.geomgroup[2], 1);
+	const Parsed vacant = feed.LatestAfter([&] { feed.publisher.ClearActiveViewState(); });
+	EXPECT_EQ(vacant.render.vis_options.geomgroup[2], 0);
+}
+
 TEST(WebFrame, ReloadPublishesNewBundleAndCrc)
 {
 	Sim one(kOneBody);
@@ -773,6 +853,22 @@ protected:
 				++views_;
 				last_view_ = { view->camera->lookat[0], view->camera_index, view->mouse_focus, view->keyboard_focus };
 			};
+			config.web_ui.active_host = [this]() -> std::optional<ViewerUiContext::Host> {
+				const int host = active_host_.load();
+				if (host < 0) {
+					return std::nullopt;
+				}
+				return host == 0 ? ViewerUiContext::Host::kNative : ViewerUiContext::Host::kWeb;
+			};
+			config.web_ui.publish_active_view = [this](const ViewerUiContext *active) {
+				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
+				const std::lock_guard<std::mutex> lock(view_mutex_);
+				++active_publishes_;
+				last_active_        = active == nullptr                              ? ActiveSeen::kVacant :
+				                      active->host == ViewerUiContext::Host::kNative ? ActiveSeen::kNative :
+				                                                                       ActiveSeen::kWeb;
+				last_active_group2_ = active != nullptr ? active->vis_options->geomgroup[2] : -1;
+			};
 			config.web_ui.window_open   = [] { return true; };
 			config.web_ui.publish_frame = [this](std::vector<Bytes> messages, std::uint64_t, std::uint64_t) {
 				foreign_thread_calls_ += std::this_thread::get_id() != launch_thread_ ? 1 : 0;
@@ -827,6 +923,24 @@ protected:
 		return last_view_;
 	}
 
+	enum class ActiveSeen
+	{
+		kNone,
+		kVacant,
+		kNative,
+		kWeb,
+	};
+	ActiveSeen LastActive()
+	{
+		const std::lock_guard<std::mutex> lock(view_mutex_);
+		return last_active_;
+	}
+
+	// -1: no Active viewer, 0: native, 1: Web.
+	std::atomic<int> active_host_{ -1 };
+	ActiveSeen last_active_ = ActiveSeen::kNone;
+	int last_active_group2_ = -2;
+	int active_publishes_   = 0;
 	std::atomic<bool> client_moves_camera_{ false };
 	std::mutex view_mutex_;
 	int views_      = 0;
@@ -921,6 +1035,33 @@ TEST_F(WebUiLoop, CameraViewIsWithdrawnWithoutAHolderFrame)
 	WaitIterations(3);
 	const int nulls = NullViews();
 	EXPECT_TRUE(WaitFor([&] { return NullViews() > nulls; })) << "the holder left but its view stayed published";
+	EXPECT_EQ(Quit(), 0);
+}
+
+// The Active viewer is resolved on the LaunchStudio thread each iteration: native or Web context, else vacant.
+TEST_F(WebUiLoop, ActiveViewIsResolvedEachFrameFromTheActiveKind)
+{
+	ASSERT_NO_FATAL_FAILURE(Launch());
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kVacant; })) << "vacant Active was not published";
+
+	active_host_ = 0;
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kNative; }));
+	{
+		const std::lock_guard<std::mutex> lock(view_mutex_);
+		EXPECT_EQ(last_active_group2_, 0) << "the native Active context hides geom group 2 by default";
+	}
+
+	// Web Active before the holder drew a frame has no context to read: vacant, never the native one.
+	active_host_ = 1;
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kVacant; }));
+	StartSession(Port());
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kWeb; }))
+	    << "the Web holder's context was not resolved";
+
+	active_host_ = -1;
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kVacant; }));
+	EXPECT_EQ(foreign_thread_calls_.load(), 0);
 	EXPECT_EQ(Quit(), 0);
 }
 

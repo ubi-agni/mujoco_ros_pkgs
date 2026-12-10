@@ -2,6 +2,7 @@
 
 #include <state_payload.h>
 #include <studio/ux/interaction.h>
+#include <studio/ux/viewer_ui_context.h>
 
 #include <algorithm>
 #include <array>
@@ -49,6 +50,15 @@ void CaptureState(const mjModel &model, const mjData &data, WebStateSlot &slot)
 	slot.opt  = model.opt;
 	slot.vis  = model.vis;
 	slot.stat = model.stat;
+}
+
+ActiveViewState SnapshotActiveView(const mujoco::studio::ViewerUiContext &ctx)
+{
+	ActiveViewState view;
+	view.vis_options = *ctx.vis_options;
+	std::copy(ctx.render_flags, ctx.render_flags + mjNRNDFLAG, view.render_flags);
+	view.perturb = *ctx.perturb;
+	return view;
 }
 
 std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32,
@@ -199,6 +209,8 @@ struct WebStatePublisher::Impl
 	// The `/ui` holder's view, read by the worker for every payload.
 	std::mutex view_mutex;
 	std::optional<ControllerView> view;
+	// The Active viewer's visualization as of the last UI frame; empty is the vacant defaults.
+	std::optional<ActiveViewState> active;
 
 	// Physics lock held.
 	PublishGate gate;
@@ -275,11 +287,14 @@ void WebStatePublisher::Impl::Serve(ModelPtr &model, std::uint64_t &serial, std:
 	// A state captured before the model change it raced with is dropped; the next capture follows soon.
 	if (model && slot.model_serial == serial) {
 		std::optional<ControllerView> controller;
+		std::optional<ActiveViewState> active_view;
 		{
 			const std::lock_guard<std::mutex> lock(view_mutex);
-			controller = view;
+			controller  = view;
+			active_view = active;
 		}
-		sink.publish_state(BuildStatePayload(*model, slot.state, crc, controller ? &*controller : nullptr));
+		sink.publish_state(BuildStatePayload(*model, slot.state, crc, controller ? &*controller : nullptr,
+		                                     active_view ? &*active_view : nullptr));
 	}
 }
 
@@ -350,6 +365,18 @@ void WebStatePublisher::ClearControllerView()
 		impl_->view->mouse_focus    = false;
 		impl_->view->keyboard_focus = false;
 	}
+}
+
+void WebStatePublisher::SetActiveViewState(const ActiveViewState &view)
+{
+	const std::lock_guard<std::mutex> lock(impl_->view_mutex);
+	impl_->active = view;
+}
+
+void WebStatePublisher::ClearActiveViewState()
+{
+	const std::lock_guard<std::mutex> lock(impl_->view_mutex);
+	impl_->active.reset();
 }
 
 void WebStatePublisher::ThrowIfFailed() const

@@ -292,6 +292,22 @@ int RunStudioServer(const StudioServerOptions &options)
 				publisher->SetControllerView(*view->camera, view->camera_index, view->mouse_focus, view->keyboard_focus);
 			}
 		};
+		// Every Web state follows the Active viewer's visualization, whichever kind holds Active.
+		config.web_ui.active_host = [&adapter]() -> std::optional<mujoco::studio::ViewerUiContext::Host> {
+			const auto kind = adapter.Viewers().ActiveKind();
+			if (!kind) {
+				return std::nullopt;
+			}
+			return *kind == ViewerKind::Web ? mujoco::studio::ViewerUiContext::Host::kWeb :
+			                                  mujoco::studio::ViewerUiContext::Host::kNative;
+		};
+		config.web_ui.publish_active_view = [&publisher](const mujoco::studio::ViewerUiContext *active) {
+			if (active == nullptr) {
+				publisher->ClearActiveViewState();
+			} else {
+				publisher->SetActiveViewState(web::SnapshotActiveView(*active));
+			}
+		};
 		config.web_ui.publish_frame = [&listener](std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
 		                                          std::uint64_t session_generation) {
 			std::size_t bytes = 0;

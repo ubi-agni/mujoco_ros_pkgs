@@ -122,6 +122,18 @@ private:
 	float own_font_scale_ = 1.0f;
 };
 
+// The context of the viewer that holds Active: the native one, the Web holder's, or null when the slot is vacant (or
+// Web holds it but no Web frame has built its context yet). Both the Web viz feed and the physics perturb source use
+// this one resolution, so they can never disagree on who is Active.
+inline ViewerUiContext *ResolveActiveContext(std::optional<ViewerUiContext::Host> active, ViewerUiContext &native,
+                                             ViewerUiContext *web)
+{
+	if (!active) {
+		return nullptr;
+	}
+	return *active == ViewerUiContext::Host::kNative ? &native : web;
+}
+
 } // namespace mujoco::studio
 
 #endif // MUJOCO_STUDIO_UX_VIEWER_UI_CONTEXT_H_

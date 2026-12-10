@@ -162,6 +162,10 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 			if (web.publish_camera && !drew) {
 				web.publish_camera(nullptr);
 			}
+			if (web.publish_active_view) {
+				const auto host = web.active_host ? web.active_host() : std::nullopt;
+				web.publish_active_view(ResolveActiveContext(host, app.native_ui_context(), web_ctx.get()));
+			}
 			if (!app.NativeUiContextsCurrent()) {
 				throw std::logic_error("LaunchStudio: the Web UI frame left another Dear ImGui context current");
 			}

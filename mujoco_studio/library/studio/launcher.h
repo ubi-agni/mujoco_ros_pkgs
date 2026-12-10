@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "studio/sim/sim_control.h"
 #include "studio/ux/mutation_guard.h"
 #include "studio/ux/viewer_role.h"
+#include "studio/ux/viewer_ui_context.h"
 
 namespace mujoco::studio {
 
@@ -77,6 +79,13 @@ struct WebUiConfig
 	// Optional. After each Web frame, the Web viewer's camera as the browser should see it. Null when no frame was
 	// drawn (no holder, or its browser has sent no input yet). The view is valid for the call only.
 	std::function<void(const WebCameraView *view)> publish_camera;
+
+	// Optional, with publish_active_view. Which kind of viewer holds Active now; nullopt when the slot is vacant.
+	std::function<std::optional<ViewerUiContext::Host>()> active_host;
+
+	// Optional. Once per loop iteration after the Web frame, on the LaunchStudio thread: the Active viewer's context
+	// (the native one, or the Web holder's), or null when vacant. Valid for the call only; it is read, never kept.
+	std::function<void(const ViewerUiContext *active)> publish_active_view;
 
 	// Optional. Asked once per loop iteration after the Web frame: the path of a model file the Web viewer uploaded,
 	// once, or empty. It loads under the Web viewer's guard like any model load, so a viewer that is no longer
