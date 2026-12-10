@@ -34,6 +34,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "srv/SetGravity.srv"
     "srv/GetGravity.srv"
     "srv/Reload.srv"
+    "srv/ReloadWorld.srv"
     "srv/SetMocapState.srv"
     "srv/GetSimInfo.srv"
     "srv/GetPluginStats.srv"
