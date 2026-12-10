@@ -1035,7 +1035,7 @@ protected:
 	}
 };
 
-// Python reads BuildValue every step regardless of rate; asserted in Task 6.
+// Python reads BuildValue every step regardless of rate (covered by the Python launch test).
 TEST_F(RateFixture, UpdateRateLimitsRosPublishCadence)
 {
 	auto *stream = NativeStream("vel_joint2");
