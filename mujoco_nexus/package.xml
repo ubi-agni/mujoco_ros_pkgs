@@ -3,7 +3,7 @@
 <package format="3">
   <name>mujoco_nexus</name>
   <version>2.2.0</version>
-  <description>Middleware-neutral MuJoCo simulation core: Simulation Middleware Core, Runtime Options and the Robot Description Converter.</description>
+  <description>Middleware-neutral MuJoCo simulation core: Simulation Middleware Core, Runtime Options, the Robot Description Converter, RenderCore and the Studio host.</description>
 
   <maintainer email="dleins@techfak.uni-bielefeld.de">David P. Leins</maintainer>
   <license>BSD 3-Clause</license>
@@ -19,6 +19,10 @@
   <depend condition="$ROS_VERSION == 1">roslib</depend>
   <depend condition="$ROS_VERSION == 2">ament_index_cpp</depend>
   <depend>tinyxml2</depend>
+  <depend>zlib</depend>
+  <depend>boost</depend>
+  <!-- Sole stager of libmujoco_studio.so into the install space. -->
+  <depend>mujoco_studio</depend>
 
   <test_depend condition="$ROS_VERSION == 1">rosunit</test_depend>
   <test_depend condition="$ROS_VERSION == 2">ament_cmake_gtest</test_depend>

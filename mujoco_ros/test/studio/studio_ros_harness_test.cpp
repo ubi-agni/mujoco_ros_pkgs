@@ -1,3 +1,4 @@
+#include <mujoco_ros/core_log.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/ros_version.hpp>
 #include <mujoco_ros/studio/studio_ros_harness.hpp>
@@ -8,12 +9,18 @@
 
 #include <gtest/gtest.h>
 #include <rclcpp/rclcpp.hpp>
+#include <rcutils/logging.h>
 
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #if MJR_ROS_VERSION == ROS_2
 
@@ -46,7 +53,105 @@ protected:
 	StudioRosHarness harness_;
 };
 
+struct RosLogLine
+{
+	std::string logger;
+	int severity;
+	std::string text;
+};
+
+std::mutex g_ros_log_mutex;
+std::vector<RosLogLine> g_ros_log_lines;
+
+void CaptureRosLog(const rcutils_log_location_t * /*location*/, int severity, const char *name,
+                   rcutils_time_point_value_t /*timestamp*/, const char *format, va_list *args)
+{
+	va_list copy;
+	va_copy(copy, *args);
+	char text[2048];
+	std::vsnprintf(text, sizeof(text), format, copy);
+	va_end(copy);
+	std::lock_guard<std::mutex> lock(g_ros_log_mutex);
+	g_ros_log_lines.push_back({ name != nullptr ? name : "", severity, text });
+}
+
+// Replaces the ROS 2 console output handler for its lifetime.
+class RosLogCapture
+{
+public:
+	RosLogCapture() : previous_(rcutils_logging_get_output_handler())
+	{
+		{
+			std::lock_guard<std::mutex> lock(g_ros_log_mutex);
+			g_ros_log_lines.clear();
+		}
+		rcutils_logging_set_output_handler(&CaptureRosLog);
+	}
+	~RosLogCapture() { rcutils_logging_set_output_handler(previous_); }
+	RosLogCapture(const RosLogCapture &)            = delete;
+	RosLogCapture &operator=(const RosLogCapture &) = delete;
+
+	bool Saw(const std::string &logger, int severity, const std::string &text) const
+	{
+		std::lock_guard<std::mutex> lock(g_ros_log_mutex);
+		for (const auto &line : g_ros_log_lines) {
+			if (line.logger == logger && line.severity == severity && line.text == text) {
+				return true;
+			}
+		}
+		return false;
+	}
+	bool SawText(const std::string &text) const
+	{
+		std::lock_guard<std::mutex> lock(g_ros_log_mutex);
+		for (const auto &line : g_ros_log_lines) {
+			if (line.text.find(text) != std::string::npos) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+private:
+	rcutils_logging_output_handler_t previous_;
+};
+
 } // namespace
+
+// Middleware Core log lines reach the ROS logger only while the ROS Simulation Server runs.
+TEST_F(StudioRosHarnessTest, CoreLogRoutesToRosLoggerWhileServing)
+{
+	harness_.Start(PendulumOptions());
+	RosLogCapture capture;
+	EXPECT_TRUE(mujoco_ros::CoreLogDebugEnabled()) << "the ROS logger level must filter Core debug lines";
+	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-while-serving");
+	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Info, "core-info-while-serving");
+	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_WARN, "core-log-while-serving"));
+	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_INFO, "core-info-while-serving"));
+
+	harness_.Shutdown();
+	EXPECT_FALSE(mujoco_ros::CoreLogDebugEnabled());
+	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-after-shutdown");
+	EXPECT_FALSE(capture.SawText("core-log-after-shutdown")) << "the ROS sink outlived the server";
+}
+
+// A second server in the same process is refused while the first runs; its exit must leave the running server's
+// Core log route in place.
+TEST_F(StudioRosHarnessTest, RefusedOverlappingServerKeepsTheCoreLogRoute)
+{
+	harness_.Start(PendulumOptions());
+	RosLogCapture capture;
+	{
+		StudioRosHarness overlapping;
+		auto options      = PendulumOptions();
+		options.node_name = "mujoco_server_overlap";
+		EXPECT_THROW(overlapping.Start(options), std::runtime_error);
+	}
+	EXPECT_TRUE(mujoco_ros::CoreLogDebugEnabled()) << "the refused server turned Core debug lines off";
+	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-after-refused-overlap");
+	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_WARN, "core-log-after-refused-overlap"))
+	    << "the refused server reset the Core log sink of the running one";
+}
 
 TEST_F(StudioRosHarnessTest, HarnessStartsPausedAndAdvertisesSetPause)
 {

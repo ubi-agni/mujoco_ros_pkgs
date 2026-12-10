@@ -526,7 +526,8 @@ TEST(RosApiService, EqConstraintsRefuseBadOrMissingAdminHashBeforeTheHost)
 
 	const auto authorized = HandleSetEqConstraints(core, { first }, backend.admin_hash);
 	EXPECT_FALSE(authorized.success);
-	EXPECT_TRUE(Contains(authorized.message, "no live model")) << "the right hash reaches the host: " << authorized.message;
+	EXPECT_TRUE(Contains(authorized.message, "no live model"))
+	    << "the right hash reaches the host: " << authorized.message;
 }
 
 TEST(RosApiService, EqConstraintsRefuseBadPolycoefLengthBeforeTheHost)

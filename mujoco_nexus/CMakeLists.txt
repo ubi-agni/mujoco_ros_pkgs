@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
-project(mujoco_nexus VERSION 2.2.0 LANGUAGES CXX)
+project(mujoco_nexus VERSION 2.2.0 LANGUAGES C CXX)
 
 if(DEFINED ENV{ROS_VERSION})
   set(ROS_VERSION $ENV{ROS_VERSION})
@@ -19,13 +19,32 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
 if(ROS_VERSION EQUAL 1)
-  find_package(catkin REQUIRED COMPONENTS roslib)
+  find_package(catkin REQUIRED COMPONENTS roslib mujoco_studio)
 else()
   find_package(ament_cmake REQUIRED)
   find_package(ament_index_cpp REQUIRED)
+  find_package(mujoco_studio REQUIRED)
 endif()
 find_package(mujoco 4.0.1 REQUIRED)
 find_package(tinyxml2 REQUIRED)
+find_package(ZLIB REQUIRED)
+# Boost.Beast (header-only) serves the web viewer.
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
+
+if(ROS_VERSION EQUAL 1)
+  if(NOT DEFINED CATKIN_DEVEL_PREFIX)
+    set(CATKIN_DEVEL_PREFIX ${CMAKE_CURRENT_BINARY_DIR})
+  endif()
+  set(GENERATED_HEADERS_DIR "${CATKIN_DEVEL_PREFIX}/include")
+  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_ros")
+else()
+  set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
+  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_ros")
+endif()
+include(ConfigureRenderBackend)
+# The sole Studio stager: MJR_STAGE_STUDIO_LIBRARY defaults ON for this package only.
+include(ConfigureStudio)
 
 set(MJR_NEXUS_WARNINGS
   -Wall
@@ -47,7 +66,7 @@ if(ROS_VERSION EQUAL 1)
   # roslib stays private: consumers never see it, so plain CMake consumers can load this config.
   catkin_package(
     INCLUDE_DIRS include
-    LIBRARIES ${PROJECT_NAME}
+    LIBRARIES ${PROJECT_NAME} mujoco_ros_render_core mujoco_nexus_studio
     DEPENDS mujoco
     CFG_EXTRAS mujoco_nexus-extras
   )
@@ -59,6 +78,8 @@ add_library(${PROJECT_NAME} SHARED
   src/middleware/plugin_host.cpp
   src/middleware/sim_time_policy.cpp
   src/core_log.cpp
+  src/plugin_control_api.cpp
+  src/studio/ros_api_service.cpp
   src/runtime_options.cpp
   src/extended_params.cpp
   src/description_text_inject.cpp
@@ -85,8 +106,55 @@ else()
   target_link_libraries(${PROJECT_NAME} PRIVATE ament_index_cpp::ament_index_cpp)
 endif()
 
+add_subdirectory(render_core)
+
+# The Studio host: RunStudioServer, the Studio adapter and control backend, the attach/detach gate and the web viewer
+# listener. The ROS API Handle* bodies need only the Core, so they live in the Core library above. Middleware flavors
+# advertise those handlers; neither library links a middleware.
+add_library(mujoco_nexus_studio SHARED
+  src/studio/attach_detach_service.cpp
+  src/studio/studio_adapter.cpp
+  src/studio/studio_control_backend.cpp
+  src/studio/initial_load.cpp
+  src/studio/description_prepare.cpp
+  src/studio/dropped_model.cpp
+  src/studio/studio_server.cpp
+  src/studio/viewer_registry.cpp
+  src/studio/web/asset_probe.cpp
+  src/studio/web/drop_store.cpp
+  src/studio/web/model_store.cpp
+  src/studio/web/session_table.cpp
+  src/studio/web/web_frame.cpp
+  src/studio/web/web_viewer_listener.cpp
+  third_party/mujoco_studio_web/state_payload.cc
+)
+target_include_directories(mujoco_nexus_studio PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+# Browser state payload codec vendored from mujoco-studio (see third_party/mujoco_studio_web/README.md).
+target_include_directories(mujoco_nexus_studio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web)
+target_link_libraries(mujoco_nexus_studio
+  PUBLIC ${PROJECT_NAME} mujoco_ros_render_core
+  PRIVATE mujoco::studio ZLIB::ZLIB Threads::Threads Boost::headers
+)
+target_compile_options(mujoco_nexus_studio PRIVATE ${MJR_NEXUS_WARNINGS})
+# studio/web/web_ui_port.h uses C++20 std::span.
+target_compile_features(mujoco_nexus_studio PRIVATE cxx_std_20)
+# Resolves the libmujoco_studio.so this package stages next to it.
+set_target_properties(mujoco_nexus_studio PROPERTIES INSTALL_RPATH "$ORIGIN")
+
+# ROS-free Studio embed harness for in-process suites; built and installed only with the tests.
+if((ROS_VERSION EQUAL 1 AND CATKIN_ENABLE_TESTING) OR (ROS_VERSION EQUAL 2 AND BUILD_TESTING))
+  add_library(mujoco_nexus_studio_test_support SHARED test_support/studio_host_harness.cpp)
+  target_link_libraries(mujoco_nexus_studio_test_support PUBLIC mujoco_nexus_studio)
+  target_compile_options(mujoco_nexus_studio_test_support PRIVATE ${MJR_NEXUS_WARNINGS})
+  set_target_properties(mujoco_nexus_studio_test_support PROPERTIES INSTALL_RPATH "$ORIGIN")
+  set(MJR_NEXUS_TEST_SUPPORT_TARGETS mujoco_nexus_studio_test_support)
+endif()
+
 if(ROS_VERSION EQUAL 1)
-  install(TARGETS ${PROJECT_NAME}
+  install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TARGETS}
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
@@ -97,7 +165,7 @@ if(ROS_VERSION EQUAL 1)
     add_subdirectory(test)
   endif()
 else()
-  install(TARGETS ${PROJECT_NAME}
+  install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TARGETS}
     EXPORT export_${PROJECT_NAME}
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
@@ -105,6 +173,7 @@ else()
   )
   install(DIRECTORY include/ DESTINATION include)
   install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
+  install(FILES cmake/FindOSMesa.cmake DESTINATION share/${PROJECT_NAME}/cmake)
 
   if(BUILD_TESTING)
     add_subdirectory(test)

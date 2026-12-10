@@ -184,7 +184,7 @@ else()
   set(GENERATED_HEADERS_INSTALL_DIR "include/${PROJECT_NAME}")
 endif()
 
-include(ConfigureRenderBackend)
+# Provides mujoco::studio for the Studio test suites; mujoco_nexus stages the library.
 include(ConfigureStudio)
 
 configure_file(
@@ -192,13 +192,6 @@ configure_file(
   ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
   @ONLY
 )
-if(NOT ROS_VERSION EQUAL 2)
-  configure_file(
-    cmake/FindOSMesa.cmake
-    ${CATKIN_DEVEL_PREFIX}/share/${PROJECT_NAME}/cmake/FindOSMesa.cmake
-    COPYONLY
-  )
-endif()
 
 if (ROS_VERSION EQUAL "1")
   # ##################################
@@ -233,7 +226,6 @@ if (ROS_VERSION EQUAL "1")
       include
     LIBRARIES
       ${PROJECT_NAME}
-      mujoco_ros_render_core
       mujoco_ros_studio
     DEPENDS
       mujoco
@@ -242,7 +234,6 @@ if (ROS_VERSION EQUAL "1")
   )
 endif()
 
-add_subdirectory(render_core)
 add_subdirectory(src)
 if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
   add_subdirectory(test_support)
@@ -318,8 +309,10 @@ install(FILES
 )
 
 if (ROS_VERSION EQUAL "1")
+  # mujoco_nexus installs the OffscreenHost header with the RenderCore that compiles it.
   install(DIRECTORY include/${PROJECT_NAME}/
     DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+    PATTERN "rendering/offscreen_host.hpp" EXCLUDE
   )
 
   install(TARGETS ${PROJECT_NAME}
@@ -340,7 +333,6 @@ if (ROS_VERSION EQUAL "1")
   )
 
   install(FILES
-    cmake/FindOSMesa.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/cmake
   )
@@ -425,14 +417,15 @@ else()
     ament_export_dependencies(py_binding_tools pybind11_vendor)
   endif()
 
+  # mujoco_nexus installs the OffscreenHost header with the RenderCore that compiles it.
   install(DIRECTORY include/${PROJECT_NAME}
     DESTINATION include
+    PATTERN "rendering/offscreen_host.hpp" EXCLUDE
   )
 
   # Explicitly copy the generated header files
   install(FILES
     ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/render_backend.hpp
     ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
     DESTINATION include/${PROJECT_NAME}
   )
@@ -459,7 +452,6 @@ else()
 
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
-    cmake/FindOSMesa.cmake
     DESTINATION share/${PROJECT_NAME}/cmake
   )
 

@@ -16,9 +16,8 @@ if(NOT EXISTS "${MUJOCO_REAL_LIB}" OR IS_SYMLINK "${MUJOCO_REAL_LIB}")
 endif()
 
 # ament symlink-install rewrites install(FILES|DIRECTORY) to the package's
-# original install prefix, ignoring `cmake --install --prefix`. The
-# render_core_standalone_installed smoke test stages into a fresh prefix, so
-# MuJoCo must be placed via install(CODE) which honors CMAKE_INSTALL_PREFIX.
+# original install prefix, ignoring `cmake --install --prefix`, so MuJoCo is
+# placed via install(CODE) which honors CMAKE_INSTALL_PREFIX.
 install(CODE
     "
     set(_mujoco_include \"${MUJOCO_DIR}/include\")

@@ -20,7 +20,7 @@ set(MJR_MUJOCO_PIN "4.0.1")
 include("${CMAKE_CURRENT_LIST_DIR}/BuildStudioLibrary.cmake")
 
 # Exactly one package copies libmujoco_studio.so into the install space; two stagers would race.
-if(PROJECT_NAME STREQUAL "mujoco_ros")
+if(PROJECT_NAME STREQUAL "mujoco_nexus")
   set(_mjr_stage_default ON)
 else()
   set(_mjr_stage_default OFF)
@@ -118,9 +118,9 @@ endif()
 
 if(MJR_STAGE_STUDIO_LIBRARY)
   set(MJR_STUDIO_WILL_STAGE ON CACHE INTERNAL "")
-  # Lands next to the libmujoco copy from InstallMujocoToWorkspace; Studio
-  # resolves its assets relative to libmujoco_studio.so. install(CODE) for
-  # the same symlink-install reason given there.
+  # Lands next to the stager's libraries, which resolve it through RUNPATH $ORIGIN; Studio resolves its assets
+  # relative to libmujoco_studio.so. install(CODE) because ament symlink-install rewrites install(FILES) to the
+  # package's original install prefix and ignores `cmake --install --prefix`.
   install(CODE
     "
     file(COPY \"${MUJOCO_STUDIO_LIBRARY}\" \"${MUJOCO_DIR}/lib/assets\"

@@ -29,3 +29,19 @@ if(NOT TARGET mujoco_nexus::mujoco_nexus)
     INTERFACE_LINK_LIBRARIES "mujoco::mujoco;tinyxml2::tinyxml2"
   )
 endif()
+if(NOT TARGET mujoco_nexus::mujoco_ros_render_core)
+  add_library(mujoco_nexus::mujoco_ros_render_core SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_ros_render_core PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_PREFIX}/lib/libmujoco_ros_render_core.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco::mujoco;mujoco_nexus::mujoco_nexus"
+  )
+endif()
+if(NOT TARGET mujoco_nexus::mujoco_nexus_studio)
+  add_library(mujoco_nexus::mujoco_nexus_studio SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_nexus_studio PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_PREFIX}/lib/libmujoco_nexus_studio.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco_nexus::mujoco_nexus;mujoco_nexus::mujoco_ros_render_core"
+  )
+endif()

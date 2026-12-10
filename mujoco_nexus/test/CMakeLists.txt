@@ -44,6 +44,42 @@ add_mujoco_nexus_test(middleware_core_test SOURCES middleware/middleware_core_te
 add_mujoco_nexus_test(model_edit_batch_test SOURCES middleware/model_edit_batch_test.cpp)
 add_mujoco_nexus_test(sim_time_policy_test SOURCES middleware/sim_time_policy_test.cpp)
 
+# The ROS API Handle* bodies and the attach/detach gate run without a middleware.
+add_mujoco_nexus_test(ros_api_service_test SOURCES studio/ros_api_service_test.cpp)
+add_mujoco_nexus_test(attach_detach_service_test SOURCES studio/attach_detach_service_test.cpp)
+target_link_libraries(attach_detach_service_test mujoco_nexus_studio)
+
+# The same Handle* bodies against a live Studio host, embedded without a middleware. Needs an X display.
+set(MJR_NEXUS_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+file(MAKE_DIRECTORY "${MJR_NEXUS_STUDIO_TEST_HOME}")
+add_mujoco_nexus_test(studio_host_harness_test
+  SOURCES studio/studio_host_harness_test.cpp
+  DEFINITIONS
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/default_world.xml"
+    TEST_STUDIO_HOME="${MJR_NEXUS_STUDIO_TEST_HOME}"
+)
+target_link_libraries(studio_host_harness_test mujoco_nexus_studio_test_support)
+
+add_test(NAME render_backend_config_contract
+  COMMAND ${CMAKE_COMMAND}
+    -P ${PROJECT_SOURCE_DIR}/cmake/render_backend_config_test.cmake
+)
+set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
+
+if(ROS_VERSION EQUAL 2)
+  add_test(NAME render_core_standalone_installed
+    COMMAND ${CMAKE_COMMAND}
+      -DBUILD_DIR=${CMAKE_BINARY_DIR}
+      -DSTANDALONE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone
+      -DSTANDALONE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_core_standalone_build
+      -DINSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
+      -DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}
+      "-DMUJOCO_NEXUS_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone/run_installed_smoke.cmake
+  )
+  set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE)
+endif()
+
 if(ROS_VERSION EQUAL 2)
   add_test(NAME installed_consumer_mujoco_fallback
     COMMAND ${CMAKE_COMMAND}

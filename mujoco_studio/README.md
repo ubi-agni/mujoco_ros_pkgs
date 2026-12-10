@@ -189,20 +189,21 @@ the build:
 directory, in the source tree and in the install space alike. A consumer that
 needs another tree sets `-DMJR_STUDIO_SOURCE_DIR=<dir>`.
 
-`mujoco_ros` builds its Studio host library `mujoco_ros_studio` and is the only
-package that stages `libmujoco_studio.so` into its install space
-(`MJR_STAGE_STUDIO_LIBRARY`). The `mujoco_sim` package builds the plain
+`mujoco_nexus` builds the Studio host library `mujoco_nexus_studio` and is the
+only package that stages `libmujoco_studio.so` into its install space
+(`MJR_STAGE_STUDIO_LIBRARY`). `mujoco_ros` adds the ROS flavor
+`mujoco_ros_studio` on top of it. The `mujoco_sim` package builds the plain
 `mujoco_server` against it when configured with `-DBUILD_MIDDLEWARE_FREE=ON`.
 Build the packages that include `ConfigureStudio` one after another, not in
 parallel, so two configures never rebuild the same `MUJOCO_DIR` at once.
 
 ## ROS-free use
 
-In a ROS workspace only `mujoco_ros` stages `libmujoco_studio.so`. The plain
+In a ROS workspace only `mujoco_nexus` stages `libmujoco_studio.so`. The plain
 `mujoco_server` (`mujoco_sim` with `-DBUILD_MIDDLEWARE_FREE=ON`) belongs in a
 separate workspace; do not enable it in the same overlay as a ROS
-`mujoco_ros` build. It still finds package `mujoco_ros` for code, so a pure
-ROS-free install root is not available yet.
+`mujoco_ros` build. It links `mujoco_nexus` but still depends on package
+`mujoco_ros`, so a pure ROS-free install root is not available yet.
 
 ## Using the port
 

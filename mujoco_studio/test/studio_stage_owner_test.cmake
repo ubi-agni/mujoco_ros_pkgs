@@ -1,5 +1,5 @@
 # Only the package with MJR_STAGE_STUDIO_LIBRARY=ON stages libmujoco_studio.so; the default is ON
-# for mujoco_ros and OFF for every other project.
+# for mujoco_nexus and OFF for every other project.
 # usage: cmake -DOUT_DIR=<scratch dir> -P studio_stage_owner_test.cmake
 if(NOT OUT_DIR)
   message(FATAL_ERROR "OUT_DIR is required")
@@ -42,7 +42,8 @@ include(ConfigureStudio)
   endif()
 endfunction()
 
-run_case(owner_default mujoco_ros ON)
+run_case(owner_default mujoco_nexus ON)
+run_case(ros_default mujoco_ros OFF)
 run_case(consumer_default mujoco_sim OFF)
-run_case(owner_off mujoco_ros OFF -DMJR_STAGE_STUDIO_LIBRARY=OFF)
+run_case(owner_off mujoco_nexus OFF -DMJR_STAGE_STUDIO_LIBRARY=OFF)
 run_case(consumer_on mujoco_sim ON -DMJR_STAGE_STUDIO_LIBRARY=ON)

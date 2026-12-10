@@ -1,7 +1,7 @@
-# mujoco_nexus::mujoco_nexus carries the Middleware Core for every flavor, so it must not link a ROS middleware.
+# Every mujoco_nexus library serves every flavor, so none may link a ROS middleware.
 
 if(NOT DEFINED NEXUS_LIBRARY OR "${NEXUS_LIBRARY}" STREQUAL "")
-  message(FATAL_ERROR "mujoco_nexus::mujoco_nexus is not available to mujoco_ros (find_package(mujoco_nexus) missing)")
+  message(FATAL_ERROR "the mujoco_nexus target is not available to mujoco_ros (find_package(mujoco_nexus) missing)")
 endif()
 if(NOT EXISTS "${NEXUS_LIBRARY}")
   message(FATAL_ERROR "mujoco_nexus library does not exist: ${NEXUS_LIBRARY}")
@@ -10,7 +10,7 @@ endif()
 set(_forbidden_links "rclcpp|roscpp|pluginlib|class_loader|rmw|(^|[/:])(lib)?rcl([:_.]|$)")
 foreach(_link IN LISTS NEXUS_INTERFACE_LINKS)
   if(_link MATCHES "${_forbidden_links}")
-    message(FATAL_ERROR "mujoco_nexus::mujoco_nexus INTERFACE_LINK_LIBRARIES names a ROS middleware: ${_link}")
+    message(FATAL_ERROR "${NEXUS_LIBRARY} INTERFACE_LINK_LIBRARIES names a ROS middleware: ${_link}")
   endif()
 endforeach()
 

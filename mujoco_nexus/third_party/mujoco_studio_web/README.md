@@ -11,7 +11,7 @@ Browser state payload codec shared with the stock web client
   repository `clang-format` style (the commit hook reformats all C++ files).
   Code and wire format are unchanged from upstream.
 
-Used by the web viewer listener (`mujoco_ros/src/studio/web/`), which serves
+Used by the web viewer listener (`mujoco_nexus/src/studio/web/`), which serves
 the browser client of the same version. The listener checks at startup that
 the host MuJoCo library is 4.0.1.
 

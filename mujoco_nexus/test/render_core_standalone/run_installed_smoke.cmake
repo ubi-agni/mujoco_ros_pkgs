@@ -8,7 +8,7 @@ if(EXPECTED_MUJOCO_DIR STREQUAL "")
   message(FATAL_ERROR "standalone smoke requires the configured MuJoCo root")
 endif()
 
-# RenderCore headers use mujoco_nexus types; the staged prefix holds only this package.
+# RenderCore headers use mujoco_nexus types; the consumer finds them through the package's real install space.
 if(NOT DEFINED MUJOCO_NEXUS_DIR OR NOT EXISTS "${MUJOCO_NEXUS_DIR}")
   message(FATAL_ERROR "standalone smoke requires the mujoco_nexus CMake config directory")
 endif()
@@ -47,8 +47,8 @@ set(_render_core_config
 )
 # ament symlink-install rewrites install(FILES|TARGETS|DIRECTORY) to the
 # package's original install space and ignores `cmake --install --prefix`.
-# MuJoCo is staged via install(CODE) (honors --prefix); overlay the rest from
-# the real package install so the consumer still sees one self-contained prefix.
+# The Studio library is staged via install(CODE) (honors --prefix); overlay the
+# rest from the real package install so the consumer sees one self-contained prefix.
 if(NOT EXISTS "${_render_core_config}")
   if(NOT EXISTS "${INSTALL_PREFIX}/lib/cmake/mujoco_ros_render_core/mujoco_ros_render_coreConfig.cmake")
     message(FATAL_ERROR
@@ -62,7 +62,6 @@ if(NOT EXISTS "${_render_core_config}")
   message(FATAL_ERROR "installed RenderCore config missing after install: ${_render_core_config}")
 endif()
 foreach(_header IN ITEMS
-    "${_staged_install_prefix}/include/mujoco/mujoco.h"
     "${_staged_install_prefix}/include/mujoco_ros/rendering/frame_boundary.hpp"
     "${_staged_install_prefix}/include/mujoco_ros/rendering/render_core.hpp"
 )
@@ -77,7 +76,7 @@ if(NOT EXISTS "${EXPECTED_MUJOCO_DIR}/lib/libmujoco.so.4.0.1")
 endif()
 
 get_filename_component(_mujoco_module_dir
-  "${STANDALONE_SOURCE_DIR}/../../../cmake" ABSOLUTE
+  "${STANDALONE_SOURCE_DIR}/../../cmake" ABSOLUTE
 )
 get_filename_component(_expected_mujoco_library
   "${EXPECTED_MUJOCO_DIR}/lib/libmujoco.so.4.0.1" REALPATH

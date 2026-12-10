@@ -3,15 +3,20 @@ set(_fixture_binary_root "${_repo_root}/build/render_backend_config_test")
 file(MAKE_DIRECTORY "${_fixture_binary_root}")
 
 set(_active_cmake_files
-  "${_repo_root}/mujoco_ros/cmake/ConfigureRenderBackend.cmake"
+  "${_repo_root}/mujoco_nexus/cmake/ConfigureRenderBackend.cmake"
+  "${_repo_root}/mujoco_nexus/CMakeLists.txt"
+  "${_repo_root}/mujoco_nexus/test/CMakeLists.txt"
+  "${_repo_root}/mujoco_nexus/render_core/CMakeLists.txt"
+  "${_repo_root}/mujoco_nexus/cmake/mujoco_nexus-extras.cmake.in"
+  "${_repo_root}/mujoco_nexus/cmake/mujoco_nexus-extras.installspace.in"
+  "${_repo_root}/mujoco_nexus/cmake/mujoco_nexus-extras.develspace.in"
+  "${_repo_root}/mujoco_nexus/render_core/mujoco_ros_render_coreConfig.cmake.in"
+  "${_repo_root}/mujoco_nexus/test/render_core_standalone/run_installed_smoke.cmake"
   "${_repo_root}/mujoco_ros/src/CMakeLists.txt"
   "${_repo_root}/mujoco_ros/test/CMakeLists.txt"
-  "${_repo_root}/mujoco_ros/render_core/CMakeLists.txt"
   "${_repo_root}/mujoco_ros/cmake/mujoco_ros-extras.cmake"
   "${_repo_root}/mujoco_ros/cmake/mujoco_ros-extras.installspace.in"
   "${_repo_root}/mujoco_ros/cmake/mujoco_ros-extras.develspace.in"
-  "${_repo_root}/mujoco_ros/render_core/mujoco_ros_render_coreConfig.cmake.in"
-  "${_repo_root}/mujoco_ros/test/render/render_core_standalone/run_installed_smoke.cmake"
 )
 foreach(_active_file IN LISTS _active_cmake_files)
   if(NOT EXISTS "${_active_file}")
@@ -214,7 +219,7 @@ function(_configure_case NAME)
 endfunction()
 
 function(_assert_header_macros CASE_NAME BINARY_DIR EXPECTED_VISIBLE EXPECTED_OFFSCREEN)
-  set(_header_path "${BINARY_DIR}/generated/render_backend_config_test/render_backend.hpp")
+  set(_header_path "${BINARY_DIR}/generated/mujoco_ros/render_backend.hpp")
   if(NOT EXISTS "${_header_path}")
     message(FATAL_ERROR
       "Case '${CASE_NAME}' did not generate render_backend.hpp at '${_header_path}'.")

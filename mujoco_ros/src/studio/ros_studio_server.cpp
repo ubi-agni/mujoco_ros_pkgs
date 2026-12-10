@@ -1,5 +1,6 @@
 #include <mujoco_ros/studio/ros_studio_server.hpp>
 
+#include <mujoco_ros/core_log.hpp>
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/logging.hpp>
 #include <mujoco_ros/middleware/middleware_core.hpp>
@@ -173,6 +174,49 @@ bool PublishesCameras(const ServerParams &params)
 {
 	return params.render_offscreen && !params.no_render;
 }
+
+// Middleware Core and Robot Description Converter lines go to the ROS logger while a server runs, so the ROS
+// logger level filters them; after the last one they return to the stderr default. The route is process-global and
+// a refused overlapping server also holds it for its short life, so it is counted rather than owned.
+std::mutex core_log_route_mutex;
+int core_log_route_users = 0;
+
+class CoreLogToRos
+{
+public:
+	CoreLogToRos()
+	{
+		const std::lock_guard<std::mutex> lock(core_log_route_mutex);
+		if (core_log_route_users++ > 0) {
+			return;
+		}
+		SetCoreLogSink([](CoreLogLevel level, const std::string &message) {
+			switch (level) {
+				case CoreLogLevel::Debug:
+					MJR_DEBUG("%s", message.c_str());
+					break;
+				case CoreLogLevel::Info:
+					MJR_INFO("%s", message.c_str());
+					break;
+				case CoreLogLevel::Warn:
+					MJR_WARN("%s", message.c_str());
+					break;
+			}
+		});
+		SetCoreLogDebugEnabled(true);
+	}
+	~CoreLogToRos()
+	{
+		const std::lock_guard<std::mutex> lock(core_log_route_mutex);
+		if (--core_log_route_users > 0) {
+			return;
+		}
+		SetCoreLogDebugEnabled(false);
+		SetCoreLogSink({});
+	}
+	CoreLogToRos(const CoreLogToRos &)            = delete;
+	CoreLogToRos &operator=(const CoreLogToRos &) = delete;
+};
 
 #if MJR_ROS_VERSION == ROS_1
 namespace flavor = mujoco_ros::ros_one;
@@ -973,6 +1017,7 @@ StudioServerOptions ReadStudioServerOptions(const ros::NodeHandle &nh, const std
 
 int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const RosStudioEmbedding *embedding)
 {
+	const CoreLogToRos core_log;
 	const ServerParams params = ReadParams(nh);
 	RejectUnsupported(params);
 	ros_one::RosConfigSource config(nh);
@@ -1278,6 +1323,7 @@ StudioServerOptions ReadStudioServerOptions(const rclcpp::Node &node, const std:
 int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_ptr<rclcpp::Executor> &executor,
                        const std::string &admin_hash, const RosStudioEmbedding *embedding)
 {
+	const CoreLogToRos core_log;
 	const ServerParams params = ReadParams(*node);
 	RejectUnsupported(params);
 	ros_two::RosConfigSource config(*node);
