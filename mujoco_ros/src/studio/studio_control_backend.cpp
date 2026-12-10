@@ -294,6 +294,7 @@ void StudioControlBackend::Close()
 		attaches.push_back(std::move(in_flight_attach_));
 		pending_attaches_.clear();
 		in_flight_attach_.reset();
+		in_flight_attach_plugin_failures_.clear();
 	}
 	for (auto &attach : attaches) {
 		if (attach) {
@@ -854,16 +855,37 @@ void StudioControlBackend::FinishModelSwap(const char *error)
 	}
 
 	std::shared_ptr<AttachRequest> attach;
+	std::string plugin_failures;
 	{
 		std::lock_guard<std::mutex> lock(attach_mutex_);
 		attach = std::move(in_flight_attach_);
 		in_flight_attach_.reset();
+		plugin_failures = std::move(in_flight_attach_plugin_failures_);
+		in_flight_attach_plugin_failures_.clear();
 	}
 	if (attach) {
 		// Released here, on the physics thread: the caller must never be the last to hold a spec Studio compiled from.
 		attach->child.reset();
-		attach->outcome.set_value(error != nullptr ? std::string(error) : std::string());
+		if (error != nullptr) {
+			attach->outcome.set_value(std::string(error));
+		} else if (!plugin_failures.empty()) {
+			attach->outcome.set_value(std::move(plugin_failures));
+		} else {
+			attach->outcome.set_value(std::string());
+		}
 	}
+}
+
+bool StudioControlBackend::HasInFlightAttach()
+{
+	std::lock_guard<std::mutex> lock(attach_mutex_);
+	return in_flight_attach_ != nullptr;
+}
+
+void StudioControlBackend::RecordInFlightAttachPluginFailures(std::string message)
+{
+	std::lock_guard<std::mutex> lock(attach_mutex_);
+	in_flight_attach_plugin_failures_ = std::move(message);
 }
 
 void StudioControlBackend::ControlRequestShutdown()
@@ -1092,10 +1114,12 @@ void StudioControlBackend::RunAttach(const std::shared_ptr<AttachRequest> &reque
 	}
 	const std::string error = outcome.get();
 	if (!error.empty()) {
-		throw std::runtime_error(std::string(request->detach ? "Detach" :
-		                                     request->edit   ? "Spec edit" :
-		                                                       "Attach") +
-		                         " refused, prior model kept: " + error);
+		const char *op = request->detach ? "Detach" : request->edit ? "Spec edit" : "Attach";
+		// Plugin Load failures after a successful swap keep the installed model; compile/stage refusals keep prior.
+		if (error.rfind("plugin load failed after model swap", 0) == 0) {
+			throw std::runtime_error(std::string(op) + ": " + error);
+		}
+		throw std::runtime_error(std::string(op) + " refused, prior model kept: " + error);
 	}
 }
 

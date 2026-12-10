@@ -48,14 +48,14 @@ The Studio host can add a body tree to the running model and remove one, keeping
 ``detach_body`` (``mujoco_ros_msgs/DetachBody``)
   Deletes the body named ``body_name`` and its whole subtree. Any body can be detached, including bodies of the original robot. Removing part of the robot can leave joints, actuators, sensors, or controllers that expect it in a state nobody checked, so detach robot bodies only when you know what depends on them.
 
-Both services report failure through ``success`` and ``status_message``. A refused or failed request leaves the running model unchanged.
+Both services report failure through ``success`` and ``status_message``.
 They need the matching ``admin_hash`` in eval mode, like the other mutating calls.
 
 When the new model has a different size, the state is carried over by name: joints and actuators that survive keep their ``qpos``, ``qvel``, ``ctrl`` and ``act`` values, matched by joint or actuator name (an unnamed joint is matched by its body's name plus its position among that body's joints; a joint on an unnamed body refuses the request). Simulation time is kept. New degrees of freedom start at their model defaults. If the carry-over cannot be mapped, the request fails and the prior model stays live.
 
-Attached content is objects only: bodies, geoms, joints, actuators, sensors and the like. Plugins and plugin configuration in the child are not loaded.
+Attached content is objects only: bodies, geoms, joints, actuators, sensors and the like. Plugins and plugin configuration in the child are not loaded. A successful Attach or Detach still restarts every loaded plugin: ``controller_manager`` instances come back empty (no controllers loaded), so controllers must be respawned and effort joints stay unpowered until they are. A plugin ``Load`` failure after the model is already installed returns ``success=false`` and names the failed plugins in ``status_message``; the installed model is kept (no rollback). Other refusals (bad parent, compile failure, carry-over refusal) leave the running model unchanged.
 
-The Python ``MujocoEnv`` offers the same operations (see :doc:`/python_bindings/python_bindings`) and also accepts an in-process ``mjSpec``. One difference: Python raises ``RuntimeError`` for a refused or failed request, including a missing admin hash, whereas ``pause`` returns ``False`` when refused.
+The Python ``MujocoEnv`` offers the same operations (see :doc:`/python_bindings/python_bindings`) and also accepts an in-process ``mjSpec``. One difference: Python raises ``RuntimeError`` for a refused or failed request, including a missing admin hash and a post-swap plugin ``Load`` failure, whereas ``pause`` returns ``False`` when refused.
 
 State and Property Services
 ---------------------------

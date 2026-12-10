@@ -586,7 +586,9 @@ class MujocoEnv:
     def attach_from_string(self, mjcf, parent_name, admin_hash=""):
         """Attaches an MJCF string under a body or frame (or "world") and returns the attached root body name.
 
-        Refusals and failures raise RuntimeError and leave the running model unchanged."""
+        Compile/stage refusals raise RuntimeError and leave the running model unchanged. A plugin Load failure
+        after the model swap also raises, but the installed model stays (every Attach restarts all plugins).
+        """
         return self._env.attach_from_string(mjcf, parent_name, admin_hash)
 
     def attach_from_path(self, path, parent_name, admin_hash=""):
@@ -598,7 +600,8 @@ class MujocoEnv:
         return self._env.attach_from_spec(spec, parent_name, admin_hash)
 
     def detach_body(self, body_name, admin_hash=""):
-        """Removes a body and its subtree. Raises RuntimeError and keeps the model when the body is unknown."""
+        """Removes a body and its subtree. Raises RuntimeError when the body is unknown (prior model kept) or when
+        a plugin Load fails after the detach swap (installed model stays; all plugins restart)."""
         self._env.detach_body(body_name, admin_hash)
 
     def reset(self, admin_hash=""):

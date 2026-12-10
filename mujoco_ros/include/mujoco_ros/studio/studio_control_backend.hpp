@@ -96,8 +96,15 @@ public:
 	/// the parent or body is unknown, a name collides, or MuJoCo rejects the change.
 	mjSpec *StageSpecChange(mjSpec *live_spec, std::vector<std::string> &removed_bodies);
 	/// Physics lock held: Studio decided the swap taken last (world swap or Attach); `error` is nullptr when the model
-	/// is installed, otherwise why the prior model was kept. Wakes the caller waiting for it.
+	/// is installed, otherwise why the prior model was kept. Wakes the caller waiting for it. When an Attach/Detach
+	/// swap installed but plugin rebind recorded failures via RecordInFlightAttachPluginFailures, the Attach outcome
+	/// still fails (model stays installed; no rollback).
 	void FinishModelSwap(const char *error);
+	/// Physics lock held: true while TakeAttachRequest has claimed a request that FinishModelSwap has not finished.
+	bool HasInFlightAttach();
+	/// Physics lock held: stash plugin Load failures from post_editor_compile for the in-flight Attach/Detach.
+	/// FinishModelSwap consumes them into the Attach outcome when Studio's swap error is null.
+	void RecordInFlightAttachPluginFailures(std::string message);
 
 	// --- Embedding process side (StudioServerHandle) ---
 	/// Off-thread: Studio speed as a multiple of real time (above 1 runs faster than real time, 0 is unbound).
@@ -248,6 +255,8 @@ private:
 	std::mutex attach_mutex_;
 	std::deque<std::shared_ptr<AttachRequest>> pending_attaches_;
 	std::shared_ptr<AttachRequest> in_flight_attach_;
+	// Physics-thread only between PostCompile and FinishModelSwap for an in-flight Attach/Detach.
+	std::string in_flight_attach_plugin_failures_;
 
 	/// Studio finished the load Core queued (physics lock held, called from Studio's load request); `error` is empty
 	/// when the model is installed. Studio installs a model either way, which still has to be bound before the load

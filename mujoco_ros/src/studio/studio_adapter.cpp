@@ -361,6 +361,14 @@ void StudioAdapter::PostCompile(SpecEditorPlugin * /*self*/, const mjSpec * /*sp
 		adapter.backend_.ControlLogError("Plugin '" + failure.name + "' of type '" + failure.type +
 		                                 "' failed: " + failure.error);
 	}
+	// post_editor_compile runs before model_swap_done; stash failures so FinishModelSwap can fail Attach/Detach.
+	if (!result.plugins.failures.empty() && adapter.backend_.HasInFlightAttach()) {
+		std::string message = "plugin load failed after model swap:";
+		for (const auto &failure : result.plugins.failures) {
+			message += " '" + failure.name + "' (" + failure.type + "): " + failure.error + ";";
+		}
+		adapter.backend_.RecordInFlightAttachPluginFailures(std::move(message));
+	}
 	if (result.options_error) {
 		adapter.backend_.ControlLogError("Runtime Options rejected after recompile: " + result.options_error->message);
 	}

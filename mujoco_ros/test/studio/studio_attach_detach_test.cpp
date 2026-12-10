@@ -75,6 +75,7 @@ constexpr char kPendulumXml[] = R"(<mujoco><worldbody>
 const fs::path kCubeDir = fs::path(TEST_RESOURCES_DIR) / "attach_cube";
 
 std::atomic<int> plugin_loads{ 0 };
+std::atomic<bool> plugin_load_fail{ false };
 
 struct NoConfig final : mujoco_ros::middleware::IConfigSource
 {
@@ -95,9 +96,13 @@ class LoadCountingPlugin : public mujoco_ros::IPluginAdapter
 public:
 	const std::string &Name() const override { return name_; }
 	const std::string &Type() const override { return name_; }
-	bool Load(const mjModel *, mjData *, std::string &) override
+	bool Load(const mjModel *, mjData *, std::string &error) override
 	{
 		++plugin_loads;
+		if (plugin_load_fail.load()) {
+			error = "forced load failure";
+			return false;
+		}
 		return true;
 	}
 	void Passive(const mjModel *, mjData *) override {}
@@ -127,6 +132,7 @@ class StudioAttach : public ::testing::Test
 protected:
 	void SetUp() override
 	{
+		plugin_load_fail.store(false);
 		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
 		static int counter = 0;
 		dir_ =
@@ -638,6 +644,27 @@ TEST_F(StudioAttach, AttachDoesNotLoadNewPlugins)
 	EXPECT_EQ(plugin_loads.load() - loads_before, static_cast<int>(names_before.size()))
 	    << "the startup set rebinds once, DoUpdate does not rebind again";
 	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
+}
+
+// Compile+swap can succeed while the attach-triggered plugin rebind fails Load. That must surface as Attach
+// failure (not success); the installed model stays (no rollback).
+TEST_F(StudioAttach, AttachReportsPluginLoadFailureAfterSwap)
+{
+	plugin_load_fail.store(true);
+	std::string message;
+	try {
+		Attach(kSphereXml, "world");
+		FAIL() << "Attach must report plugin Load failure";
+	} catch (const std::runtime_error &e) {
+		message = e.what();
+	}
+	plugin_load_fail.store(false);
+
+	EXPECT_NE(message.find("plugin load failed after model swap"), std::string::npos) << message;
+	EXPECT_NE(message.find("studio_attach_detach_test.load_counter"), std::string::npos) << message;
+	EXPECT_NE(message.find("forced load failure"), std::string::npos) << message;
+	EXPECT_EQ(message.find("prior model kept"), std::string::npos) << message;
+	EXPECT_GE(Id(mjOBJ_BODY, "sphere"), 0) << "swap stays when plugin Load fails";
 }
 
 TEST_F(StudioAttach, AttachReappliesLastRuntimeOptions)
