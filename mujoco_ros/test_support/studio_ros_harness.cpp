@@ -2,6 +2,7 @@
 
 #if MJR_ROS_VERSION == ROS_2
 
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/studio/ros_studio_server.hpp>
 
 #include <rclcpp/rclcpp.hpp>
@@ -29,6 +30,8 @@ struct StudioRosHarness::Impl
 	std::exception_ptr error;
 	std::atomic<bool> quit{ false };
 	std::atomic<bool> ready{ false };
+	/// Set by on_ready; the harness is only `ready` once the first plugin rebind has also run.
+	std::atomic<bool> app_ready{ false };
 	StudioServerHandle *handle = nullptr;
 	SensorHub *sensors         = nullptr;
 	RosStudioEmbedding embedding;
@@ -53,6 +56,7 @@ struct StudioRosHarness::Impl
 			spin_thread.join();
 		}
 		ready.store(false);
+		app_ready.store(false);
 		handle  = nullptr;
 		sensors = nullptr;
 		return ended;
@@ -90,6 +94,7 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 	impl.executor  = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
 	impl.quit      = false;
 	impl.ready     = false;
+	impl.app_ready = false;
 	impl.finished  = false;
 	impl.error     = nullptr;
 	impl.embedding = {};
@@ -100,7 +105,7 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 	impl.embedding.on_ready       = [&impl](StudioServerHandle &handle, SensorHub &sensors) {
       impl.handle  = &handle;
       impl.sensors = &sensors;
-      impl.ready.store(true);
+      impl.app_ready.store(true);
 	};
 	// Studio's main thread is the one that calls RunRosStudioServer, so it gets its own thread.
 	impl.server_thread = std::thread([&impl, admin_hash = options.admin_hash] {
@@ -110,18 +115,41 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 			impl.error = std::current_exception();
 		}
 		impl.ready.store(false);
+		impl.app_ready.store(false);
 		impl.finished.store(true);
 	});
 
 	const auto deadline = std::chrono::steady_clock::now() + options.start_timeout;
-	while (!impl.ready.load() && !impl.finished.load() && std::chrono::steady_clock::now() < deadline) {
+	// Plugins bind on the first DoUpdate after on_ready (rebind_pending_), so app readiness alone races plugin load.
+	// plugin_generation() bumps when the rebind *starts*, so it only says a rebind began. The Plugin Host reports an
+	// active Model Generation once LoadGeneration finished (also for zero plugins or failed plugins).
+	auto plugins_bound = [&impl] {
+		if (!impl.app_ready.load() || impl.handle == nullptr) {
+			return false;
+		}
+		auto &core = impl.handle->core();
+		if (core.plugin_generation().value() == 0) {
+			return false;
+		}
+		try {
+			(void)core.ActivePluginModelGeneration();
+			return true;
+		} catch (const std::runtime_error &) {
+			return false; // LoadGeneration still running
+		}
+	};
+	while (!plugins_bound() && !impl.finished.load() && std::chrono::steady_clock::now() < deadline) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	}
-	if (impl.ready.load()) {
+	if (!impl.finished.load() && plugins_bound()) {
+		impl.ready.store(true);
 		return;
 	}
 
-	std::string failure = "the server was not ready within the start timeout";
+	std::string failure =
+	    impl.app_ready.load() ?
+	        "the server was ready but the first plugin rebind did not finish within the start timeout" :
+	        "the server was not ready within the start timeout";
 	if (impl.finished.load()) {
 		impl.server_thread.join();
 		failure = "the server ended with exit code " + std::to_string(impl.exit_code) + " before it was ready";

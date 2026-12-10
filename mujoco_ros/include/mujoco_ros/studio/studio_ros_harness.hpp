@@ -44,8 +44,11 @@ public:
 	StudioRosHarness(const StudioRosHarness &)            = delete;
 	StudioRosHarness &operator=(const StudioRosHarness &) = delete;
 
-	/// Blocks until the server reports ready. Throws std::runtime_error when the server ends first (failed load,
-	/// unsupported parameter) or does not become ready in time; the harness is then not ready and holds no thread.
+	/// Blocks until the Studio app is ready and the first plugin rebind has completed: plugin_generation() > 0 and the
+	/// Plugin Host has an active generation (a model with zero plugins still qualifies). On return SensorHub and
+	/// ReadyPluginCount() are safe to read; `ready()` means the same. Throws std::runtime_error when the server ends
+	/// first (failed load, unsupported parameter) or is not ready in time; the harness is then not ready and holds no
+	/// thread.
 	void Start(StudioRosHarnessOptions options);
 	/// Quits the server and joins its threads. A no-op when not running.
 	void Shutdown();

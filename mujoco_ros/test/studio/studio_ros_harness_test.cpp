@@ -100,7 +100,7 @@ TEST_F(StudioRosHarnessTest, HarnessClientCallsSetPauseOnServerNamespace)
 
 TEST_F(StudioRosHarnessTest, HarnessStartPausedWinsOverUnpauseOverride)
 {
-	auto options = PendulumOptions();
+	auto options         = PendulumOptions();
 	options.start_paused = true;
 	options.param_overrides.emplace_back("unpause", rclcpp::ParameterValue(true));
 	harness_.Start(options);
@@ -132,6 +132,13 @@ TEST_F(StudioRosHarnessTest, HarnessFailedLoadNeverReportsReady)
 	EXPECT_FALSE(harness_.ready());
 }
 
+TEST_F(StudioRosHarnessTest, StartReturnsOnlyAfterFirstPluginRebind)
+{
+	// Zero plugins still bump the generation, so Start must not return before the first rebind either way.
+	harness_.Start(PendulumOptions());
+	EXPECT_GT(harness_.handle().core().plugin_generation().value(), 0u);
+}
+
 TEST_F(StudioRosHarnessTest, HarnessPluginParamOverrideLoadsPlugin)
 {
 	auto options = PendulumOptions();
@@ -141,6 +148,7 @@ TEST_F(StudioRosHarnessTest, HarnessPluginParamOverrideLoadsPlugin)
 	                                     rclcpp::ParameterValue(std::string("mujoco_ros/TestPlugin")));
 	harness_.Start(options);
 	EXPECT_EQ(harness_.handle().core().ReadyPluginCount(), 1u);
+	EXPECT_GT(harness_.handle().core().plugin_generation().value(), 0u);
 	// The sensor hub is the one of the running server.
 	EXPECT_NO_THROW(harness_.sensors());
 }
