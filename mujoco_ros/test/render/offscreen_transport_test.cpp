@@ -10,7 +10,6 @@
 #include <vector>
 
 #include <mujoco_ros/generation.hpp>
-#include <mujoco_ros/offscreen_transport.hpp>
 #include <mujoco_ros/rendering/bounded_publication_queue.hpp>
 #include <mujoco_ros/rendering/frame_boundary.hpp>
 #include <mujoco_ros/rendering/frame_capacity.hpp>
@@ -18,43 +17,10 @@
 namespace mujoco_ros {
 namespace {
 
-void ExpectHistoryDepthRejection(const std::function<void()> &action)
-{
-	try {
-		action();
-		FAIL() << "expected Python history-depth rejection";
-	} catch (const std::runtime_error &error) {
-		const std::string message = error.what();
-		EXPECT_NE(message.find("history depth"), std::string::npos);
-		EXPECT_NE(message.find("exceeds supported cap"), std::string::npos);
-		EXPECT_EQ(message.find("RenderCore"), std::string::npos);
-	}
-}
-
-void ExpectMissingCoreRejection(const std::function<void()> &action)
-{
-	try {
-		action();
-		FAIL() << "expected missing RenderCore rejection";
-	} catch (const std::runtime_error &error) {
-		const std::string message = error.what();
-		EXPECT_NE(message.find("RenderCore"), std::string::npos);
-		EXPECT_EQ(message.find("history depth"), std::string::npos);
-	}
-}
-
 struct TestPublicationItem
 {
 	std::uint64_t capture_id = 0;
 };
-
-TEST(OffscreenTransport, HistoryValidationPrecedesMissingCoreCheck)
-{
-	ExpectHistoryDepthRejection([&] {
-		CameraPublicationTransport::ValidatePythonConsumerRequest(rendering::kMaxPythonHistoryDepth + 1, false);
-	});
-	ExpectMissingCoreRejection([&] { CameraPublicationTransport::ValidatePythonConsumerRequest(1, false); });
-}
 
 TEST(BoundedPublicationQueue, ShutdownRejectsEnqueueWithEnqueuedFalse)
 {

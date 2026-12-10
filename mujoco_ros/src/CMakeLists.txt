@@ -1,4 +1,4 @@
-# PNG codec of the test-only legacy viewer (test_env/).
+# PNG codec; no current consumer since the test-only legacy viewer was removed.
 add_library(lodepng OBJECT
   ../third_party/lodepng/lodepng.cpp
 )

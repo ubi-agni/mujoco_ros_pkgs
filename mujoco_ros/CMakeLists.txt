@@ -244,7 +244,6 @@ endif()
 add_subdirectory(render_core)
 add_subdirectory(src)
 if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
-  add_subdirectory(test_env)
   add_subdirectory(test_support)
 endif()
 

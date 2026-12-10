@@ -18,17 +18,6 @@ if(NOT TARGET mujoco::mujoco)
   )
 endif()
 
-# The test-only MujocoEnv owner is installed only when mujoco_ros was built with tests. It is never part of the
-# package libraries: downstream test suites link mujoco_ros::mujoco_ros_test_env explicitly.
-if(EXISTS "${_MUJOCO_ROS_PREFIX}/lib/libmujoco_ros_test_env.so" AND NOT TARGET mujoco_ros::mujoco_ros_test_env)
-  add_library(mujoco_ros::mujoco_ros_test_env SHARED IMPORTED)
-  set_target_properties(mujoco_ros::mujoco_ros_test_env PROPERTIES
-    IMPORTED_LOCATION "${_MUJOCO_ROS_PREFIX}/lib/libmujoco_ros_test_env.so"
-    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_ROS_PREFIX}/include/mujoco_ros_test_env"
-    INTERFACE_COMPILE_DEFINITIONS "MJR_BUILD_TESTING=1"
-  )
-endif()
-
 # The test-only Studio ROS embed harness is installed only when mujoco_ros was built with tests.
 if(EXISTS "${_MUJOCO_ROS_PREFIX}/lib/libmujoco_ros_studio_test_support.so" AND NOT TARGET mujoco_ros::mujoco_ros_studio_test_support)
   add_library(mujoco_ros::mujoco_ros_studio_test_support SHARED IMPORTED)

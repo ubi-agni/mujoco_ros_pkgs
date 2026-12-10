@@ -42,7 +42,7 @@ Source files are split similarly:
 
 * Studio host package: ``mujoco_studio`` (``library/`` sources and ``ConfigureStudio``)
 * shared core: ``middleware/*`` (Simulation Control API, ``PluginHost``, ``RuntimeOptions``), ``studio/*`` (Studio server & adapter), ``rendering/*`` (``RenderCore``), ``offscreen_*``
-* test-only legacy runtime: ``test_env/*`` (``mujoco_ros_test_env`` library; never linked in production)
+* test-only Studio ROS harness: ``test_support/*`` (``mujoco_ros_studio_test_support`` library; never linked in production)
 * plain server package: ``mujoco_sim`` (``mujoco_server`` entry point)
 * ROS 1 adapters under ``src/ros_one``
 * ROS 2 adapters under ``src/ros_two``

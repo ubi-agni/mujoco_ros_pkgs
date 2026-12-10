@@ -44,7 +44,6 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
       ${CMAKE_CURRENT_SOURCE_DIR}/render
       ${PROJECT_SOURCE_DIR}/include
-      ${PROJECT_SOURCE_DIR}/test_env/include
       ${GENERATED_HEADERS_DIR}
       ${mujoco_include_DIRS}
     )
@@ -268,7 +267,7 @@ add_mujoco_ros_unit_test(render_core_consumer_test SOURCES render/render_core_co
 if(ROS_VERSION EQUAL 1)
   # Run under rostest so a master is available for ros::init() and the
   # /rosout publisher registration. The gtest binary is built and launched
-  # by rostest, matching the mujoco_env_test convention.
+  # by rostest.
   add_rostest_gtest(ros1_plugin_adapter_test
     launch/ros1_plugin_adapter.test
     plugin_host/ros1_plugin_adapter_test.cpp
@@ -361,16 +360,26 @@ if(TARGET pymujoco_ros)
 endif()
 add_test(NAME production_has_no_mujoco_env_owner
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
-    ${PROJECT_SOURCE_DIR}/include/mujoco_ros ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
+    ${PROJECT_SOURCE_DIR}/include/mujoco_ros
     ${MJR_PRODUCTION_BINARIES}
 )
 set_tests_properties(production_has_no_mujoco_env_owner PROPERTIES TIMEOUT 30)
 add_test(NAME production_owner_audit_detects_owners
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit_selftest.sh
-    ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh ${PROJECT_SOURCE_DIR}/test_env/include/mujoco_ros
-    $<TARGET_FILE:mujoco_ros_test_env>
+    ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
 )
-set_tests_properties(production_owner_audit_detects_owners PROPERTIES TIMEOUT 30)
+set_tests_properties(production_owner_audit_detects_owners PROPERTIES TIMEOUT 60)
+
+# The C++ MujocoEnv test owner is gone. Fail if a build file or test source links, includes or names it again.
+add_test(NAME no_mujoco_env_test_residuals
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/env_residual_audit.sh ${PROJECT_SOURCE_DIR}/..
+)
+set_tests_properties(no_mujoco_env_test_residuals PROPERTIES TIMEOUT 60)
+add_test(NAME no_mujoco_env_test_residuals_detects_links
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/env_residual_audit_selftest.sh
+    ${CMAKE_CURRENT_SOURCE_DIR}/studio/env_residual_audit.sh
+)
+set_tests_properties(no_mujoco_env_test_residuals_detects_links PROPERTIES TIMEOUT 60)
 
 # Studio needs an X display even in opengl_headless mode. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
@@ -989,17 +998,10 @@ set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE
 
 # Helper function handling ROS 1/2 specific setup
 function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
-  set(options USE_GTEST_MAIN NO_TEST_ENV)
+  set(options USE_GTEST_MAIN)
   set(oneValueArgs ROS1_LAUNCH ROS2_LAUNCH)
   set(multiValueArgs EXTRA_LIBS)
   cmake_parse_arguments(TEST "${options}" "${oneValueArgs}" "${multiValueArgs}" "${ARGN}")
-
-  # NO_TEST_ENV: the test needs the product library only, not the test-only MujocoEnv owner.
-  if(TEST_NO_TEST_ENV)
-    set(TEST_ENV_LIB ${PROJECT_NAME})
-  else()
-    set(TEST_ENV_LIB mujoco_ros_test_env)
-  endif()
 
   if(ROS_VERSION EQUAL 1)
     add_rostest_gtest(${TEST_NAME}
@@ -1017,7 +1019,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     endif()
 
     target_link_libraries(${TEST_NAME}
-      ${TEST_ENV_LIB}
+      ${PROJECT_NAME}
       ${mujoco_ros_testing_utils_LIBRARIES}
       project_option
       project_warning
@@ -1046,7 +1048,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     )
 
     target_link_libraries(${TEST_EXECUTABLE}
-      ${TEST_ENV_LIB}
+      ${PROJECT_NAME}
       project_option
       project_warning
       ${TEST_EXTRA_LIBS}
@@ -1075,7 +1077,6 @@ add_mujoco_ros_integration_test(
   description_converter_integration_test
   description/description_converter_test.cpp
   USE_GTEST_MAIN
-  NO_TEST_ENV
   ROS1_LAUNCH launch/description_converter_integration.test
   ROS2_LAUNCH launch/description_converter_integration.test.py
 )
@@ -1083,19 +1084,6 @@ target_compile_definitions(description_converter_integration_test PRIVATE
   TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   DESCRIPTION_CONVERTER_INTEGRATION_TESTS
 )
-add_mujoco_ros_integration_test(
-  mujoco_env_test
-  env/mujoco_env_test.cpp
-  ROS1_LAUNCH launch/mujoco_env.test
-  ROS2_LAUNCH launch/mujoco_env.test.py
-)
-target_compile_definitions(mujoco_env_test PRIVATE TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources")
-if(ROS_VERSION EQUAL 1 AND WITH_GUI STREQUAL "ON")
-  # Child-process lifetime coverage has separate rostest ownership so its
-  # _exit()-based child status cannot obscure regular GUI environment results.
-  add_rostest(launch/mujoco_env_lifetime.test)
-endif()
-
 # File-sourced description bundle on the in-process ROS Simulation Server (StudioRosHarness); ROS 2 only.
 if(ROS_VERSION EQUAL 2)
   ament_add_gtest(description_bundle_integration_test description/description_bundle_integration_test.cpp TIMEOUT 120)
@@ -1108,13 +1096,6 @@ if(ROS_VERSION EQUAL 2)
   )
   target_link_libraries(description_bundle_integration_test mujoco_ros_studio_test_support project_option)
 endif()
-
-add_mujoco_ros_integration_test(
-  ros_interface_test
-  env/ros_interface_test.cpp
-  ROS1_LAUNCH launch/ros_interface.test
-  ROS2_LAUNCH launch/ros_interface.test.py
-)
 
 add_subdirectory(test_plugin)
 

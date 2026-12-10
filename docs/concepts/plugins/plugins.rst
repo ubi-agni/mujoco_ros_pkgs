@@ -73,7 +73,7 @@ which changes the constraint count.
   If another edit marks the model edited, the next SpecEditor recompile copies the model back into the spec and can
   bake the current claimed damping or frictionloss into it. Known gap: avoid recompiling while a claim is active, or
   re-claim and re-seed after the recompile.
-* Only the Studio host opens the write window; the test-only ``MujocoEnv`` does not, so claiming throws there.
+* Only the Studio host opens the write window, so a plugin can claim only when it runs on the Studio host.
 
 ``ModelEditBatch::body_edits`` holds ``BodyInertialEdit`` entries: a body name plus optional ``mass``, ``com`` (``body_ipos``),
 principal ``inertia`` and ``inertia_quat`` (``body_iquat``, normalized on write). ``ModelEditBatch::geom_edits`` holds
@@ -89,7 +89,7 @@ Plugin control
 
 ``ServerContext`` exposes ``PluginControlApi``. ``RequestShutdown(admin_hash)`` asks the host to shut down through the same
 path as the UI quit, and needs the same admin hash as ``RequestPause``. It returns ``false`` and logs when the request is
-rejected; it never throws into the plugin. It is wired on the Studio host only, not on the legacy test-only ``MujocoEnv``.
+rejected; it never throws into the plugin. It is wired on the Studio host.
 
 Offscreen camera visuals
 ------------------------
@@ -117,8 +117,7 @@ Plugins override only the callbacks they need:
   limit). ``lastStageCallback`` reads the previous completed frame with ``AcquireLatest(plane)``. The lease field
   ``simulation_time_ns`` is the simulated time of the rendered state, not wall clock. ``AcquireLatest`` throws
   ``std::logic_error`` once the host has bound another model, so reopen the handle after ``Load``. Do not open the handle
-  from ``lastStageCallback`` or other step callbacks; open it from ``load``. The ``MujocoEnv::OpenOffscreenCamera`` /
-  ``EnableFrames`` / ``TakeLatest`` API exists only on the test-only ``MujocoEnv`` and is not the plugin path.
+  from ``lastStageCallback`` or other step callbacks; open it from ``load``.
 * ``renderCallback`` can add visualization geoms before a GUI or offscreen scene is rendered.
 * ``reset`` lets a plugin clear internal state after a simulation reset.
 

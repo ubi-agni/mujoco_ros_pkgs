@@ -12,8 +12,8 @@ The full documentation is available at
 Production physics is owned by the MuJoCo Studio App. This package provides the
 Simulation Middleware that reacts to Studio: clock publishing, plugin loading,
 Runtime Options, offscreen camera consumers, and the ROS services and actions
-used to control a simulation. The legacy C++ `MujocoEnv` owner lives only in the
-test-only `mujoco_ros_test_env` library.
+used to control a simulation. The legacy C++ `MujocoEnv` owner no longer exists;
+extension e2e suites run against the Studio host in-process.
 
 Initial load can use a description bundle (`urdf_source` / `srdf_source` as
 `file` or `topic`, mixed OK). Downstream libraries may register URDF/SRDF text
@@ -133,6 +133,5 @@ consumers observe explicit frame status instead of blank images.
 
 On the Studio host, offscreen submit waits for the in-flight render turn: at
 most one turn runs, a due capture is never dropped, and
-`render_backpressure_policy` does not choose that behavior. The test-only
-MujocoEnv path still honors `render_backpressure_policy` (`drop` default,
-opt-in `wait_for_slot`) until that path is removed.
+`render_backpressure_policy` does not choose that behavior. No host reads that
+setting now: only the removed test-only `MujocoEnv` path did.
