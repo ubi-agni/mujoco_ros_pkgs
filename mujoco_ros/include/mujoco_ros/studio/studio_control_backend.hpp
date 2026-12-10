@@ -167,6 +167,8 @@ public:
 	void ControlRequestReset() override;
 	void ControlRequestReload() override;
 	void ControlRequestReloadWorld() override;
+	void ControlRequestReloadWorldFromPath(const std::string &world_path,
+	                                       const std::optional<WorldPlacement> &placement) override;
 	void ControlRequestShutdown() override;
 	/// True once Core asked for shutdown; the Studio host polls it as a quit request.
 	bool ShutdownRequested() const { return control_state_.IsShutdownRequested(); }
@@ -223,6 +225,11 @@ private:
 	// Staged by the caller, taken by the physics thread; both guarded by world_reload_mutex_.
 	std::shared_ptr<WorldSwap> pending_world_swap_;
 	std::shared_ptr<WorldSwap> in_flight_world_swap_;
+
+	/// Composes, queues the result for Studio and waits for its decision. `replacement`, when set, replaces the whole
+	/// stored session once Studio installed the model; otherwise the stored session only takes the new digest.
+	void RunWorldReload(const std::function<std::string()> &compose_world,
+	                    const std::function<std::string()> &hash_inputs, std::optional<WorldReloadSession> replacement);
 
 	/// Queues an attach of `child` (owned from here on) under `parent_name` and waits for Studio's decision. Shared by
 	/// the string, path and spec variants.

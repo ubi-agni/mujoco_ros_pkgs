@@ -101,6 +101,13 @@ public:
 	/// once the new model is installed. False, with an error log, when the host has no such session, the world cannot
 	/// be composed, or the host refuses the install; the prior model stays.
 	bool RequestReloadWorld();
+	/// Reload world for another world: `world_path` is a world file the session's cached robot is composed into, at
+	/// `placement` or, unset, at the world's spawn_frame. Same waiting and failure contract as RequestReloadWorld; on
+	/// success the session switches to this world and placement, so later empty Reload world requests rebuild it. An
+	/// empty `world_path` is RequestReloadWorld, which has no placement to apply: with one it is refused rather than
+	/// ignored.
+	bool RequestReloadWorldFromPath(const std::string &world_path,
+	                                const std::optional<WorldPlacement> &placement = std::nullopt);
 	/// Ends the host; the admin hash gate is the same as for pausing. False when rejected.
 	bool RequestShutdown(const std::string &admin_hash = {});
 	bool LoadModelFromString(const std::string &model, char *load_error = nullptr, int error_sz = 0);

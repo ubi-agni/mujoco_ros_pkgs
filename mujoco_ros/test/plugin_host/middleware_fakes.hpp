@@ -86,6 +86,15 @@ public:
 		}
 		++reload_world_requests;
 	}
+	void ControlRequestReloadWorldFromPath(const std::string &world_path,
+	                                       const std::optional<WorldPlacement> &placement) override
+	{
+		if (reject_reset_reload) {
+			throw std::logic_error("Reload world is not supported by this host");
+		}
+		reload_world_path = world_path;
+		reload_world_pose = placement;
+	}
 	void ControlRequestShutdown() override { ++shutdown_calls; }
 	int ControlOperationalStatus() override { return 0; }
 	std::size_t ControlMaxModelStringLength() const override { return 10; }
@@ -152,8 +161,10 @@ public:
 	int reset_requests            = 0;
 	int reload_requests           = 0;
 	int reload_world_requests     = 0;
-	int shutdown_calls            = 0;
-	int copy_back_calls           = 0;
+	std::string reload_world_path;
+	std::optional<mujoco_ros::WorldPlacement> reload_world_pose;
+	int shutdown_calls  = 0;
+	int copy_back_calls = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;
 	// Throws std::invalid_argument from the real-time factor setter, as the Studio host does for a bad factor.

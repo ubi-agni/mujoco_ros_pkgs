@@ -37,6 +37,8 @@ public:
 	void ControlRequestReset() override;
 	void ControlRequestReload() override;
 	void ControlRequestReloadWorld() override;
+	void ControlRequestReloadWorldFromPath(const std::string &world_path,
+	                                       const std::optional<WorldPlacement> &placement) override;
 	void ControlRequestShutdown() override;
 	int ControlOperationalStatus() override;
 	std::size_t ControlMaxModelStringLength() const override;

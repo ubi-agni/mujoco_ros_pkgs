@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include <mujoco_ros/simulation_control_state.hpp>
+#include <mujoco_ros/world_placement.hpp>
 
 namespace mujoco_ros::middleware {
 
@@ -58,11 +60,18 @@ public:
 	/// the host has no world+robot session to reload (or cannot wait for the install here), and std::runtime_error
 	/// when the world cannot be parsed, composed or compiled, or the host refuses the install (state that cannot be
 	/// carried over, a pending live model edit). The prior model then stays.
-	virtual void ControlRequestReloadWorld()                           = 0;
-	virtual void ControlRequestShutdown()                              = 0;
-	virtual int ControlOperationalStatus()                             = 0;
-	virtual std::size_t ControlMaxModelStringLength() const            = 0;
-	virtual void ControlQueueModelStringLoad(const std::string &model) = 0;
+	virtual void ControlRequestReloadWorld() = 0;
+	/// Reload world for the non-empty world file `world_path`: the session's cached robot is composed into it, at
+	/// `placement` or, unset, at the world's spawn_frame. Same install contract and failures as
+	/// ControlRequestReloadWorld, plus std::invalid_argument for an empty or non-file `world_path` and an unusable
+	/// placement. Only once the host installed the result does the session switch to this world and placement, so a
+	/// later empty Reload world rebuilds it; on any failure the session stays as it was.
+	virtual void ControlRequestReloadWorldFromPath(const std::string &world_path,
+	                                               const std::optional<WorldPlacement> &placement) = 0;
+	virtual void ControlRequestShutdown()                                                          = 0;
+	virtual int ControlOperationalStatus()                                                         = 0;
+	virtual std::size_t ControlMaxModelStringLength() const                                        = 0;
+	virtual void ControlQueueModelStringLoad(const std::string &model)                             = 0;
 	/// Copies last load error (if buffer given) and returns whether the model is valid.
 	virtual bool ControlLoadResult(char *load_error, int error_sz) = 0;
 

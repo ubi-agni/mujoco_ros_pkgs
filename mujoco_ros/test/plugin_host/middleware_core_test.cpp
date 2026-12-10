@@ -288,6 +288,27 @@ TEST(MiddlewareCore, RequestReloadWorldForwardsToBackend)
 	EXPECT_EQ(backend.reset_requests, 0);
 }
 
+TEST(MiddlewareCore, RequestReloadWorldFromPathRoutesEmptyToStockAndNonEmptyWithPlacement)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+
+	EXPECT_TRUE(core.RequestReloadWorldFromPath(""));
+	EXPECT_EQ(backend.reload_world_requests, 1) << "an empty world is the stock Reload world";
+	EXPECT_TRUE(backend.reload_world_path.empty());
+
+	const mujoco_ros::WorldPlacement pose{ { 1, 2, 3 }, { 1, 0, 0, 0 } };
+	EXPECT_TRUE(core.RequestReloadWorldFromPath("/worlds/a.xml", pose));
+	EXPECT_EQ(backend.reload_world_requests, 1);
+	EXPECT_EQ(backend.reload_world_path, "/worlds/a.xml");
+	ASSERT_TRUE(backend.reload_world_pose.has_value());
+	EXPECT_EQ(backend.reload_world_pose->pos[2], 3);
+
+	EXPECT_FALSE(core.RequestReloadWorldFromPath("", pose)) << "a placement without a world would be ignored";
+	EXPECT_EQ(backend.reload_world_requests, 1);
+	ASSERT_EQ(backend.errors.size(), 1u);
+}
+
 TEST(MiddlewareCore, RequestReloadWorldRefusalIsLoggedNotThrown)
 {
 	FakeControlBackend backend;

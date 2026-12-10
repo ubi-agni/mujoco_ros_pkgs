@@ -21,6 +21,7 @@
 
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -211,11 +212,37 @@ protected:
 	// Reload world waits for Studio to install the model, and Studio only runs here, so the request goes off-thread.
 	bool Reload()
 	{
-		auto accepted = std::async(std::launch::async, [this] { return core_.RequestReloadWorld(); });
+		return Pump([this] { return core_.RequestReloadWorld(); });
+	}
+
+	bool ReloadFrom(const std::string &world, const std::optional<mujoco_ros::WorldPlacement> &pose = std::nullopt)
+	{
+		return Pump([this, world, pose] { return core_.RequestReloadWorldFromPath(world, pose); });
+	}
+
+	template <typename Request>
+	bool Pump(Request request)
+	{
+		auto accepted = std::async(std::launch::async, std::move(request));
 		while (accepted.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
 			Frames(1);
 		}
 		return accepted.get();
+	}
+
+	std::string WriteWorldFile(const char *name, const std::string &xml)
+	{
+		const std::string path = (dir_ / name).string();
+		std::ofstream(path, std::ios::trunc) << xml;
+		return path;
+	}
+
+	// The robot's root body position in its parent frame, which the compose placed.
+	std::array<double, 3> RobotBase()
+	{
+		const int body = mj_name2id(model(), mjOBJ_BODY, "base_link");
+		EXPECT_GE(body, 0);
+		return { model()->body_pos[3 * body], model()->body_pos[3 * body + 1], model()->body_pos[3 * body + 2] };
 	}
 
 	int QposAdr(const char *joint) { return model()->jnt_qposadr[mj_name2id(model(), mjOBJ_JOINT, joint)]; }
@@ -368,11 +395,128 @@ TEST_F(StudioReloadWorld, ReloadAfterTheHostShutDownFailsLoudWithoutComposing)
 	EXPECT_FALSE(core_.RequestReloadWorld());
 }
 
+// An empty world is the stock Reload world: same session, running state kept.
+TEST_F(StudioReloadWorld, ReloadWorldEmptyPreservesState)
+{
+	data()->qpos[QposAdr("slider_joint")] = 0.4;
+	data()->qpos[QposAdr("joint_1")]      = -0.3;
+	data()->time                          = 2.5;
+	const std::uint64_t before            = AppTestPeer::ModelChange(*app_);
+
+	WriteWorld(World(kCrate));
+	ASSERT_TRUE(ReloadFrom(""));
+	Frames(3);
+
+	ASSERT_GT(AppTestPeer::ModelChange(*app_), before) << app_->load_error();
+	EXPECT_GE(mj_name2id(model(), mjOBJ_GEOM, "crate"), 0) << "the session's own world file was reloaded";
+	EXPECT_EQ(data()->qpos[QposAdr("slider_joint")], 0.4);
+	EXPECT_EQ(data()->qpos[QposAdr("joint_1")], -0.3);
+	EXPECT_EQ(data()->time, 2.5);
+}
+
+TEST_F(StudioReloadWorld, ReloadWorldEmptyWithPoseIsRefusedInsteadOfIgnoringThePose)
+{
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
+	mujoco_ros::WorldPlacement pose{ { 0, 0, 1 }, { 1, 0, 0, 0 } };
+	EXPECT_FALSE(ReloadFrom("", pose));
+	Frames(2);
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
+}
+
+TEST_F(StudioReloadWorld, ReloadWorldNonEmptyUpdatesSessionThenEmptyUsesNewWorld)
+{
+	const std::string other               = WriteWorldFile("other_world.xml", World(kCrate));
+	data()->qpos[QposAdr("slider_joint")] = 0.4;
+	data()->time                          = 2.5;
+
+	ASSERT_TRUE(ReloadFrom(other));
+	Frames(3);
+	ASSERT_GE(mj_name2id(model(), mjOBJ_GEOM, "crate"), 0) << "the other world's geom is present";
+	EXPECT_EQ(data()->qpos[QposAdr("slider_joint")], 0.4) << "the running state is kept like any Reload world";
+	EXPECT_EQ(data()->time, 2.5);
+
+	// The old session file would show no crate; only the session's new world has this geom.
+	WriteWorldFile("other_world.xml",
+	               World(kCrate + R"(<geom name="crate_two" type="box" size="0.1 0.1 0.1" pos="-1 0 0.1"/>)"));
+	WriteWorld(World());
+	ASSERT_TRUE(Reload());
+	Frames(3);
+	EXPECT_GE(mj_name2id(model(), mjOBJ_GEOM, "crate_two"), 0) << "an empty reload uses the world the last one chose";
+	EXPECT_EQ(data()->qpos[QposAdr("slider_joint")], 0.4);
+}
+
+TEST_F(StudioReloadWorld, ReloadWorldNonEmptyKeepsLazySpecSessionConsistent)
+{
+	const std::string other = WriteWorldFile("other_world.xml", World(kCrate));
+	ASSERT_TRUE(ReloadFrom(other));
+	Frames(3);
+
+	std::string error;
+	mjSpec *spec = backend_.ComposeLiveSpec(error);
+	ASSERT_NE(spec, nullptr) << "the session's digest describes the installed world: " << error;
+	EXPECT_NE(mjs_findElement(spec, mjOBJ_GEOM, "crate"), nullptr) << "the rebuilt spec is the new world's";
+	mj_deleteSpec(spec);
+}
+
+TEST_F(StudioReloadWorld, ReloadWorldSetPoseOverridesSpawn)
+{
+	std::string spawned     = World(kCrate);
+	const std::string unset = "pos=\"0 0 0\"";
+	spawned.replace(spawned.find(unset), unset.size(), "pos=\"1 2 0\"");
+	const std::string other = WriteWorldFile("spawned_world.xml", spawned);
+
+	ASSERT_TRUE(ReloadFrom(other));
+	Frames(3);
+	EXPECT_NEAR(RobotBase()[0], 1.0, 1e-9) << "without a pose the robot sits at the world's spawn_frame";
+	EXPECT_NEAR(RobotBase()[1], 2.0, 1e-9);
+
+	const mujoco_ros::WorldPlacement pose{ { 0.5, -0.5, 0.3 }, { 1, 0, 0, 0 } };
+	ASSERT_TRUE(ReloadFrom(other, pose));
+	Frames(3);
+	EXPECT_NEAR(RobotBase()[0], 0.5, 1e-9) << "the pose replaces the spawn_frame placement";
+	EXPECT_NEAR(RobotBase()[1], -0.5, 1e-9);
+	EXPECT_NEAR(RobotBase()[2], 0.3, 1e-9);
+
+	ASSERT_TRUE(Reload());
+	Frames(3);
+	EXPECT_NEAR(RobotBase()[0], 0.5, 1e-9) << "the pose is frozen into the session for later empty reloads";
+	EXPECT_NEAR(RobotBase()[2], 0.3, 1e-9);
+
+	ASSERT_TRUE(ReloadFrom(other));
+	Frames(3);
+	EXPECT_NEAR(RobotBase()[0], 1.0, 1e-9) << "a reload without a pose goes back to spawn_frame";
+}
+
+TEST_F(StudioReloadWorld, ReloadWorldBadNonEmptyWorldKeepsPriorModelAndSession)
+{
+	const std::uint64_t before  = AppTestPeer::ModelChange(*app_);
+	mjModel *const model_before = model();
+
+	EXPECT_FALSE(ReloadFrom((dir_ / "missing_world.xml").string())) << "a world file that does not exist is refused";
+	EXPECT_FALSE(ReloadFrom(WriteWorldFile("broken_world.xml", "<mujoco><worldbody><geom name=\"broken\"")));
+	EXPECT_FALSE(ReloadFrom("<mujoco/>")) << "MJCF text is not a world path";
+	const mujoco_ros::WorldPlacement not_a_rotation{ { 0, 0, 0 }, { 0, 0, 0, 0 } };
+	EXPECT_FALSE(ReloadFrom(WriteWorldFile("ok_world.xml", World(kCrate)), not_a_rotation));
+	Frames(3);
+	EXPECT_EQ(model(), model_before);
+	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
+
+	WriteWorld(World(kCrate));
+	ASSERT_TRUE(Reload()) << "a refused request left the session on its original world";
+	Frames(3);
+	EXPECT_GE(mj_name2id(model(), mjOBJ_GEOM, "crate"), 0);
+}
+
 TEST(StudioReloadWorldSession, WithoutSessionIsRefused)
 {
 	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	mujoco_ros::middleware::MiddlewareCore core(backend);
 	EXPECT_FALSE(core.RequestReloadWorld()) << "no description bundle, nothing to recompose";
+	const std::string world =
+	    (fs::temp_directory_path() / ("studio_reload_world_nosession_" + std::to_string(getpid()) + ".xml")).string();
+	std::ofstream(world) << World();
+	EXPECT_FALSE(core.RequestReloadWorldFromPath(world)) << "no robot to recompose into the world";
+	std::remove(world.c_str());
 }
 
 } // namespace

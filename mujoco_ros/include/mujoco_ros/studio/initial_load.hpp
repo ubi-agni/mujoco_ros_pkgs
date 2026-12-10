@@ -2,6 +2,7 @@
 
 #include <mujoco_ros/description_bundle.hpp>
 #include <mujoco_ros/description_snapshot.hpp>
+#include <mujoco_ros/world_placement.hpp>
 
 #include <mujoco/mujoco.h>
 
@@ -29,6 +30,11 @@ struct WorldReloadSession
 	/// Robot cache entry and world file (empty: the built-in default world) the digest covers; for diagnostics.
 	std::string robot_cache_path;
 	std::string world_path;
+	/// The session for the same robot composed into the world file `world_path` at `placement` (unset: the world's
+	/// spawn_frame), its digest taken now. Throws std::runtime_error when a file cannot be read. Empty when the
+	/// session cannot be rebuilt for another world.
+	std::function<WorldReloadSession(const std::string &world_path, const std::optional<WorldPlacement> &placement)>
+	    for_world;
 	/// Digest of the inputs the live model was composed from; set at the initial load and after each Reload world.
 	std::string composed_inputs_hash;
 };

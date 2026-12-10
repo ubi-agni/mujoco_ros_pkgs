@@ -639,6 +639,26 @@ bool MiddlewareCore::RequestReloadWorld()
 	return true;
 }
 
+bool MiddlewareCore::RequestReloadWorldFromPath(const std::string &world_path,
+                                                const std::optional<WorldPlacement> &placement)
+{
+	auto &backend = Backend();
+	if (world_path.empty()) {
+		if (placement.has_value()) {
+			backend.ControlLogError("Reload world request rejected: a placement needs a world path to apply to");
+			return false;
+		}
+		return RequestReloadWorld();
+	}
+	try {
+		backend.ControlRequestReloadWorldFromPath(world_path, placement);
+	} catch (const std::exception &e) {
+		backend.ControlLogError(std::string("Reload world request rejected: ") + e.what());
+		return false;
+	}
+	return true;
+}
+
 bool MiddlewareCore::RequestShutdown(const std::string &admin_hash)
 {
 	auto &backend = Backend();

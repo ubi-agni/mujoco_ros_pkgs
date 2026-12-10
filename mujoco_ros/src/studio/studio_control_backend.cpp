@@ -140,6 +140,8 @@ struct StudioControlBackend::WorldSwap
 	std::vector<std::byte> mjb;
 	// Digest of the compose inputs this model is built from; becomes the session's once the swap is installed.
 	std::string inputs_hash;
+	// The session to switch to once installed, when the request chose another world or placement.
+	std::optional<WorldReloadSession> replacement;
 	// Empty when installed, otherwise why the prior model was kept.
 	std::promise<std::string> outcome;
 	// Whoever flips it first decides: the physics thread installs the swap, or the timed-out caller cancels it.
@@ -687,6 +689,65 @@ void StudioControlBackend::ControlRequestReloadWorld()
 		ControlRequestReload();
 		return;
 	}
+	RunWorldReload(compose_world, hash_inputs, std::nullopt);
+}
+
+void StudioControlBackend::ControlRequestReloadWorldFromPath(const std::string &world_path,
+                                                             const std::optional<WorldPlacement> &placement)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Reload world cannot run inside a physics callback: it waits for the physics thread");
+	}
+	std::error_code ignored;
+	if (!std::filesystem::is_regular_file(world_path, ignored)) {
+		throw std::invalid_argument("Reload world needs the path of an existing world file, got '" + world_path +
+		                            "' (MJCF text is not accepted)");
+	}
+	std::optional<WorldPlacement> normalized = placement;
+	if (normalized.has_value()) {
+		double norm_sq = 0;
+		for (const mjtNum v : normalized->pos) {
+			if (!std::isfinite(v)) {
+				throw std::invalid_argument("Reload world placement position must be finite");
+			}
+		}
+		for (const mjtNum v : normalized->quat) {
+			if (!std::isfinite(v)) {
+				throw std::invalid_argument("Reload world placement orientation must be finite");
+			}
+			norm_sq += v * v;
+		}
+		if (norm_sq < 1e-12) {
+			throw std::invalid_argument("Reload world placement orientation is a zero quaternion");
+		}
+		const double inverse_norm = 1.0 / std::sqrt(norm_sq);
+		for (mjtNum &v : normalized->quat) {
+			v *= inverse_norm;
+		}
+	}
+
+	std::function<WorldReloadSession(const std::string &, const std::optional<WorldPlacement> &)> for_world;
+	{
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		if (world_reload_session_.has_value()) {
+			for_world = world_reload_session_->for_world;
+		}
+	}
+	if (!for_world) {
+		throw std::logic_error("Reload world to another world needs a description bundle session that can compose its "
+		                       "robot into a different world; this host has none");
+	}
+	// Builds the session the host switches to on success; the stored one stays untouched until then.
+	WorldReloadSession next = for_world(world_path, normalized);
+	auto compose_world      = next.compose_world;
+	auto hash_inputs        = next.hash_compose_inputs;
+	RunWorldReload(compose_world, hash_inputs, std::move(next));
+}
+
+void StudioControlBackend::RunWorldReload(const std::function<std::string()> &compose_world,
+                                          const std::function<std::string()> &hash_inputs,
+                                          std::optional<WorldReloadSession> replacement)
+{
 	{
 		std::lock_guard<std::mutex> lock(queue_mutex_);
 		if (closed_) {
@@ -706,6 +767,7 @@ void StudioControlBackend::ControlRequestReloadWorld()
 
 	auto swap         = std::make_shared<WorldSwap>();
 	swap->inputs_hash = inputs_hash;
+	swap->replacement = std::move(replacement);
 	{
 		std::ifstream in(composed, std::ios::binary | std::ios::ate);
 		const std::streamoff size = in ? static_cast<std::streamoff>(in.tellg()) : 0;
@@ -771,7 +833,12 @@ void StudioControlBackend::FinishModelSwap(const char *error)
 		swap = std::move(in_flight_world_swap_);
 		in_flight_world_swap_.reset();
 		// The installed model replaced the one the session's digest described; the app has dropped that model's spec.
-		if (swap && error == nullptr && world_reload_session_.has_value() && !swap->inputs_hash.empty()) {
+		if (swap && error == nullptr && swap->replacement.has_value()) {
+			world_reload_session_                       = std::move(swap->replacement);
+			world_reload_session_->composed_inputs_hash = swap->inputs_hash;
+			ControlLogDebug("Reload world installed, session now composes world '" + world_reload_session_->world_path +
+			                "', compose inputs hash=" + swap->inputs_hash);
+		} else if (swap && error == nullptr && world_reload_session_.has_value() && !swap->inputs_hash.empty()) {
 			world_reload_session_->composed_inputs_hash = swap->inputs_hash;
 			ControlLogDebug("Lazy Spec: Reload world installed, compose inputs hash=" + swap->inputs_hash);
 		}
