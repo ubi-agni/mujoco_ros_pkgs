@@ -296,9 +296,10 @@ one viewer at a time. By default a browser may become Active. With
   control from it with **Force control**: the UI slot moves to that browser and
   the previous holder becomes a spectator. The native window taking control
   leaves the browser connected as Passive with its UI slot.
-* A Passive UI holder can pause, resume and change the speed, and use its own
-  camera and display settings. Passive viewers (the native window too) can not
-  unload the model, change the thread count, write the keyframe index, open file
+* A Passive UI holder can pause, resume and change the speed, and move its own
+  free camera. It can not change the shared visualization settings: the Active
+  viewer owns them, and the browser view follows the Active viewer. Passive
+  viewers (the native window too) can not unload the model, change the thread count, write the keyframe index, open file
   dialogs, save the Studio config, or single-step while paused.
 * An Active browser UI also shows the SpecEditor, the GuiPlugin windows (such as
   the Filament editor and the object launcher), and the Plugins menu. It can

@@ -167,8 +167,13 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 				web.publish_camera(nullptr);
 			}
 			if (web.active_host || web.publish_active_view) {
-				const auto host         = web.active_host ? web.active_host() : std::nullopt;
-				ViewerUiContext *active = ResolveActiveContext(host, app.native_ui_context(), web_ctx.get());
+				const auto host = web.active_host ? web.active_host() : std::nullopt;
+				// A Web context belongs to the session that drew it. After a holder change it is stale until the new
+				// holder's first frame replaces it: resolve it as absent, so its armed perturb and options never act
+				// under the new holder's lease.
+				ViewerUiContext *current_web =
+				    web_ctx && web_ctx_session == web_port->SessionGeneration() ? web_ctx.get() : nullptr;
+				ViewerUiContext *active = ResolveActiveContext(host, app.native_ui_context(), current_web);
 				// Physics applies the perturb of the same viewer the Web state follows. Without an active_host the
 				// native viewer stays the source.
 				if (web.active_host) {

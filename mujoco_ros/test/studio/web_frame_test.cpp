@@ -1059,6 +1059,18 @@ TEST_F(WebUiLoop, ActiveViewIsResolvedEachFrameFromTheActiveKind)
 	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kWeb; }))
 	    << "the Web holder's context was not resolved";
 
+	// Physical consequence: a Web-to-Web holder change while Web stays the Active kind. The previous holder's context
+	// (and any perturb armed in it) must not stand in for the new holder before its first frame.
+	Port().EndSession();
+	StartSession(Port());
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kVacant; }))
+	    << "the previous holder's context stayed the Active source for the new session";
+	WaitIterations(5);
+	EXPECT_EQ(LastActive(), ActiveSeen::kVacant) << "still the old context before the new holder drew a frame";
+	ASSERT_TRUE(Port().PushInput(Input()));
+	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kWeb; }))
+	    << "the new holder's own context was not resolved after its first frame";
+
 	active_host_ = -1;
 	ASSERT_TRUE(WaitFor([&] { return LastActive() == ActiveSeen::kVacant; }));
 	EXPECT_EQ(foreign_thread_calls_.load(), 0);

@@ -856,6 +856,20 @@ TEST(StudioViewerUiContext, WebPerturbDeniedClearsForce)
 		EXPECT_EQ(h.web.perturb->active2, 0);
 	});
 
+	// Positive control: the same arming pushes the body once the Web viewer is granted, so the silence above is the
+	// guard's doing, not a stalled physics thread.
+	h.native_allowed = false;
+	h.web_allowed    = true;
+	h.web_active     = true;
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.web.perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a granted Web viewer must push the body";
+	h.Locked([&] {
+		h.web.perturb->active  = 0;
+		h.web.perturb->active2 = 0;
+	});
+	h.web_allowed = false;
+	h.web_active  = false;
+
 	// A Passive Web drag never arms a perturb, whoever the published source is.
 	h.PublishActive(ViewerUiContext::Host::kNative);
 	h.Locked([&] { h.web.perturb->select = body; });
@@ -898,6 +912,12 @@ TEST(StudioViewerUiContext, VacantActiveAppliesNoPerturb)
 	});
 	EXPECT_FALSE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a vacant slot must apply no perturbation";
 	h.Locked([&] { EXPECT_EQ(h.app->native_ui_context().perturb->active, 0) << "the native drag is dropped too"; });
+
+	// Positive control: once a viewer is the published source the same arming pushes the body, so the silence above is
+	// the vacant slot's doing, not a stalled physics thread.
+	h.PublishActive(ViewerUiContext::Host::kNative);
+	h.Locked([&] { AppTestPeer::ArmPerturb(*h.app, h.app->native_ui_context().perturb, body); });
+	EXPECT_TRUE(h.ForceSeenOver(std::chrono::milliseconds(150))) << "a published Active viewer must push the body";
 }
 
 // Demotion by a Native steal: the Web force stops at once (the stale source is denied by its live guard), no Web
@@ -1103,7 +1123,8 @@ TEST(StudioViewerUiContext, WebInputLeavesNativeUiStateUnchanged)
 	const int base_link = h.Locked([&] { return AppTestPeer::BodyId(*h.app, "base_link"); });
 	EXPECT_TRUE(h.web.help);
 	EXPECT_TRUE(h.web.info);
-	EXPECT_NE(static_cast<bool>(h.web.vis_options->flags[mjVIS_CONVEXHULL]), web_hull);
+	// The Web viewer is Passive here (native is Active): its hotkeys cannot change shared viz options either.
+	EXPECT_EQ(static_cast<bool>(h.web.vis_options->flags[mjVIS_CONVEXHULL]), web_hull);
 	EXPECT_EQ(h.Locked([&] { return h.web.perturb->select; }), base_link);
 
 	EXPECT_FALSE(native.help);
