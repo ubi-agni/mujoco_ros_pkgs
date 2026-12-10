@@ -9,6 +9,7 @@
 #include <string>
 
 #include <mujoco_ros/simulation_control_state.hpp>
+#include <mujoco_ros/simulation_info.hpp>
 #include <mujoco_ros/world_placement.hpp>
 
 namespace mujoco_ros::middleware {
@@ -69,9 +70,12 @@ public:
 	virtual void ControlRequestReloadWorldFromPath(const std::string &world_path,
 	                                               const std::optional<WorldPlacement> &placement) = 0;
 	virtual void ControlRequestShutdown()                                                          = 0;
-	virtual int ControlOperationalStatus()                                                         = 0;
-	virtual std::size_t ControlMaxModelStringLength() const                                        = 0;
-	virtual void ControlQueueModelStringLoad(const std::string &model)                             = 0;
+	/// 0 ready, 1 a model load is in flight.
+	virtual int ControlOperationalStatus() = 0;
+	/// Throws std::logic_error when the host does not track its model's origin or speed.
+	virtual HostLoadInfo ControlHostLoadInfo() const                   = 0;
+	virtual std::size_t ControlMaxModelStringLength() const            = 0;
+	virtual void ControlQueueModelStringLoad(const std::string &model) = 0;
 	/// Copies last load error (if buffer given) and returns whether the model is valid.
 	virtual bool ControlLoadResult(char *load_error, int error_sz) = 0;
 

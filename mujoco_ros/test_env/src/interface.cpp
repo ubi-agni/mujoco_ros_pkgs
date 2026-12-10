@@ -1441,6 +1441,15 @@ int EnvControlBackend::ControlOperationalStatus()
 	return env_.GetOperationalStatus();
 }
 
+HostLoadInfo EnvControlBackend::ControlHostLoadInfo() const
+{
+	HostLoadInfo info;
+	info.model_path                = env_.filename_;
+	info.load_count                = static_cast<int>(env_.sim_state_.load_count);
+	info.measured_real_time_factor = 1.0 / static_cast<double>(env_.sim_state_.measured_slowdown);
+	return info;
+}
+
 std::size_t EnvControlBackend::ControlMaxModelStringLength() const
 {
 	return MujocoEnv::kMaxFilenameLength;

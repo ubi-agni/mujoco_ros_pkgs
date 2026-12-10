@@ -237,6 +237,8 @@ void StudioControlBackend::Drain()
 		request(*port);
 	}
 	real_time_factor_.store(ToRealTimeFactor(port->GetSpeed()));
+	// Studio reports nothing until a window is measured; 0 means none yet, not zero speed.
+	measured_real_time_factor_.store(std::max(0.0, static_cast<double>(port->GetSpeedMeasured()) / 100.0));
 
 	// Only port-side changes (GUI, history scrub, divergence) are mirrored, so a pause requested through the Core
 	// but not yet drained is not overwritten by the stale port state.
@@ -844,6 +846,10 @@ void StudioControlBackend::FinishModelSwap(const char *error)
 		}
 	}
 	if (swap) {
+		// A reload world is a reload to a client counting them, though it never passes Studio's own model load.
+		if (error == nullptr) {
+			load_count_.fetch_add(1);
+		}
 		swap->outcome.set_value(error != nullptr ? std::string(error) : std::string());
 	}
 
@@ -868,6 +874,27 @@ void StudioControlBackend::ControlRequestShutdown()
 int StudioControlBackend::ControlOperationalStatus()
 {
 	return load_in_flight_.load() ? 1 : 0;
+}
+
+void StudioControlBackend::OnModelInstalled(const std::string &path)
+{
+	{
+		std::lock_guard<std::mutex> lock(model_path_mutex_);
+		model_path_ = path;
+	}
+	load_count_.fetch_add(1);
+}
+
+HostLoadInfo StudioControlBackend::ControlHostLoadInfo() const
+{
+	HostLoadInfo info;
+	{
+		std::lock_guard<std::mutex> lock(model_path_mutex_);
+		info.model_path = model_path_;
+	}
+	info.load_count                = load_count_.load();
+	info.measured_real_time_factor = measured_real_time_factor_.load();
+	return info;
 }
 
 std::size_t StudioControlBackend::ControlMaxModelStringLength() const

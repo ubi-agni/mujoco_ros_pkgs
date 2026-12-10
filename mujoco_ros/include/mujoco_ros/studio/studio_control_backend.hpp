@@ -60,6 +60,9 @@ public:
 	void AttachSimControl(mujoco::studio::SimControl &port);
 	/// Physics lock held: a new model replaced the previous one, whose pointers are now dangling.
 	void OnModelLoaded();
+	/// Physics lock held: Studio installed a model of its own load or reload. `path` is the file it came from, empty
+	/// for MJCF text.
+	void OnModelInstalled(const std::string &path);
 	/// Physics lock held: plugins are bound to `model`; the model is operational. Every call starts a new Model
 	/// Generation that ControlBorrowModel / ControlBorrowData / ControlModelGeneration report. `data` may be null.
 	void OnModelBound(mjModel *model, mjData *data = nullptr);
@@ -174,6 +177,8 @@ public:
 	bool ShutdownRequested() const { return control_state_.IsShutdownRequested(); }
 	/// 0 when idle, 1 while a model load is in flight.
 	int ControlOperationalStatus() override;
+	/// Path and count of the models Studio installed, and the speed it measured as of the last physics update.
+	HostLoadInfo ControlHostLoadInfo() const override;
 	std::size_t ControlMaxModelStringLength() const override;
 	void ControlQueueModelStringLoad(const std::string &model) override;
 	bool ControlLoadResult(char *load_error, int error_sz) override;
@@ -212,6 +217,10 @@ private:
 	bool model_edited_      = false;
 	std::atomic<std::uint64_t> admission_epoch_{ 0 };
 	std::atomic<double> real_time_factor_{ 1.0 };
+	std::atomic<double> measured_real_time_factor_{ 0.0 };
+	std::atomic<int> load_count_{ 0 };
+	mutable std::mutex model_path_mutex_;
+	std::string model_path_;
 	SimulationControlState control_state_;
 
 	std::mutex queue_mutex_;

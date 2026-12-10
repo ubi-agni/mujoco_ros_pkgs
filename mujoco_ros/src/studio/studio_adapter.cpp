@@ -159,7 +159,7 @@ void StudioAdapter::Shutdown()
 	core_.QuiescePlugins();
 }
 
-void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model, const char * /*model_path*/)
+void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model, const char *model_path)
 {
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self();
@@ -167,6 +167,10 @@ void StudioAdapter::PostModelLoaded(ModelPlugin * /*self*/, const mjModel *model
 	adapter.core_.QuiescePlugins();
 	adapter.core_.ClearPendingModelEdits("model generation changed (model reloaded)");
 	adapter.backend_.OnModelLoaded();
+	// A failed load leaves Studio's empty model, which is no model to count or name.
+	if (model != nullptr) {
+		adapter.backend_.OnModelInstalled(model_path != nullptr ? model_path : "");
+	}
 	adapter.model_generation_ = ModelGeneration(adapter.model_generation_.value() + 1);
 	adapter.rebind_pending_   = true;
 	adapter.backend_.ControlLogDebug("Model loaded: generation=" + std::to_string(adapter.model_generation_.value()) +

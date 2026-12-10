@@ -41,6 +41,7 @@ public:
 	                                       const std::optional<WorldPlacement> &placement) override;
 	void ControlRequestShutdown() override;
 	int ControlOperationalStatus() override;
+	HostLoadInfo ControlHostLoadInfo() const override;
 	std::size_t ControlMaxModelStringLength() const override;
 	void ControlQueueModelStringLoad(const std::string &model) override;
 	bool ControlLoadResult(char *load_error, int error_sz) override;

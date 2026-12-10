@@ -4,6 +4,7 @@
 #include <mujoco_ros/middleware/i_config_source.hpp>
 #include <mujoco_ros/middleware/i_time_publisher.hpp>
 
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -44,6 +45,7 @@ public:
 		SimulationControlSnapshot snapshot;
 		snapshot.model_lifecycle = lifecycle;
 		snapshot.running         = running;
+		snapshot.pending_steps   = pending_steps;
 		return snapshot;
 	}
 	mjOption *ControlModelOption() override { return has_model ? &option : nullptr; }
@@ -56,15 +58,23 @@ public:
 	bool ControlEvalMode() const override { return eval_mode; }
 	bool ControlOnPhysicsThread() const override { return false; }
 	bool ControlWaitPhysicsQuiescent() override { return true; }
-	bool ControlAdmitManualSteps(int num_steps, ManualStepToken *) override
+	bool ControlAdmitManualSteps(int num_steps, ManualStepToken *token) override
 	{
 		admitted_steps += num_steps;
+		if (token != nullptr) {
+			*token = 1;
+		}
 		return admit_steps;
 	}
-	ManualStepSnapshot ControlManualStepSnapshot(ManualStepToken) const override { return {}; }
-	ManualStepSnapshot ControlWaitManualStepUpdate(ManualStepToken, int) const override { return {}; }
-	bool ControlCancelManualSteps(ManualStepToken) override { return false; }
-	void ControlAcknowledgeManualStep(ManualStepToken) override {}
+	ManualStepSnapshot ControlManualStepSnapshot(ManualStepToken) const override { return manual_step; }
+	ManualStepSnapshot ControlWaitManualStepUpdate(ManualStepToken, int) const override { return manual_step; }
+	bool ControlCancelManualSteps(ManualStepToken) override
+	{
+		++cancel_step_calls;
+		manual_step = { ManualStepTerminalStatus::kCancelled, 0 };
+		return true;
+	}
+	void ControlAcknowledgeManualStep(ManualStepToken) override { ++acknowledge_step_calls; }
 	void ControlRequestReset() override
 	{
 		if (reject_reset_reload) {
@@ -96,10 +106,24 @@ public:
 		reload_world_pose = placement;
 	}
 	void ControlRequestShutdown() override { ++shutdown_calls; }
-	int ControlOperationalStatus() override { return 0; }
-	std::size_t ControlMaxModelStringLength() const override { return 10; }
-	void ControlQueueModelStringLoad(const std::string &) override {}
-	bool ControlLoadResult(char *, int) override { return true; }
+	int ControlOperationalStatus() override { return operational_status; }
+	HostLoadInfo ControlHostLoadInfo() const override { return host_load_info; }
+	std::size_t ControlMaxModelStringLength() const override { return max_model_string_length; }
+	void ControlQueueModelStringLoad(const std::string &model) override
+	{
+		if (throw_on_model_load) {
+			throw std::runtime_error("A model load is already in flight");
+		}
+		++model_load_calls;
+		last_model_load = model;
+	}
+	bool ControlLoadResult(char *error, int error_sz) override
+	{
+		if (error != nullptr && error_sz > 0) {
+			std::snprintf(error, static_cast<std::size_t>(error_sz), "%s", load_error.c_str());
+		}
+		return load_ok;
+	}
 	void ControlCopyBackToSpec() override { ++copy_back_calls; }
 	std::string ControlAttachFromString(const std::string &mjcf, const std::string &parent_name) override
 	{
@@ -165,6 +189,20 @@ public:
 	std::optional<mujoco_ros::WorldPlacement> reload_world_pose;
 	int shutdown_calls  = 0;
 	int copy_back_calls = 0;
+	// Manual steps: what the snapshot reports, and how often a client cancelled or collected it.
+	int pending_steps = 0;
+	ManualStepSnapshot manual_step;
+	int cancel_step_calls      = 0;
+	int acknowledge_step_calls = 0;
+	// Model load by string or path.
+	int operational_status              = 0;
+	std::size_t max_model_string_length = 10;
+	int model_load_calls                = 0;
+	std::string last_model_load;
+	bool load_ok = true;
+	std::string load_error;
+	bool throw_on_model_load = false;
+	HostLoadInfo host_load_info;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;
 	// Throws std::invalid_argument from the real-time factor setter, as the Studio host does for a bad factor.

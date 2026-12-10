@@ -43,6 +43,9 @@ public:
 	// Desired simulation speed as a percentage of real time.
 	float GetSpeed() const;
 
+	// Simulation speed measured over the last window as a percentage of real time; negative until one is measured.
+	float GetSpeedMeasured() const;
+
 	// Snaps `speed` (percent of real time, > 0) to the nearest speed offered by
 	// the GUI, so the GUI always shows the effective speed.
 	void SetSpeed(float speed);

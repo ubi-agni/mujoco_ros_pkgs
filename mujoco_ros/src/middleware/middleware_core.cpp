@@ -489,6 +489,34 @@ SimulationControlSnapshot MiddlewareCore::GetControlSnapshot() const
 	return Backend().ControlSnapshot();
 }
 
+SimulationInfo MiddlewareCore::GetSimulationInfo() const
+{
+	auto &backend       = Backend();
+	const auto snapshot = backend.ControlSnapshot();
+	const auto host     = backend.ControlHostLoadInfo();
+	SimulationInfo info;
+	info.model_path          = host.model_path;
+	info.model_valid         = snapshot.model_lifecycle == ModelLifecyclePhase::kOperational;
+	info.load_count          = host.load_count;
+	info.loading_state       = backend.ControlOperationalStatus();
+	info.loading_description = OperationalStatusDescription(info.loading_state);
+	info.paused              = !snapshot.running;
+	info.pending_sim_steps   = snapshot.pending_steps;
+	info.rt_measured         = static_cast<float>(host.measured_real_time_factor);
+	info.rt_setting          = static_cast<float>(backend.ControlRealTimeFactor());
+	return info;
+}
+
+int MiddlewareCore::OperationalStatus() const
+{
+	return Backend().ControlOperationalStatus();
+}
+
+bool MiddlewareCore::VerifyAdminHash(const std::string &admin_hash) const
+{
+	return Backend().ControlVerifyAdminHash(admin_hash);
+}
+
 bool MiddlewareCore::TogglePaused(bool paused, const std::string &admin_hash, bool blocking)
 {
 	auto &backend = Backend();

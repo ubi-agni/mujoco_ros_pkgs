@@ -147,6 +147,7 @@ else()
       ament_index_cpp
       rclcpp
       rclcpp_lifecycle
+      rclcpp_action
       pluginlib
       tf2
       tf2_ros
@@ -213,6 +214,7 @@ set(MJR_STUDIO_ADAPTER_OBJECTS "${MJR_STUDIO_ADAPTER_OBJECTS}" PARENT_SCOPE)
 # Studio stays a private link: only the executable that calls LaunchStudio needs it.
 add_library(mujoco_ros_studio SHARED
   ${MJR_STUDIO_ADAPTER_OBJECTS}
+  studio/ros_api_service.cpp
   studio/ros_studio_server.cpp
 )
 target_link_libraries(mujoco_ros_studio

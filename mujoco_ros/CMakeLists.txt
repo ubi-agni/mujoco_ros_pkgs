@@ -47,6 +47,7 @@ if (ROS_VERSION EQUAL "1")
       camera_info_manager
       sensor_msgs
       std_msgs
+      std_srvs
       rosgraph_msgs
       dynamic_reconfigure
       mujoco_studio
@@ -72,6 +73,7 @@ else()
   find_package(ament_index_cpp REQUIRED)
   find_package(rclcpp REQUIRED)
   find_package(rclcpp_lifecycle REQUIRED)
+  find_package(rclcpp_action REQUIRED)
 
   if(BUILD_PYTHON_BINDINGS)
     find_package(py_binding_tools QUIET)
@@ -223,6 +225,7 @@ if (ROS_VERSION EQUAL "1")
       camera_info_manager
       sensor_msgs
       std_msgs
+      std_srvs
       rosgraph_msgs
       dynamic_reconfigure
     INCLUDE_DIRS
@@ -400,6 +403,7 @@ else()
     ament_cmake_python
     rclcpp
     rclcpp_lifecycle
+    rclcpp_action
     pluginlib
     tf2
     tf2_ros

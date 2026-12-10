@@ -11,7 +11,10 @@
 #include <mujoco_ros/studio/studio_server.hpp>
 #if MJR_ROS_VERSION == ROS_2
 #include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <mujoco_ros_msgs/action/step.hpp>
+#include <mujoco_ros_msgs/srv/get_sim_info.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
 #endif
 
 #include "middleware_fakes.hpp"
@@ -1072,6 +1075,94 @@ TEST_F(StudioServerWebViewer, RosEntrypointStartsConfiguredViewer)
 	EXPECT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
 	ASSERT_TRUE(ready_.load()) << "the server never reported ready";
 	EXPECT_GT(web_port_.load(), 0);
+	EXPECT_EQ(Quit(), 0);
+}
+// Every simulation service and the step action are served once the host is ready, and they reach the running host.
+TEST_F(StudioServerWebViewer, RosEntrypointAdvertisesTheSimulationApi)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	auto node     = std::make_shared<rclcpp::Node>("rosapi_smoke", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+	std::thread spin_thread([&executor] { executor->spin(); });
+	struct StopSpin
+	{
+		std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> executor;
+		std::thread &thread;
+		~StopSpin()
+		{
+			executor->cancel();
+			thread.join();
+		}
+	} stop_spin{ executor, spin_thread };
+
+	mujoco_ros::studio::RosStudioEmbedding embedding;
+	embedding.quit_requested = [this] { return quit_.load(); };
+	embedding.on_ready       = [this](StudioServerHandle &, mujoco_ros::SensorHub &) { ready_.store(true); };
+	std::packaged_task<int()> task(
+	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	exited_ = task.get_future();
+	worker_ = std::thread(std::move(task));
+	ASSERT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
+	ASSERT_TRUE(ready_.load()) << "the server never reported ready";
+
+	auto client_node       = std::make_shared<rclcpp::Node>("rosapi_smoke_client");
+	const char *services[] = { "attach_model",
+		                        "detach_body",
+		                        "set_pause",
+		                        "reset",
+		                        "shutdown",
+		                        "reload",
+		                        "reload_world",
+		                        "set_rt_factor",
+		                        "load_initial_joint_states",
+		                        "set_gravity",
+		                        "get_gravity",
+		                        "set_body_state",
+		                        "get_body_state",
+		                        "set_geom_properties",
+		                        "get_geom_properties",
+		                        "set_eq_constraint_parameters",
+		                        "get_eq_constraint_parameters",
+		                        "get_sim_info",
+		                        "get_loading_request_state",
+		                        "get_plugin_stats" };
+	for (const char *name : services) {
+		const std::string full = std::string("/rosapi_smoke/") + name;
+		EXPECT_TRUE(WaitUntil([&] { return client_node->get_service_names_and_types().count(full) > 0; }, 10s))
+		    << full << " is not advertised";
+	}
+
+	auto sim_info = client_node->create_client<mujoco_ros_msgs::srv::GetSimInfo>("/rosapi_smoke/get_sim_info");
+	ASSERT_TRUE(sim_info->wait_for_service(10s));
+	auto info = sim_info->async_send_request(std::make_shared<mujoco_ros_msgs::srv::GetSimInfo::Request>());
+	ASSERT_EQ(rclcpp::spin_until_future_complete(client_node, info, 10s), rclcpp::FutureReturnCode::SUCCESS);
+	const auto sim_state = info.get()->state;
+	EXPECT_TRUE(sim_state.model_valid);
+	EXPECT_TRUE(sim_state.paused) << "the host starts paused";
+	EXPECT_NE(sim_state.model_path.find("pendulum_world"), std::string::npos) << sim_state.model_path;
+
+	using Step = mujoco_ros_msgs::action::Step;
+	auto step  = rclcpp_action::create_client<Step>(client_node, "/rosapi_smoke/step");
+	ASSERT_TRUE(step->wait_for_action_server(10s));
+	Step::Goal goal;
+	goal.num_steps = 3;
+	auto accepted  = step->async_send_goal(goal);
+	ASSERT_EQ(rclcpp::spin_until_future_complete(client_node, accepted, 10s), rclcpp::FutureReturnCode::SUCCESS);
+	auto handle = accepted.get();
+	ASSERT_NE(handle, nullptr);
+	auto result = step->async_get_result(handle);
+	ASSERT_EQ(rclcpp::spin_until_future_complete(client_node, result, 20s), rclcpp::FutureReturnCode::SUCCESS);
+	const auto step_result = result.get();
+	EXPECT_EQ(step_result.code, rclcpp_action::ResultCode::SUCCEEDED);
+	EXPECT_TRUE(step_result.result->success);
+
 	EXPECT_EQ(Quit(), 0);
 }
 #endif

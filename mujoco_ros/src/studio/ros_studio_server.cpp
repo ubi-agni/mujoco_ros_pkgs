@@ -7,6 +7,7 @@
 #include <mujoco_ros/studio/attach_detach_service.hpp>
 #include <mujoco_ros/studio/description_prepare.hpp>
 #include <mujoco_ros/studio/description_source_resolve.hpp>
+#include <mujoco_ros/studio/ros_api_service.hpp>
 #include <mujoco_ros/util.hpp>
 
 #include "web_viewer_params.hpp"
@@ -18,6 +19,24 @@
 #include <mujoco_ros/ros_one/server_context.hpp>
 #include <mujoco_ros_msgs/AttachModel.h>
 #include <mujoco_ros_msgs/DetachBody.h>
+#include <actionlib/server/simple_action_server.h>
+#include <mujoco_ros_msgs/SetPause.h>
+#include <mujoco_ros_msgs/Reload.h>
+#include <mujoco_ros_msgs/ReloadWorld.h>
+#include <mujoco_ros_msgs/SetFloat.h>
+#include <mujoco_ros_msgs/GetStateUint.h>
+#include <mujoco_ros_msgs/SetGravity.h>
+#include <mujoco_ros_msgs/GetGravity.h>
+#include <mujoco_ros_msgs/SetBodyState.h>
+#include <mujoco_ros_msgs/GetBodyState.h>
+#include <mujoco_ros_msgs/SetGeomProperties.h>
+#include <mujoco_ros_msgs/GetGeomProperties.h>
+#include <mujoco_ros_msgs/SetEqualityConstraintParameters.h>
+#include <mujoco_ros_msgs/GetEqualityConstraintParameters.h>
+#include <mujoco_ros_msgs/GetSimInfo.h>
+#include <mujoco_ros_msgs/GetPluginStats.h>
+#include <mujoco_ros_msgs/StepAction.h>
+#include <std_srvs/Empty.h>
 #include <rosgraph_msgs/Clock.h>
 #else
 #include <mujoco_ros/ros_two/camera_stream_sink.hpp>
@@ -26,12 +45,31 @@
 #include <mujoco_ros/ros_two/server_context.hpp>
 #include <mujoco_ros_msgs/srv/attach_model.hpp>
 #include <mujoco_ros_msgs/srv/detach_body.hpp>
+#include <mujoco_ros_msgs/action/step.hpp>
+#include <mujoco_ros_msgs/srv/set_pause.hpp>
+#include <mujoco_ros_msgs/srv/reload.hpp>
+#include <mujoco_ros_msgs/srv/reload_world.hpp>
+#include <mujoco_ros_msgs/srv/set_float.hpp>
+#include <mujoco_ros_msgs/srv/get_state_uint.hpp>
+#include <mujoco_ros_msgs/srv/set_gravity.hpp>
+#include <mujoco_ros_msgs/srv/get_gravity.hpp>
+#include <mujoco_ros_msgs/srv/set_body_state.hpp>
+#include <mujoco_ros_msgs/srv/get_body_state.hpp>
+#include <mujoco_ros_msgs/srv/set_geom_properties.hpp>
+#include <mujoco_ros_msgs/srv/get_geom_properties.hpp>
+#include <mujoco_ros_msgs/srv/set_equality_constraint_parameters.hpp>
+#include <mujoco_ros_msgs/srv/get_equality_constraint_parameters.hpp>
+#include <mujoco_ros_msgs/srv/get_sim_info.hpp>
+#include <mujoco_ros_msgs/srv/get_plugin_stats.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
+#include <std_srvs/srv/empty.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #endif
 
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cerrno>
@@ -39,11 +77,17 @@
 #include <cstring>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace mujoco_ros::studio {
 
@@ -96,12 +140,6 @@ void RejectUnsupported(const ServerParams &params)
 	if (params.realtime.has_value() && *params.realtime != 1.0) {
 		MJR_WARN("realtime=%g is ignored: Studio paces the simulation from its own speed setting", *params.realtime);
 	}
-	MJR_WARN("The Studio host publishes /clock (plus configured camera streams) and serves only the attach_model and "
-	         "detach_body services. The other simulation ROS services are absent: set_pause, step, reset, reload, "
-	         "shutdown, set/get_body_state, set/get_geom_properties, set/get_gravity, "
-	         "set/get_eq_constraint_parameters, get_sim_info, get_plugin_stats, set_rt_factor, "
-	         "load_initial_joint_states and get_loading_request_state. Calls to them will block or fail; drive the "
-	         "simulation from the Studio UI instead.");
 }
 
 constexpr int kMaxPort = 65535;
@@ -249,8 +287,8 @@ void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &
 	options.on_quitting = [&services, next_quitting = std::move(next_quitting)] {
 		if (services && !services->Drain(kServiceDrainTimeout)) {
 			// Continuing would let the stuck call touch a destroyed Core.
-			MJR_ERROR("An attach/detach service call is still running %lld s after quit was requested; aborting to "
-			          "avoid a use-after-free",
+			MJR_ERROR("A service call is still running %lld s after quit was requested; aborting to avoid a "
+			          "use-after-free",
 			          static_cast<long long>(kServiceDrainTimeout.count()));
 			std::abort();
 		}
@@ -260,6 +298,415 @@ void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &
 		}
 	};
 }
+
+// The simulation service bodies, shared by both flavors: the message layouts are identical, so they are templates over
+// the request and response types, and each flavor only decides how a service is advertised. A refusal always reaches
+// the caller as success=false with the reason where the message has room for it; the others are logged.
+template <class Pose>
+RosPose ToRosPose(const Pose &pose)
+{
+	RosPose out;
+	out.position         = { pose.position.x, pose.position.y, pose.position.z };
+	out.orientation_xyzw = { pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w };
+	return out;
+}
+
+template <class Pose>
+void FromRosPose(const RosPose &in, Pose &pose)
+{
+	pose.position.x    = in.position[0];
+	pose.position.y    = in.position[1];
+	pose.position.z    = in.position[2];
+	pose.orientation.x = in.orientation_xyzw[0];
+	pose.orientation.y = in.orientation_xyzw[1];
+	pose.orientation.z = in.orientation_xyzw[2];
+	pose.orientation.w = in.orientation_xyzw[3];
+}
+
+template <class Msg>
+EqParameters ToEqParameters(const Msg &msg)
+{
+	EqParameters out;
+	out.name        = msg.name;
+	out.type        = msg.type.value;
+	out.active      = msg.active;
+	const auto &s   = msg.solver_parameters;
+	out.solver      = { s.dmin, s.dmax, s.width, s.midpoint, s.power, s.timeconst, s.dampratio };
+	out.element1    = msg.element1;
+	out.element2    = msg.element2;
+	out.torquescale = msg.torquescale;
+	out.anchor      = { msg.anchor.x, msg.anchor.y, msg.anchor.z };
+	out.relpose     = ToRosPose(msg.relpose);
+	out.polycoef.assign(msg.polycoef.begin(), msg.polycoef.end());
+	return out;
+}
+
+template <class Msg>
+void FromEqParameters(const EqParameters &in, Msg &msg)
+{
+	msg.name                        = in.name;
+	msg.type.value                  = static_cast<decltype(msg.type.value)>(in.type);
+	msg.active                      = in.active;
+	msg.solver_parameters.dmin      = in.solver[0];
+	msg.solver_parameters.dmax      = in.solver[1];
+	msg.solver_parameters.width     = in.solver[2];
+	msg.solver_parameters.midpoint  = in.solver[3];
+	msg.solver_parameters.power     = in.solver[4];
+	msg.solver_parameters.timeconst = in.solver[5];
+	msg.solver_parameters.dampratio = in.solver[6];
+	msg.element1                    = in.element1;
+	msg.element2                    = in.element2;
+	msg.torquescale                 = in.torquescale;
+	msg.anchor.x                    = in.anchor[0];
+	msg.anchor.y                    = in.anchor[1];
+	msg.anchor.z                    = in.anchor[2];
+	FromRosPose(in.relpose, msg.relpose);
+	msg.polycoef.assign(in.polycoef.begin(), in.polycoef.end());
+}
+
+class ServiceBodies
+{
+public:
+	using JointStatesReader = std::function<InitialJointStates()>;
+
+	ServiceBodies(middleware::MiddlewareCore &core, JointStatesReader read_joint_states)
+	    : gate_(core), read_joint_states_(std::move(read_joint_states))
+	{
+	}
+
+	RosApiGate &gate() { return gate_; }
+
+	template <class Req, class Res>
+	bool SetPause(const Req &req, Res &res)
+	{
+		const auto out =
+		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleSetPause(core, req.paused, req.admin_hash); });
+		res.success = Report("set_pause", out);
+		return true;
+	}
+
+	// std_srvs/Empty cannot carry a refusal, so the service call itself fails where the flavor can say so.
+	template <class Req, class Res>
+	bool Reset(const Req &, Res &)
+	{
+		return Report("reset", gate_.Run([](middleware::MiddlewareCore &core) { return HandleReset(core); }));
+	}
+
+	template <class Req, class Res>
+	bool Shutdown(const Req &, Res &)
+	{
+		return Report("shutdown", gate_.Run([](middleware::MiddlewareCore &core) { return HandleShutdown(core); }));
+	}
+
+	template <class Req, class Res>
+	bool Reload(const Req &req, Res &res)
+	{
+		const auto out =
+		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleReload(core, req.model, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool ReloadWorld(const Req &req, Res &res)
+	{
+		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
+         return HandleReloadWorld(core, req.model, req.admin_hash, req.set_pose, ToRosPose(req.pose));
+      });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool SetRtFactor(const Req &req, Res &res)
+	{
+		const auto out = gate_.Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleSetRealTimeFactor(core, req.value, req.admin_hash); });
+		res.success = Report("set_rt_factor", out);
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool LoadInitialJointStates(const Req &, Res &)
+	{
+		ServiceOutcome out;
+		try {
+			// Read per call so the latest parameters apply, and outside the gate: a read must not hold up quitting.
+			const InitialJointStates states = read_joint_states_();
+			out = gate_.Run([&](middleware::MiddlewareCore &core) { return HandleLoadInitialJointStates(core, states); });
+		} catch (const std::exception &e) {
+			out.message = e.what();
+		}
+		return Report("load_initial_joint_states", out);
+	}
+
+	template <class Req, class Res>
+	bool SetGravity(const Req &req, Res &res)
+	{
+		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
+         return HandleSetGravity(core, { req.gravity[0], req.gravity[1], req.gravity[2] }, req.admin_hash);
+      });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetGravity(const Req &req, Res &res)
+	{
+		const auto out =
+		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleGetGravity(core, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		for (std::size_t i = 0; i < 3; ++i) {
+			res.gravity[i] = out.gravity[i];
+		}
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool SetBodyState(const Req &req, Res &res)
+	{
+		BodyStateRequest request;
+		request.name        = req.state.name;
+		request.pose_frame  = req.state.pose.header.frame_id;
+		request.twist_frame = req.state.twist.header.frame_id;
+		request.pose        = ToRosPose(req.state.pose.pose);
+		const auto &twist   = req.state.twist.twist;
+		request.twist       = { twist.linear.x,  twist.linear.y,  twist.linear.z,
+			                     twist.angular.x, twist.angular.y, twist.angular.z };
+		request.mass        = req.state.mass;
+		request.set_pose    = req.set_pose;
+		request.set_twist   = req.set_twist;
+		request.set_mass    = req.set_mass;
+		request.reset_qpos  = req.reset_qpos;
+		const auto out      = gate_.Run(
+          [&](middleware::MiddlewareCore &core) { return HandleSetBodyState(core, request, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetBodyState(const Req &req, Res &res)
+	{
+		const auto out = gate_.Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleGetBodyState(core, req.name, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		if (out.success) {
+			res.state.name                 = out.name;
+			res.state.pose.header.frame_id = "world";
+			FromRosPose(out.pose, res.state.pose.pose);
+			res.state.twist.header.frame_id = "world";
+			auto &twist                     = res.state.twist.twist;
+			twist.linear.x                  = out.twist[0];
+			twist.linear.y                  = out.twist[1];
+			twist.linear.z                  = out.twist[2];
+			twist.angular.x                 = out.twist[3];
+			twist.angular.y                 = out.twist[4];
+			twist.angular.z                 = out.twist[5];
+			res.state.mass                  = static_cast<float>(out.mass);
+		}
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool SetGeomProperties(const Req &req, Res &res)
+	{
+		const auto &p = req.properties;
+		GeomPropertiesRequest request;
+		request.name         = p.name;
+		request.type         = p.type.value;
+		request.body_mass    = p.body_mass;
+		request.friction     = { p.friction_slide, p.friction_spin, p.friction_roll };
+		request.size         = { p.size_0, p.size_1, p.size_2 };
+		request.set_type     = req.set_type;
+		request.set_mass     = req.set_mass;
+		request.set_friction = req.set_friction;
+		request.set_size     = req.set_size;
+		const auto out       = gate_.Run(
+          [&](middleware::MiddlewareCore &core) { return HandleSetGeomProperties(core, request, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetGeomProperties(const Req &req, Res &res)
+	{
+		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
+         return HandleGetGeomProperties(core, req.geom_name, req.admin_hash);
+      });
+		res.success        = out.success;
+		res.status_message = out.message;
+		if (out.success) {
+			auto &p          = res.properties;
+			p.name           = out.name;
+			p.type.value     = static_cast<decltype(p.type.value)>(out.type);
+			p.body_mass      = static_cast<float>(out.body_mass);
+			p.friction_slide = static_cast<float>(out.friction[0]);
+			p.friction_spin  = static_cast<float>(out.friction[1]);
+			p.friction_roll  = static_cast<float>(out.friction[2]);
+			p.size_0         = static_cast<float>(out.size[0]);
+			p.size_1         = static_cast<float>(out.size[1]);
+			p.size_2         = static_cast<float>(out.size[2]);
+		}
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool SetEqConstraints(const Req &req, Res &res)
+	{
+		std::vector<EqParameters> parameters;
+		parameters.reserve(req.parameters.size());
+		for (const auto &msg : req.parameters) {
+			parameters.push_back(ToEqParameters(msg));
+		}
+		const auto out = gate_.Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleSetEqConstraints(core, parameters, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetEqConstraints(const Req &req, Res &res)
+	{
+		const std::vector<std::string> names(req.names.begin(), req.names.end());
+		const auto out = gate_.Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleGetEqConstraints(core, names, req.admin_hash); });
+		res.success        = out.success;
+		res.status_message = out.message;
+		for (const auto &parameters : out.parameters) {
+			FromEqParameters(parameters, res.parameters.emplace_back());
+		}
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetSimInfo(const Req &, Res &res)
+	{
+		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetSimInfo(core); });
+		if (!Report("get_sim_info", out)) {
+			// The response has no failure field; a default one would read as an idle, invalid model.
+			return false;
+		}
+		auto &state                     = res.state;
+		state.model_path                = out.info.model_path;
+		state.model_valid               = out.info.model_valid;
+		state.load_count                = static_cast<decltype(state.load_count)>(out.info.load_count);
+		state.loading_state.value       = static_cast<decltype(state.loading_state.value)>(out.info.loading_state);
+		state.loading_state.description = out.info.loading_description;
+		state.paused                    = out.info.paused;
+		state.pending_sim_steps         = static_cast<decltype(state.pending_sim_steps)>(out.info.pending_sim_steps);
+		state.rt_measured               = out.info.rt_measured;
+		state.rt_setting                = out.info.rt_setting;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetLoadingState(const Req &, Res &res)
+	{
+		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetLoadingState(core); });
+		if (!Report("get_loading_request_state", out)) {
+			return false;
+		}
+		res.state.value       = static_cast<decltype(res.state.value)>(out.value);
+		res.state.description = out.description;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool GetPluginStats(const Req &, Res &res)
+	{
+		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetPluginStats(core); });
+		if (!Report("get_plugin_stats", out)) {
+			return false;
+		}
+		for (const auto &stat : out.stats) {
+			auto &msg                   = res.stats.emplace_back();
+			msg.plugin_type             = stat.type;
+			msg.load_time               = static_cast<float>(stat.load_time);
+			msg.reset_time              = static_cast<float>(stat.reset_time);
+			msg.ema_steptime_control    = static_cast<float>(stat.ema_steptime_control);
+			msg.ema_steptime_passive    = static_cast<float>(stat.ema_steptime_passive);
+			msg.ema_steptime_render     = static_cast<float>(stat.ema_steptime_render);
+			msg.ema_steptime_last_stage = static_cast<float>(stat.ema_steptime_last_stage);
+		}
+		return true;
+	}
+
+private:
+	static bool Report(const char *service, const ServiceOutcome &out)
+	{
+		if (!out.success) {
+			MJR_ERROR("%s was refused: %s", service, out.message.c_str());
+		}
+		return out.success;
+	}
+
+	RosApiGate gate_;
+	JointStatesReader read_joint_states_;
+};
+
+// Runs step goals off the executor thread: a goal blocks until the steps are done, and the executor must stay free
+// to deliver the cancel request that ends it early.
+class StepWorkers
+{
+public:
+	~StepWorkers() { Join(); }
+
+	/// False once joined: the owner is shutting down and starts no more work.
+	bool Start(std::function<void()> work)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (closed_) {
+			return false;
+		}
+		for (auto it = workers_.begin(); it != workers_.end();) {
+			if (it->done->load()) {
+				it->thread.join();
+				it = workers_.erase(it);
+			} else {
+				++it;
+			}
+		}
+		auto done = std::make_shared<std::atomic<bool>>(false);
+		workers_.push_back(Worker{ std::thread([work = std::move(work), done] {
+			                           work();
+			                           done->store(true);
+		                           }),
+		                           done });
+		return true;
+	}
+
+	void Join()
+	{
+		std::list<Worker> workers;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			closed_ = true;
+			workers.swap(workers_);
+		}
+		for (auto &worker : workers) {
+			worker.thread.join();
+		}
+	}
+
+private:
+	struct Worker
+	{
+		std::thread thread;
+		std::shared_ptr<std::atomic<bool>> done;
+	};
+
+	std::mutex mutex_;
+	bool closed_ = false;
+	std::list<Worker> workers_;
+};
 
 #if MJR_ROS_VERSION == ROS_1
 
@@ -312,6 +759,129 @@ private:
 	std::shared_ptr<AttachDetachGate> gate_;
 	ros::ServiceServer attach_;
 	ros::ServiceServer detach_;
+};
+
+std::map<std::string, std::vector<double>> ReadJointMap(const ros::NodeHandle &nh, const std::string &key)
+{
+	std::map<std::string, std::vector<double>> joints;
+	if (!nh.hasParam(key)) {
+		return joints;
+	}
+	// Values are strings of space-separated numbers so that one-axis joints survive the parameter server's typing.
+	std::map<std::string, std::string> raw;
+	if (!nh.getParam(key, raw)) {
+		throw std::runtime_error(key + " must map joint names to strings of space-separated numbers");
+	}
+	for (const auto &[name, text] : raw) {
+		std::istringstream stream(text);
+		std::vector<double> values;
+		double value = 0.0;
+		while (stream >> value) {
+			values.push_back(value);
+		}
+		if (!stream.eof() || values.empty()) {
+			throw std::runtime_error(key + ": joint '" + name + "' has the unreadable value '" + text + "'");
+		}
+		joints[name] = std::move(values);
+	}
+	return joints;
+}
+
+InitialJointStates ReadInitialJointStates(const ros::NodeHandle &nh)
+{
+	InitialJointStates states;
+	states.positions  = ReadJointMap(nh, "initial_joint_positions/joint_map");
+	states.velocities = ReadJointMap(nh, "initial_joint_velocities/joint_map");
+	return states;
+}
+
+#define MJR_SERVE(Type, name, method)                                     \
+	servers_.push_back(nh.advertiseService<Type::Request, Type::Response>( \
+	    name, boost::function<bool(Type::Request &, Type::Response &)>(    \
+	              [bodies = bodies_](Type::Request &req, Type::Response &res) { return bodies->method(req, res); })))
+
+class SimulationServices
+{
+public:
+	SimulationServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	    : bodies_(std::make_shared<ServiceBodies>(core, [nh] { return ReadInitialJointStates(nh); }))
+	{
+		MJR_SERVE(mujoco_ros_msgs::SetPause, "set_pause", SetPause);
+		MJR_SERVE(std_srvs::Empty, "reset", Reset);
+		MJR_SERVE(std_srvs::Empty, "shutdown", Shutdown);
+		MJR_SERVE(mujoco_ros_msgs::Reload, "reload", Reload);
+		MJR_SERVE(mujoco_ros_msgs::ReloadWorld, "reload_world", ReloadWorld);
+		MJR_SERVE(mujoco_ros_msgs::SetFloat, "set_rt_factor", SetRtFactor);
+		MJR_SERVE(std_srvs::Empty, "load_initial_joint_states", LoadInitialJointStates);
+		MJR_SERVE(mujoco_ros_msgs::SetGravity, "set_gravity", SetGravity);
+		MJR_SERVE(mujoco_ros_msgs::GetGravity, "get_gravity", GetGravity);
+		MJR_SERVE(mujoco_ros_msgs::SetBodyState, "set_body_state", SetBodyState);
+		MJR_SERVE(mujoco_ros_msgs::GetBodyState, "get_body_state", GetBodyState);
+		MJR_SERVE(mujoco_ros_msgs::SetGeomProperties, "set_geom_properties", SetGeomProperties);
+		MJR_SERVE(mujoco_ros_msgs::GetGeomProperties, "get_geom_properties", GetGeomProperties);
+		MJR_SERVE(mujoco_ros_msgs::SetEqualityConstraintParameters, "set_eq_constraint_parameters", SetEqConstraints);
+		MJR_SERVE(mujoco_ros_msgs::GetEqualityConstraintParameters, "get_eq_constraint_parameters", GetEqConstraints);
+		MJR_SERVE(mujoco_ros_msgs::GetSimInfo, "get_sim_info", GetSimInfo);
+		MJR_SERVE(mujoco_ros_msgs::GetStateUint, "get_loading_request_state", GetLoadingState);
+		MJR_SERVE(mujoco_ros_msgs::GetPluginStats, "get_plugin_stats", GetPluginStats);
+		step_ = std::make_unique<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>>(
+		    nh, "step", [this](const mujoco_ros_msgs::StepGoalConstPtr &goal) { OnStepGoal(*goal); }, false);
+		step_->start();
+	}
+
+	/// See RosApiGate::Close.
+	bool Drain(std::chrono::milliseconds timeout) { return bodies_->gate().Close(timeout); }
+
+private:
+	void OnStepGoal(const mujoco_ros_msgs::StepGoal &goal)
+	{
+		const auto out = bodies_->gate().Run([&](middleware::MiddlewareCore &core) {
+			return HandleStep(
+			    core, goal.num_steps, [this] { return step_->isPreemptRequested() || !ros::ok(); },
+			    [this](unsigned left) {
+				    mujoco_ros_msgs::StepFeedback feedback;
+				    feedback.steps_left = static_cast<std::uint16_t>(left);
+				    step_->publishFeedback(feedback);
+			    });
+		});
+		mujoco_ros_msgs::StepResult result;
+		result.success = out.status == StepResult::Status::kSucceeded;
+		switch (out.status) {
+			case StepResult::Status::kSucceeded:
+				step_->setSucceeded(result);
+				break;
+			case StepResult::Status::kCancelled:
+				step_->setPreempted(result, out.message);
+				break;
+			case StepResult::Status::kRejected:
+				MJR_ERROR("step was refused: %s", out.message.c_str());
+				step_->setAborted(result, out.message);
+				break;
+		}
+	}
+
+	std::shared_ptr<ServiceBodies> bodies_;
+	std::vector<ros::ServiceServer> servers_;
+	// Last, so its execute thread stops before anything that thread uses goes away.
+	std::unique_ptr<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>> step_;
+};
+#undef MJR_SERVE
+
+class StudioServices
+{
+public:
+	StudioServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core) : attach_(nh, core), simulation_(nh, core) {}
+
+	bool Drain(std::chrono::milliseconds timeout)
+	{
+		const bool attach_drained     = attach_.Drain(timeout);
+		const bool simulation_drained = simulation_.Drain(timeout);
+		return attach_drained && simulation_drained;
+	}
+
+private:
+	AttachDetachServices attach_;
+	SimulationServices simulation_;
 };
 
 // nh.param would keep the default for a mistyped value and hide the configured listener.
@@ -420,10 +990,9 @@ int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
-	std::unique_ptr<AttachDetachServices> services;
-	ServeWhileRunning(options, services, [&nh](middleware::MiddlewareCore &core) {
-		return std::make_unique<AttachDetachServices>(nh, core);
-	});
+	std::unique_ptr<StudioServices> services;
+	ServeWhileRunning(options, services,
+	                  [&nh](middleware::MiddlewareCore &core) { return std::make_unique<StudioServices>(nh, core); });
 	LogWebViewerUrl(options);
 	return RunStudioServer(options);
 }
@@ -483,6 +1052,153 @@ private:
 	std::shared_ptr<AttachDetachGate> gate_;
 	rclcpp::Service<mujoco_ros_msgs::srv::AttachModel>::SharedPtr attach_;
 	rclcpp::Service<mujoco_ros_msgs::srv::DetachBody>::SharedPtr detach_;
+};
+
+// Launch overrides are declared automatically, so a joint's values are a double-array parameter under the prefix.
+std::map<std::string, std::vector<double>> ReadJointArrays(const rclcpp::Node &node, const std::string &prefix)
+{
+	std::map<std::string, std::vector<double>> joints;
+	std::vector<std::string> names;
+	for (const auto &name : node.list_parameters({ prefix }, 2).names) {
+		if (name.rfind(prefix + ".", 0) == 0) {
+			names.push_back(name);
+		}
+	}
+	for (const auto &parameter : node.get_parameters(names)) {
+		if (parameter.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
+			throw std::runtime_error(parameter.get_name() + " must be a double array");
+		}
+		joints[parameter.get_name().substr(prefix.size() + 1)] = parameter.as_double_array();
+	}
+	return joints;
+}
+
+InitialJointStates ReadInitialJointStates(const rclcpp::Node &node)
+{
+	InitialJointStates states;
+	states.positions  = ReadJointArrays(node, "initial_joint_states");
+	states.velocities = ReadJointArrays(node, "initial_joint_velocities");
+	return states;
+}
+
+#define MJR_SERVE(Type, name, method)                                                                                 \
+	servers_.push_back(node.create_service<Type>(                                                                      \
+	    "~/" name, [bodies = bodies_](const std::shared_ptr<Type::Request> req, std::shared_ptr<Type::Response> res) { \
+		    bodies->method(*req, *res);                                                                                 \
+	    }))
+
+class SimulationServices
+{
+public:
+	using Step       = mujoco_ros_msgs::action::Step;
+	using GoalHandle = rclcpp_action::ServerGoalHandle<Step>;
+
+	SimulationServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
+	    : bodies_(std::make_shared<ServiceBodies>(core, [&node] { return ReadInitialJointStates(node); }))
+	{
+		MJR_SERVE(mujoco_ros_msgs::srv::SetPause, "set_pause", SetPause);
+		MJR_SERVE(std_srvs::srv::Empty, "reset", Reset);
+		MJR_SERVE(std_srvs::srv::Empty, "shutdown", Shutdown);
+		MJR_SERVE(mujoco_ros_msgs::srv::Reload, "reload", Reload);
+		MJR_SERVE(mujoco_ros_msgs::srv::ReloadWorld, "reload_world", ReloadWorld);
+		MJR_SERVE(mujoco_ros_msgs::srv::SetFloat, "set_rt_factor", SetRtFactor);
+		MJR_SERVE(std_srvs::srv::Empty, "load_initial_joint_states", LoadInitialJointStates);
+		MJR_SERVE(mujoco_ros_msgs::srv::SetGravity, "set_gravity", SetGravity);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetGravity, "get_gravity", GetGravity);
+		MJR_SERVE(mujoco_ros_msgs::srv::SetBodyState, "set_body_state", SetBodyState);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetBodyState, "get_body_state", GetBodyState);
+		MJR_SERVE(mujoco_ros_msgs::srv::SetGeomProperties, "set_geom_properties", SetGeomProperties);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetGeomProperties, "get_geom_properties", GetGeomProperties);
+		MJR_SERVE(mujoco_ros_msgs::srv::SetEqualityConstraintParameters, "set_eq_constraint_parameters",
+		          SetEqConstraints);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetEqualityConstraintParameters, "get_eq_constraint_parameters",
+		          GetEqConstraints);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetSimInfo, "get_sim_info", GetSimInfo);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetStateUint, "get_loading_request_state", GetLoadingState);
+		MJR_SERVE(mujoco_ros_msgs::srv::GetPluginStats, "get_plugin_stats", GetPluginStats);
+		step_ = rclcpp_action::create_server<Step>(
+		    &node, "~/step",
+		    [](const rclcpp_action::GoalUUID &, std::shared_ptr<const Step::Goal>) {
+			    // Whether the steps are admitted is the host's call; it ends a refused goal as aborted.
+			    return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+		    },
+		    [](const std::shared_ptr<GoalHandle>) { return rclcpp_action::CancelResponse::ACCEPT; },
+		    [this](const std::shared_ptr<GoalHandle> goal) { OnAccepted(goal); });
+	}
+
+	/// See RosApiGate::Close. The goal threads end with the gate, so they are joined once it has drained.
+	bool Drain(std::chrono::milliseconds timeout)
+	{
+		const bool drained = bodies_->gate().Close(timeout);
+		if (drained) {
+			workers_.Join();
+		}
+		return drained;
+	}
+
+private:
+	void OnAccepted(const std::shared_ptr<GoalHandle> &goal)
+	{
+		const bool started = workers_.Start([bodies = bodies_, goal] { RunStepGoal(*bodies, goal); });
+		if (!started) {
+			goal->abort(std::make_shared<Step::Result>());
+		}
+	}
+
+	static void RunStepGoal(ServiceBodies &bodies, const std::shared_ptr<GoalHandle> &goal)
+	{
+		const auto num_steps = goal->get_goal()->num_steps;
+		const auto out       = bodies.gate().Run([&](middleware::MiddlewareCore &core) {
+         return HandleStep(
+             core, num_steps, [&] { return goal->is_canceling(); },
+             [&](unsigned left) {
+                auto feedback        = std::make_shared<Step::Feedback>();
+                feedback->steps_left = static_cast<std::uint16_t>(left);
+                goal->publish_feedback(feedback);
+             });
+      });
+		auto result          = std::make_shared<Step::Result>();
+		result->success      = out.status == StepResult::Status::kSucceeded;
+		try {
+			if (goal->is_canceling()) {
+				goal->canceled(result);
+			} else if (out.status == StepResult::Status::kSucceeded) {
+				goal->succeed(result);
+			} else {
+				MJR_ERROR("step was refused: %s", out.message.c_str());
+				goal->abort(result);
+			}
+		} catch (const std::exception &e) {
+			// A cancel that arrives between the check and the transition makes the transition invalid.
+			MJR_WARN("step goal could not be finished: %s", e.what());
+		}
+	}
+
+	std::shared_ptr<ServiceBodies> bodies_;
+	std::vector<std::shared_ptr<void>> servers_;
+	std::shared_ptr<rclcpp_action::Server<Step>> step_;
+	// Last, so the goal threads are joined before anything they use goes away.
+	StepWorkers workers_;
+};
+#undef MJR_SERVE
+
+class StudioServices
+{
+public:
+	StudioServices(rclcpp::Node &node, middleware::MiddlewareCore &core) : attach_(node, core), simulation_(node, core)
+	{
+	}
+
+	bool Drain(std::chrono::milliseconds timeout)
+	{
+		const bool attach_drained     = attach_.Drain(timeout);
+		const bool simulation_drained = simulation_.Drain(timeout);
+		return attach_drained && simulation_drained;
+	}
+
+private:
+	AttachDetachServices attach_;
+	SimulationServices simulation_;
 };
 
 // Parameters come from launch overrides (automatically declared), so an absent key is simply unset. A key of the
@@ -579,9 +1295,9 @@ int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_pt
 	if (embedding != nullptr) {
 		ApplyEmbedding(options, *embedding, factory);
 	}
-	std::unique_ptr<AttachDetachServices> services;
+	std::unique_ptr<StudioServices> services;
 	ServeWhileRunning(options, services, [&node](middleware::MiddlewareCore &core) {
-		return std::make_unique<AttachDetachServices>(*node, core);
+		return std::make_unique<StudioServices>(*node, core);
 	});
 	LogWebViewerUrl(options);
 	return RunStudioServer(options);

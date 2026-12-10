@@ -122,6 +122,14 @@ function(add_mujoco_ros_unit_test TEST_NAME)
         ../src/runtime_options.cpp
         ../src/studio/attach_detach_service.cpp
       )
+    elseif(TEST_NAME STREQUAL "ros_api_service_test")
+      set(MJR_UNIT_LINK_MAIN FALSE)
+      target_sources(${TEST_NAME} PRIVATE
+        $<TARGET_OBJECTS:mujoco_ros_middleware>
+        ../src/runtime_options.cpp
+        ../src/plugin_control_api.cpp
+        ../src/studio/ros_api_service.cpp
+      )
     elseif(TEST_NAME STREQUAL "viewer_registry_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/studio/viewer_registry.cpp)
@@ -247,6 +255,7 @@ add_mujoco_ros_unit_test(middleware_core_test SOURCES plugin_host/middleware_cor
 add_mujoco_ros_unit_test(model_edit_batch_test SOURCES plugin_host/model_edit_batch_test.cpp)
 add_mujoco_ros_unit_test(sim_time_policy_test SOURCES plugin_host/sim_time_policy_test.cpp)
 add_mujoco_ros_unit_test(attach_detach_service_test SOURCES studio/attach_detach_service_test.cpp)
+add_mujoco_ros_unit_test(ros_api_service_test SOURCES studio/ros_api_service_test.cpp)
 add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_test.cpp)
 add_mujoco_ros_unit_test(web_payload_test SOURCES studio/web_payload_test.cpp)
 add_mujoco_ros_unit_test(web_model_store_test SOURCES studio/web_model_store_test.cpp)
@@ -606,6 +615,32 @@ if(TARGET studio_attach_detach_test)
   )
   target_link_libraries(studio_attach_detach_test mujoco_ros_studio_adapter mujoco::studio project_option)
   target_compile_features(studio_attach_detach_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_ros_api_test studio/studio_ros_api_test.cpp TIMEOUT 180)
+  target_link_libraries(studio_ros_api_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_ros_api_test studio/studio_ros_api_test.cpp TIMEOUT 180)
+endif()
+if(TARGET studio_ros_api_test)
+  target_sources(studio_ros_api_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
+    ../src/runtime_options.cpp
+    ../src/studio/ros_api_service.cpp
+  )
+  target_compile_definitions(studio_ros_api_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_include_directories(studio_ros_api_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${GENERATED_HEADERS_DIR}
+    ${MUJOCO_DIR}/include
+    ${MUJOCO_DIR}/include/SDL2
+  )
+  target_link_libraries(studio_ros_api_test ${PROJECT_NAME} mujoco_ros_studio_adapter mujoco::studio project_option)
+  target_compile_features(studio_ros_api_test PRIVATE cxx_std_20)
 endif()
 
 if(ROS_VERSION EQUAL 1)

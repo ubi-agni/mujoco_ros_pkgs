@@ -86,6 +86,11 @@ float SimControl::GetSpeed() const
 	return step_control_->GetSpeed();
 }
 
+float SimControl::GetSpeedMeasured() const
+{
+	return step_control_->GetSpeedMeasured();
+}
+
 void SimControl::SetSpeed(float speed)
 {
 	if (!(speed > 0)) {

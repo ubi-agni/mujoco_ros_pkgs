@@ -11,6 +11,7 @@
 #include <mujoco_ros/plugin_host.hpp>
 #include <mujoco_ros/runtime_options.hpp>
 #include <mujoco_ros/simulation_control_state.hpp>
+#include <mujoco_ros/simulation_info.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -80,6 +81,15 @@ public:
 
 	// --- Simulation Control API (throws std::logic_error when no control backend is attached) ---
 	SimulationControlSnapshot GetControlSnapshot() const;
+	/// The control snapshot joined with what the host knows of its model (path, load count, measured speed) and the
+	/// real-time factor last applied, so remote clients get one consistent view. Throws what
+	/// IControlBackend::ControlHostLoadInfo and ControlRealTimeFactor throw.
+	SimulationInfo GetSimulationInfo() const;
+	/// 0 ready, 1 loading, >= 2 issued; see OperationalStatusDescription.
+	int OperationalStatus() const;
+	/// The host's own admin hash check: any hash passes outside eval mode. For callers that expose a request to
+	/// remote clients and have no Core setter to do the check.
+	bool VerifyAdminHash(const std::string &admin_hash) const;
 	bool TogglePaused(bool paused, const std::string &admin_hash = std::string(), bool blocking = false);
 	/// Parameter-driven pause (no unauthorized-pause check; callers are the parameter/reconfigure surfaces).
 	void SetPaused(bool paused, bool notify_settings_changed = true);
