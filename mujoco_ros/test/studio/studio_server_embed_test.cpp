@@ -15,6 +15,7 @@
 #include <mujoco_ros_msgs/srv/get_sim_info.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
+#include <std_srvs/srv/empty.hpp>
 #endif
 
 #include "middleware_fakes.hpp"
@@ -1162,6 +1163,81 @@ TEST_F(StudioServerWebViewer, RosEntrypointAdvertisesTheSimulationApi)
 	const auto step_result = result.get();
 	EXPECT_EQ(step_result.code, rclcpp_action::ResultCode::SUCCEEDED);
 	EXPECT_TRUE(step_result.result->success);
+
+	EXPECT_EQ(Quit(), 0);
+}
+
+// Joint states given as launch parameters are read by the entrypoint and written only when the service is called.
+TEST_F(StudioServerWebViewer, RosEntrypointAppliesInitialJointParametersOnServiceCall)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	node_options.append_parameter_override("initial_joint_states.joint1", std::vector<double>{ 0.3 });
+	node_options.append_parameter_override("initial_joint_states.joint2", std::vector<double>{ -0.4 });
+	node_options.append_parameter_override("initial_joint_velocities.joint2", std::vector<double>{ 0.2 });
+	auto node     = std::make_shared<rclcpp::Node>("rosapi_init_joints", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+	std::thread spin_thread([&executor] { executor->spin(); });
+	struct StopSpin
+	{
+		std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> executor;
+		std::thread &thread;
+		~StopSpin()
+		{
+			executor->cancel();
+			thread.join();
+		}
+	} stop_spin{ executor, spin_thread };
+
+	std::atomic<StudioServerHandle *> handle{ nullptr };
+	mujoco_ros::studio::RosStudioEmbedding embedding;
+	embedding.quit_requested = [this] { return quit_.load(); };
+	embedding.on_ready       = [this, &handle](StudioServerHandle &h, mujoco_ros::SensorHub &) {
+      handle.store(&h);
+      ready_.store(true);
+	};
+	std::packaged_task<int()> task(
+	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	exited_ = task.get_future();
+	worker_ = std::thread(std::move(task));
+	ASSERT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s))
+	    << "the host refused to start with initial joint parameters";
+	ASSERT_TRUE(ready_.load()) << "the server never reported ready";
+
+	struct Joint
+	{
+		double qpos = 0;
+		double qvel = 0;
+	};
+	const auto read_joint = [&handle](const char *name) {
+		Joint joint;
+		handle.load()->WithBorrowedModel([&](const mjModel *model, const mjData *data) {
+			const int id = mj_name2id(model, mjOBJ_JOINT, name);
+			ASSERT_GE(id, 0) << name;
+			joint.qpos = data->qpos[model->jnt_qposadr[id]];
+			joint.qvel = data->qvel[model->jnt_dofadr[id]];
+		});
+		return joint;
+	};
+	EXPECT_EQ(read_joint("joint1").qpos, 0.0) << "the host does not apply the parameters at startup";
+	EXPECT_EQ(read_joint("joint2").qvel, 0.0);
+
+	auto client_node = std::make_shared<rclcpp::Node>("rosapi_init_joints_client");
+	auto load        = client_node->create_client<std_srvs::srv::Empty>("/rosapi_init_joints/load_initial_joint_states");
+	ASSERT_TRUE(load->wait_for_service(10s));
+	auto response = load->async_send_request(std::make_shared<std_srvs::srv::Empty::Request>());
+	ASSERT_EQ(rclcpp::spin_until_future_complete(client_node, response, 10s), rclcpp::FutureReturnCode::SUCCESS);
+
+	EXPECT_NEAR(read_joint("joint1").qpos, 0.3, 1e-9);
+	EXPECT_NEAR(read_joint("joint2").qpos, -0.4, 1e-9);
+	EXPECT_NEAR(read_joint("joint2").qvel, 0.2, 1e-9);
+	EXPECT_EQ(read_joint("joint1").qvel, 0.0) << "a joint without a velocity entry is left alone";
 
 	EXPECT_EQ(Quit(), 0);
 }

@@ -445,6 +445,46 @@ TEST_F(StudioReloadWorld, ReloadWorldNonEmptyUpdatesSessionThenEmptyUsesNewWorld
 	EXPECT_EQ(data()->qpos[QposAdr("slider_joint")], 0.4);
 }
 
+// A full-model path load replaces the composed world and robot; an empty Reload world must not bring them back.
+TEST_F(StudioReloadWorld, SuccessfulPathLoadEndsTheSessionSoEmptyReloadWorldKeepsTheLoadedModel)
+{
+	ASSERT_TRUE(backend_.HasWorldReloadSession());
+	ASSERT_GE(mj_name2id(model(), mjOBJ_BODY, "base_link"), 0);
+	const std::string loaded = WriteWorldFile("loaded.xml", R"(<mujoco model="loaded">
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 0.1"/>
+    <body name="cart" pos="0 0 1">
+      <joint name="cart_hinge" type="hinge" axis="0 1 0"/>
+      <geom type="capsule" size="0.05 0.2"/>
+    </body>
+  </worldbody>
+</mujoco>)");
+
+	char error[1000] = "";
+	ASSERT_TRUE(Pump([&] { return core_.LoadModelFromString(loaded, error, sizeof(error)); })) << error;
+	Frames(3);
+	ASSERT_GE(mj_name2id(model(), mjOBJ_BODY, "cart"), 0);
+	ASSERT_LT(mj_name2id(model(), mjOBJ_BODY, "base_link"), 0);
+	EXPECT_FALSE(backend_.HasWorldReloadSession()) << "the loaded model is not the session's composition";
+
+	// Edited so a rebuild of the old session would be visible if it ran.
+	WriteWorld(World(kCrate));
+	Pump([this] { return core_.RequestReloadWorld(); });
+	Frames(3);
+
+	EXPECT_GE(mj_name2id(model(), mjOBJ_BODY, "cart"), 0) << "the loaded model is still the running one";
+	EXPECT_LT(mj_name2id(model(), mjOBJ_BODY, "base_link"), 0) << "the stale robot was not rebuilt";
+	EXPECT_LT(mj_name2id(model(), mjOBJ_GEOM, "crate"), 0) << "the stale world was not rebuilt";
+}
+
+TEST_F(StudioReloadWorld, FailedPathLoadKeepsTheSession)
+{
+	char error[1000] = "";
+	EXPECT_FALSE(Pump([&] { return core_.LoadModelFromString((dir_ / "missing.xml").string(), error, sizeof(error)); }));
+	Frames(2);
+	EXPECT_TRUE(backend_.HasWorldReloadSession()) << "a refused load keeps the prior model and its session";
+}
+
 TEST_F(StudioReloadWorld, ReloadWorldNonEmptyKeepsLazySpecSessionConsistent)
 {
 	const std::string other = WriteWorldFile("other_world.xml", World(kCrate));

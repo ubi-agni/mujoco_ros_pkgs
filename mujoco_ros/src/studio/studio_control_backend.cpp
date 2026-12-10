@@ -966,6 +966,14 @@ void StudioControlBackend::OnLoadDone(std::string error)
 	}
 	if (!error.empty()) {
 		ControlLogError("Model load failed: " + error);
+	} else {
+		// A full-model load replaces the world and robot the session composed, so a later empty Reload world must not
+		// rebuild them; with no session it falls back to a stock reload of the model just loaded.
+		std::lock_guard<std::mutex> lock(world_reload_mutex_);
+		if (world_reload_session_.has_value()) {
+			ControlLogDebug("Model load installed, ending the world reload session it replaced");
+			world_reload_session_.reset();
+		}
 	}
 	// Studio installs a new model either way (the loaded one, or its empty model after a failure), so the load ends at
 	// the next OnModelBound and not before.
