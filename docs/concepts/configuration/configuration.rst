@@ -195,7 +195,8 @@ Initial joint states are configured as maps from MuJoCo joint names to string va
        ball_joint: "0 0 0"
        free_joint: "0 0 0 0 0 0"
 
-The values are applied when the model loads, resets, reloads, or when ``load_initial_joint_states`` is called.
+The legacy ``mujoco_server`` applies the values when the model loads, resets or reloads, and when ``load_initial_joint_states`` is called.
+The Studio host starts with these parameters set but applies them only when ``load_initial_joint_states`` is called; a load, reset or reload does not apply them.
 
 Evaluation Mode
 ---------------

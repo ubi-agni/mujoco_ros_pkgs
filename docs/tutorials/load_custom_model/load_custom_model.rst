@@ -35,6 +35,7 @@ Load Initial Joint States
 -------------------------
 
 Initial joint positions and velocities are loaded from ``initial_joint_positions/joint_map`` and ``initial_joint_velocities/joint_map`` when the model is loaded, reset, or reloaded.
+The Studio host applies them only when the ``load_initial_joint_states`` service is called.
 Values should be strings so the ROS parameter server preserves the intended vector shape:
 
 .. code-block:: yaml

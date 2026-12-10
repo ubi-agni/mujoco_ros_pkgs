@@ -163,9 +163,16 @@ actuators of the robot keep their names across a successful reload. A stock
 reload after a successful Reload world loads the reloaded world.
 
 The stock **Reload** action is unchanged. It still resets physics to the new
-model's initial state. On Studio, the stock reload request is not supported.
-Use Reload world from the Studio **Simulation** menu, or from the Control API,
-to swap in a world edit. The Control API path is not gated on the viewer role.
+model's initial state, and on Studio the ROS ``reload`` service and the Control
+API serve it too. Use Reload world from the Studio **Simulation** menu, or from
+the Control API or the ``reload_world`` service, to swap in a world edit while
+keeping state. The Control API path is not gated on the viewer role.
+
+Loading a different full model (a non-empty ``model`` in ``reload``, or a model
+string or path through the Control API) replaces the world and robot the Reload
+world session composed, so that session ends. A later empty Reload world then
+does a stock reload of the model you loaded instead of rebuilding the earlier
+world and robot.
 
 Passive viewers, including Web viewers, see Reload world disabled.
 

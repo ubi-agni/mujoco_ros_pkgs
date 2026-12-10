@@ -169,7 +169,7 @@ Public APIs speak only of URDF/SRDF text inject and Extended Params custom
 tags. Downstream packages own any vendor-specific rewrite or tag schema.
 
 ``realtime``
-  Desired real-time factor. The Studio host paces the simulation from Studio's own speed setting, so values other than ``1.0`` are ignored with a warning. To run faster than real time or unbound, use the Python ``set_rt_factor`` (``> 1`` is faster, ``0.0`` is unbound).
+  Desired real-time factor. The Studio host paces the simulation from Studio's own speed setting, so values other than ``1.0`` are ignored with a warning. To run faster than real time or unbound, call the ROS ``set_rt_factor`` service or the Python ``set_rt_factor`` (``> 1`` is faster, ``0.0`` is unbound).
 
 ``num_sim_steps``
   Automatically exits after this many MuJoCo simulation steps. ``-1`` disables the limit.

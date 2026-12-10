@@ -14,7 +14,7 @@ Simulation Control
 
 ``reload`` (``mujoco_ros_msgs/Reload``)
   Reloads the current model or loads a replacement model string/path from the request.
-  The Studio host advertises the same service. An empty ``model`` reloads the current file or buffer; a non-empty ``model`` loads that string or path as a full model.
+  The Studio host advertises the same service. An empty ``model`` reloads the current file or buffer; a non-empty ``model`` loads that string or path as a full model. A successful full-model load ends the ``reload_world`` session, so a later empty ``reload_world`` does a stock reload of the loaded model instead of rebuilding the earlier world and robot.
 
 ``reload_world`` (``mujoco_ros_msgs/ReloadWorld``)
   Re-reads a world file and composes the session's already converted robot into it, keeping ``qpos``, ``qvel``, ``time``, ``ctrl`` and ``act``. It is a separate service from ``reload``: ``reload`` replaces the model and resets state, while ``reload_world`` preserves state or fails and keeps the prior model. Studio host only.
@@ -27,7 +27,7 @@ Simulation Control
   Changes the desired real-time factor. Values above 1 run faster than real time and ``0`` is unbound. Requires the admin hash in ``eval_mode``.
 
 ``load_initial_joint_states`` (``std_srvs/Empty``)
-  Re-applies configured initial joint positions and velocities.
+  Re-applies configured initial joint positions and velocities. The Studio host applies them only on this call, not when a model loads, resets or reloads.
 
 ``get_loading_request_state`` (``mujoco_ros_msgs/GetStateUint``)
   Reports the current loading request state.
@@ -88,7 +88,8 @@ The Studio host advertises the full simulation service and action surface on thi
 
 Known differences from the legacy server:
 
-* ``reset``, ``shutdown`` and ``load_initial_joint_states`` use ``std_srvs/Empty``, which cannot carry a refusal. In ``eval_mode`` without a valid admin hash they only log the refusal; the caller sees a normal response.
+* ``reset``, ``shutdown`` and ``load_initial_joint_states`` use ``std_srvs/Empty``, which cannot carry a refusal. When the host refuses one (for example ``eval_mode`` without a valid admin hash, or an unknown joint name), it logs the refusal. On ROS 2 the caller still sees a normal response; on ROS 1 the call fails.
+* Initial joint states in the parameters are applied only when ``load_initial_joint_states`` is called, not when a model loads, resets or reloads.
 * Unpausing through ``set_pause`` is not gated by the admin hash, as before.
 * Initial joint position and velocity maps fail the whole call when a joint name is unknown; the legacy server skipped unknown joints.
 
