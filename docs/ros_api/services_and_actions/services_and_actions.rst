@@ -14,13 +14,17 @@ Simulation Control
 
 ``reload`` (``mujoco_ros_msgs/Reload``)
   Reloads the current model or loads a replacement model string/path from the request.
-  On the Studio host the stock reload is not supported yet. To pick up a world file edit with the robot kept, use **Reload world** in the Studio **Simulation** menu or the Control API. There is no ROS service for Reload world in this release.
+  The Studio host advertises the same service. An empty ``model`` reloads the current file or buffer; a non-empty ``model`` loads that string or path as a full model.
+
+``reload_world`` (``mujoco_ros_msgs/ReloadWorld``)
+  Re-reads a world file and composes the session's already converted robot into it, keeping ``qpos``, ``qvel``, ``time``, ``ctrl`` and ``act``. It is a separate service from ``reload``: ``reload`` replaces the model and resets state, while ``reload_world`` preserves state or fails and keeps the prior model. Studio host only.
+  An empty ``model`` re-reads the current world. A non-empty ``model`` must be a **filesystem path** to a world file; raw MJCF text is not accepted. With ``set_pose`` true, ``pose`` replaces the world's ``spawn_frame`` as the robot placement (the quaternion is ROS ``x y z w`` order); with ``set_pose`` false the world's ``spawn_frame`` is used. After a successful call, later empty ``reload_world`` calls and the Studio **Reload world** action use the new world and pose. A failed call keeps the prior model and session.
 
 ``shutdown`` (``std_srvs/Empty``)
   Requests server shutdown.
 
 ``set_rt_factor`` (``mujoco_ros_msgs/SetFloat``)
-  Changes the desired real-time factor.
+  Changes the desired real-time factor. Values above 1 run faster than real time and ``0`` is unbound. Requires the admin hash in ``eval_mode``.
 
 ``load_initial_joint_states`` (``std_srvs/Empty``)
   Re-applies configured initial joint positions and velocities.
@@ -76,6 +80,17 @@ Step Action
 
 ``step`` (``mujoco_ros_msgs/StepAction``)
   Steps a paused simulation for ``num_steps`` MuJoCo steps. Feedback reports ``steps_left``. The action succeeds when all requested steps complete and is preempted if the simulation is unpaused, reset, shut down, or the action is canceled.
+
+Studio Host Surface
+-------------------
+
+The Studio host advertises the full simulation service and action surface on this page, plus ``reload_world`` and the ``step`` action; the attach and detach services work as described above. Services that mutate the model are routed through the same Simulation Control API as the Studio UI and Python.
+
+Known differences from the legacy server:
+
+* ``reset``, ``shutdown`` and ``load_initial_joint_states`` use ``std_srvs/Empty``, which cannot carry a refusal. In ``eval_mode`` without a valid admin hash they only log the refusal; the caller sees a normal response.
+* Unpausing through ``set_pause`` is not gated by the admin hash, as before.
+* Initial joint position and velocity maps fail the whole call when a joint name is unknown; the legacy server skipped unknown joints.
 
 Admin Hash
 ----------
