@@ -316,6 +316,27 @@ TEST(ServerContext, ControlApiQueuesRequestsWithTheCoreRules)
 	EXPECT_FALSE(control.ApplyRuntimeOptions({}).ok()) << "the Loading Window still rejects option writes";
 }
 
+// A rejected factor must reach the plugin as an exception: a void setter that swallowed it would let a caller believe
+// the simulation runs at a pace it does not.
+TEST(ServerContext, ControlApiSetRealTimeFactorReachesTheHostAndPropagatesRejection)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	auto &control = context.control_api();
+
+	control.SetRealTimeFactor(0.0);
+	EXPECT_EQ(control.RealTimeFactor(), 0.0);
+	control.SetRealTimeFactor(2.5);
+	EXPECT_EQ(control.RealTimeFactor(), 2.5);
+	EXPECT_EQ(core.RealTimeFactor(), 2.5);
+
+	backend.reject_real_time_factor = true;
+	EXPECT_THROW(control.SetRealTimeFactor(-1.0), std::invalid_argument);
+	EXPECT_EQ(control.RealTimeFactor(), 2.5) << "a rejected factor must leave the prior one";
+}
+
 class ResetRequestingAdapter final : public IPluginAdapter
 {
 public:

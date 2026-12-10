@@ -39,6 +39,16 @@ bool PluginControlApi::RequestShutdown(const std::string &admin_hash)
 	return core_.RequestShutdown(admin_hash);
 }
 
+void PluginControlApi::SetRealTimeFactor(double factor)
+{
+	core_.SetRealTimeFactor(factor);
+}
+
+double PluginControlApi::RealTimeFactor() const
+{
+	return core_.RealTimeFactor();
+}
+
 RuntimeOptionsTransactionResult PluginControlApi::GetRuntimeOptions()
 {
 	return core_.GetRuntimeOptions();

@@ -650,6 +650,16 @@ bool MiddlewareCore::RequestShutdown(const std::string &admin_hash)
 	return true;
 }
 
+void MiddlewareCore::SetRealTimeFactor(double factor)
+{
+	Backend().ControlSetRealTimeFactor(factor);
+}
+
+double MiddlewareCore::RealTimeFactor() const
+{
+	return Backend().ControlRealTimeFactor();
+}
+
 void MiddlewareCore::Reset()
 {
 	auto &backend = Backend();

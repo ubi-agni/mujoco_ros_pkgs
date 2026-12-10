@@ -333,6 +333,138 @@ TEST(StudioServerEmbedding, PluginLoadSeesNoDescriptionForAPlainMjcfModel)
 	EXPECT_EQ(seen.description, nullptr);
 }
 
+// Calls the real-time factor setter from inside the physics callback once armed, as a misbehaving plugin would.
+struct RtFactorProbe
+{
+	std::atomic<bool> armed{ false };
+	std::atomic<int> outcome{ 0 }; // 0 = not tried, 1 = logic_error, 2 = no throw, 3 = other exception
+};
+
+class RtFactorProbeAdapter final : public mujoco_ros::IPluginAdapter
+{
+public:
+	RtFactorProbeAdapter(mujoco_ros::ServerContext &context, RtFactorProbe &probe) : context_(context), probe_(probe) {}
+
+	const std::string &Name() const override { return name_; }
+	const std::string &Type() const override { return type_; }
+	bool Load(const mjModel *, mjData *, std::string &) override { return true; }
+	void Control(const mjModel *, mjData *) override
+	{
+		if (!probe_.armed.load() || probe_.outcome.load() != 0) {
+			return;
+		}
+		try {
+			context_.control_api().SetRealTimeFactor(3.0);
+			probe_.outcome.store(2);
+		} catch (const std::logic_error &) {
+			probe_.outcome.store(1);
+		} catch (...) {
+			probe_.outcome.store(3);
+		}
+	}
+	void Passive(const mjModel *, mjData *) override {}
+	void Render(const mjModel *, mjData *, mjvScene *) override {}
+	void LastStage(const mjModel *, mjData *) override {}
+	void Reset() override {}
+	void GeometryChanged(const mjModel *, mjData *, int) override {}
+	mujoco_ros::PluginStat Statistics() const override { return {}; }
+	void *BackendObject() override { return nullptr; }
+
+private:
+	mujoco_ros::ServerContext &context_;
+	RtFactorProbe &probe_;
+	std::string name_ = "rt_factor_probe";
+	std::string type_ = "test/RtFactorProbe";
+};
+
+class RtFactorProbeFactory final : public mujoco_ros::IPluginAdapterFactory
+{
+public:
+	RtFactorProbeFactory(mujoco_ros::middleware::MiddlewareCore &core, RtFactorProbe &probe)
+	    : context_("srv", "/srv", core, sensors_, nullptr), probe_(probe)
+	{
+	}
+	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	{
+		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		adapters.push_back(std::make_unique<RtFactorProbeAdapter>(context_, probe_));
+		return adapters;
+	}
+
+private:
+	mujoco_ros::SensorHub sensors_;
+	NoTfContext context_;
+	RtFactorProbe &probe_;
+};
+
+// The plugin-facing Control API reaches the same Studio backend as the embedding handle: 0 (unbound) and a factor
+// above 1 are applied and read back, a bad factor throws and leaves the prior one, and the setter refuses to wait on
+// the physics thread from a plugin callback instead of stalling the step loop.
+TEST(StudioServerEmbedding, PluginControlApiSetRealTimeFactor)
+{
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	AtomicTimePublisher clock;
+	RtFactorProbe probe;
+	std::atomic<bool> quit{ false };
+	std::atomic<StudioServerHandle *> handle{ nullptr };
+
+	StudioServerOptions options;
+	options.gfx_mode       = "opengl_headless";
+	options.modelfile      = TEST_MODEL_FILE;
+	options.start_paused   = false;
+	options.config_source  = &config;
+	options.time_publisher = &clock;
+	options.handle_signals = false;
+	options.quit_requested = [&quit] { return quit.load(); };
+	options.on_ready       = [&handle](StudioServerHandle &h) { handle.store(&h); };
+	options.on_quitting    = [&handle] { handle.store(nullptr); };
+	options.plugin_factory = [&probe](mujoco_ros::middleware::MiddlewareCore &core,
+	                                  mujoco_ros::rendering::OffscreenHost &) {
+		return std::make_unique<RtFactorProbeFactory>(core, probe);
+	};
+
+	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	auto exited = task.get_future();
+	std::thread worker(std::move(task));
+
+	const bool ready = WaitUntil([&] { return handle.load() != nullptr; }, 20s);
+	if (ready) {
+		auto &core = handle.load()->core();
+		EXPECT_TRUE(WaitUntil(
+		    [&] { return core.GetControlSnapshot().model_lifecycle == ModelLifecyclePhase::kOperational; }, 10s));
+		mujoco_ros::PluginControlApi api(core);
+
+		api.SetRealTimeFactor(0.0);
+		EXPECT_EQ(api.RealTimeFactor(), 0.0);
+		EXPECT_EQ(handle.load()->RealTimeFactor(), 0.0) << "the Control API and the embedding handle share one backend";
+
+		api.SetRealTimeFactor(2.0);
+		EXPECT_NEAR(api.RealTimeFactor(), 2.0, 1e-6);
+		EXPECT_NEAR(handle.load()->RealTimeFactor(), 2.0, 1e-6);
+
+		EXPECT_THROW(api.SetRealTimeFactor(-1.0), std::invalid_argument);
+		EXPECT_THROW(api.SetRealTimeFactor(0.0001), std::invalid_argument);
+		EXPECT_THROW(api.SetRealTimeFactor(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
+		EXPECT_THROW(api.SetRealTimeFactor(std::numeric_limits<double>::infinity()), std::invalid_argument);
+		EXPECT_NEAR(api.RealTimeFactor(), 2.0, 1e-6) << "a rejected factor must leave the prior one";
+
+		probe.armed.store(true);
+		EXPECT_TRUE(WaitUntil([&] { return probe.outcome.load() != 0; }, 10s)) << "the probe never ran in a callback";
+		EXPECT_EQ(probe.outcome.load(), 1) << "the setter must refuse with std::logic_error inside a physics callback";
+		EXPECT_NEAR(api.RealTimeFactor(), 2.0, 1e-6) << "a refused call must not change the factor";
+	}
+
+	quit.store(true);
+	if (exited.wait_for(20s) != std::future_status::ready) {
+		worker.detach();
+		FAIL() << "Studio did not quit through quit_requested";
+	}
+	worker.join();
+	ASSERT_TRUE(ready) << "the embedded server never reported ready";
+	EXPECT_EQ(exited.get(), 0);
+}
+
 // ---- Web viewer: the real listener inside the server, over loopback ----
 
 namespace web_client = mujoco_ros::test::web;

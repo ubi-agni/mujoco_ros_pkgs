@@ -1479,6 +1479,16 @@ void EnvControlBackend::ControlDetachBody(const std::string &)
 	throw std::logic_error("Detach is not supported by MujocoEnv");
 }
 
+void EnvControlBackend::ControlSetRealTimeFactor(double)
+{
+	throw std::logic_error("Setting the real-time factor through the Control API is not supported by MujocoEnv");
+}
+
+double EnvControlBackend::ControlRealTimeFactor() const
+{
+	throw std::logic_error("Reading the real-time factor through the Control API is not supported by MujocoEnv");
+}
+
 void EnvControlBackend::ControlLogDebug(const std::string &message)
 {
 	MJR_DEBUG("%s", message.c_str());

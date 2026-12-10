@@ -48,6 +48,8 @@ public:
 	std::string ControlAttachFromPath(const std::string &path, const std::string &parent_name) override;
 	std::string ControlAttachFromSpec(mjSpec *child, const std::string &parent_name) override;
 	void ControlDetachBody(const std::string &body_name) override;
+	void ControlSetRealTimeFactor(double factor) override;
+	double ControlRealTimeFactor() const override;
 	void ControlLogDebug(const std::string &message) override;
 	void ControlLogWarn(const std::string &message) override;
 	void ControlLogError(const std::string &message) override;

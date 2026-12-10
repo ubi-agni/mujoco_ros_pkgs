@@ -117,6 +117,14 @@ public:
 	/// Removes the body named `body_name` and its subtree; any body name is accepted, including robot bodies.
 	void DetachBody(const std::string &body_name, const std::string &admin_hash);
 
+	// --- Real-time factor ---
+	/// 0 = unbound, otherwise an exact multiple of real time (above 1 allowed). Waits for the host to apply it, so
+	/// not from a physics callback. Throws what IControlBackend::ControlSetRealTimeFactor throws; the prior factor
+	/// stays on a throw. No admin_hash gate here: the caller that exposes it to a remote client gates it.
+	void SetRealTimeFactor(double factor);
+	/// The factor last applied (0 = unbound).
+	double RealTimeFactor() const;
+
 	// --- Runtime Options ---
 	RuntimeOptionsTransactionResult GetRuntimeOptions();
 	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);

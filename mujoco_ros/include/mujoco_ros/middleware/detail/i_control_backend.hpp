@@ -82,6 +82,16 @@ public:
 	/// Removes the body named `body_name` and its subtree.
 	virtual void ControlDetachBody(const std::string &body_name) = 0;
 
+	/// Sets the real-time factor the physics loop is paced at: 0 = unbound (as fast as possible), any other value an
+	/// exact multiple of real time (above 1 allowed). Throws std::invalid_argument for a negative, non-finite or
+	/// unrepresentable factor (the prior factor stays), std::logic_error when the host cannot pace (or the caller
+	/// is the physics thread, which the host cannot wait on), and std::runtime_error when the host does not apply it
+	/// in time. Never silently clamps.
+	virtual void ControlSetRealTimeFactor(double factor) = 0;
+	/// The factor last applied by ControlSetRealTimeFactor (0 = unbound). Throws std::logic_error when the host
+	/// has none.
+	virtual double ControlRealTimeFactor() const = 0;
+
 	virtual void ControlLogDebug(const std::string &message) = 0;
 	virtual void ControlLogWarn(const std::string &message)  = 0;
 	virtual void ControlLogError(const std::string &message) = 0;

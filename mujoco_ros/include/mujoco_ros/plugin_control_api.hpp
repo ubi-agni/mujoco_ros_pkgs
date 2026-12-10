@@ -21,6 +21,7 @@ class MiddlewareCore;
  *
  * RequestReset(), RequestReload() and RequestReloadWorld() are the exception on the Studio host: they wait for the
  * physics thread, so from inside a physics callback they log an error and return false without queuing anything.
+ * SetRealTimeFactor() waits too, and throws instead (see there).
  *
  * Plugin Host lifecycle and dispatch (rebind, quiesce, attach, dispatch, plugin access) are not reachable from here.
  */
@@ -48,6 +49,15 @@ public:
 	bool RequestReloadWorld();
 	/// Requires the admin hash like pausing; false when it is rejected.
 	bool RequestShutdown(const std::string &admin_hash = std::string());
+
+	/// Paces the physics loop: 0 = unbound (as fast as possible), otherwise an exact multiple of real time (above 1
+	/// allowed). Not gated by the admin hash; an adapter that exposes it to remote clients must gate it. Unlike the
+	/// other requests it waits for the physics thread and throws instead of returning false: std::invalid_argument
+	/// for a negative, non-finite or below-minimum factor (the prior factor stays), std::logic_error from a physics
+	/// callback or on a host that cannot pace, std::runtime_error when the physics thread does not apply it in time.
+	void SetRealTimeFactor(double factor);
+	/// The factor last applied (0 = unbound).
+	double RealTimeFactor() const;
 
 	RuntimeOptionsTransactionResult GetRuntimeOptions();
 	RuntimeOptionsTransactionResult ApplyRuntimeOptions(const std::vector<RuntimeOptionInput> &input);

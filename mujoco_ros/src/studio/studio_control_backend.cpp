@@ -1058,6 +1058,20 @@ void StudioControlBackend::ControlDetachBody(const std::string &body_name)
 	RunAttach(request);
 }
 
+void StudioControlBackend::ControlSetRealTimeFactor(double factor)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("The real-time factor cannot be set inside a physics callback: it waits for the "
+		                       "physics thread");
+	}
+	SetRealTimeFactor(factor);
+}
+
+double StudioControlBackend::ControlRealTimeFactor() const
+{
+	return RealTimeFactor();
+}
+
 void StudioControlBackend::ControlLogDebug(const std::string &message)
 {
 	if (log_debug_) {

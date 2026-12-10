@@ -112,6 +112,14 @@ public:
 			throw std::runtime_error("Detach failed");
 		}
 	}
+	void ControlSetRealTimeFactor(double factor) override
+	{
+		if (reject_real_time_factor) {
+			throw std::invalid_argument("Real-time factor rejected by the host");
+		}
+		real_time_factor = factor;
+	}
+	double ControlRealTimeFactor() const override { return real_time_factor; }
 	void ControlLogDebug(const std::string &) override {}
 	void ControlLogWarn(const std::string &) override {}
 	void ControlLogError(const std::string &message) override { errors.push_back(message); }
@@ -132,6 +140,9 @@ public:
 	int copy_back_calls           = 0;
 	// Throws std::logic_error from reset/reload, as the Studio host does.
 	bool reject_reset_reload = false;
+	// Throws std::invalid_argument from the real-time factor setter, as the Studio host does for a bad factor.
+	bool reject_real_time_factor = false;
+	double real_time_factor      = 1.0;
 	// Attach/Detach: last call is recorded; the root name is returned unless throw_on_attach_detach is set.
 	std::string attach_result_name = "sphere";
 	bool throw_on_attach_detach    = false;
