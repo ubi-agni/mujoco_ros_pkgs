@@ -44,15 +44,26 @@ struct ControllerView
 	std::uint32_t camera_generation = 0;
 };
 
+/// The Active viewer's visualization options, scene render flags and perturb, which browsers render with so they see
+/// what the Active viewer sees.
+struct ActiveViewState
+{
+	mjvOption vis_options;
+	mjtByte render_flags[mjNRNDFLAG];
+	mjvPerturb perturb;
+};
+
 /**
  * Serializes `slot` as a browser state payload stamped with `model_crc32`. `model` is the model the browser fetched
- * (the bundle's); the render block carries the slot's live opt, vis and stat, the library default perturb,
- * visualization options and scene render flags, and a camera: the controller's when `controller` is set, else a free
- * camera framed on the model statistics that a spectator's browser keeps moving itself. Throws std::invalid_argument
- * when the slot's state does not fit `model`.
+ * (the bundle's); the render block carries the slot's live opt, vis and stat, and a camera: the controller's when
+ * `controller` is set, else a free camera framed on the model statistics that a spectator's browser keeps moving
+ * itself. Visualization options, scene render flags and perturb are `active`'s; with no Active viewer (`active` null)
+ * they are the library defaults with geom group 2 hidden, as Studio starts. Throws std::invalid_argument when the
+ * slot's state does not fit `model`.
  */
 std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32,
-                                         const ControllerView *controller = nullptr);
+                                         const ControllerView *controller = nullptr,
+                                         const ActiveViewState *active    = nullptr);
 
 /**
  * Hands the camera between the controlling browser and the host with the stock client's rules: the browser moves the

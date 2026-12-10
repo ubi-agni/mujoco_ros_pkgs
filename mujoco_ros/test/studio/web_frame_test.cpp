@@ -73,6 +73,7 @@ namespace {
 
 using mujoco::studio::Bytes;
 using mujoco::studio::WebUiPort;
+using mujoco_ros::studio::web::ActiveViewState;
 using mujoco_ros::studio::web::BuildStatePayload;
 using mujoco_ros::studio::web::CaptureState;
 using mujoco_ros::studio::web::ClientCameraSync;
@@ -225,15 +226,73 @@ TEST(WebFrame, PayloadCameraFramesScene)
 	}
 	EXPECT_GE(p.render.camera.distance, sim.model->stat.extent) << "the camera must see the whole scene";
 
-	mjvOption default_options;
-	mjv_defaultOption(&default_options);
-	EXPECT_EQ(std::memcmp(&p.render.vis_options, &default_options, sizeof(mjvOption)), 0);
-	mjvPerturb default_perturb;
-	mjv_defaultPerturb(&default_perturb);
-	EXPECT_EQ(std::memcmp(&p.render.perturb, &default_perturb, sizeof(mjvPerturb)), 0);
 	EXPECT_EQ(p.view.viewer_input.mouse_focus, 0) << "a spectator never drives the viewer's input mapping";
 	EXPECT_EQ(p.view.viewer_input.keyboard_focus, 0);
 	EXPECT_EQ(p.view.extra_geom_count, 0u);
+}
+
+mjvOption VacantVisOptions()
+{
+	mjvOption options;
+	mjv_defaultOption(&options);
+	options.geomgroup[2] = 0;
+	return options;
+}
+
+TEST(WebFrame, VacantActivePayloadHidesGeomGroup2)
+{
+	Sim sim(kOneBody);
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	const Parsed p = Parse(BuildStatePayload(*sim.model, slot, 1, nullptr, nullptr));
+
+	const mjvOption expected = VacantVisOptions();
+	EXPECT_EQ(std::memcmp(&p.render.vis_options, &expected, sizeof(mjvOption)), 0);
+	EXPECT_EQ(p.render.vis_options.geomgroup[2], 0);
+	mjvPerturb default_perturb;
+	mjv_defaultPerturb(&default_perturb);
+	EXPECT_EQ(std::memcmp(&p.render.perturb, &default_perturb, sizeof(mjvPerturb)), 0);
+	for (int i = 0; i < mjNRNDFLAG; ++i) {
+		EXPECT_EQ(p.render.render_flags[i], mjRNDSTRING[i][1][0] == '1' ? 1 : 0) << i;
+	}
+}
+
+TEST(WebFrame, PayloadUsesActiveVisOptionsNotStockDefaults)
+{
+	Sim sim(kOneBody);
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	ActiveViewState active{};
+	mjv_defaultOption(&active.vis_options);
+	mjv_defaultPerturb(&active.perturb);
+	active.vis_options.flags[mjVIS_CONVEXHULL] = !active.vis_options.flags[mjVIS_CONVEXHULL];
+	active.vis_options.geomgroup[2]            = 1;
+	std::fill(std::begin(active.render_flags), std::end(active.render_flags), 0);
+	active.render_flags[mjRND_WIREFRAME] = 1;
+	const Parsed p                       = Parse(BuildStatePayload(*sim.model, slot, 1, nullptr, &active));
+
+	EXPECT_EQ(std::memcmp(&p.render.vis_options, &active.vis_options, sizeof(mjvOption)), 0);
+	const mjvOption vacant = VacantVisOptions();
+	EXPECT_NE(p.render.vis_options.flags[mjVIS_CONVEXHULL], vacant.flags[mjVIS_CONVEXHULL]);
+	for (int i = 0; i < mjNRNDFLAG; ++i) {
+		EXPECT_EQ(p.render.render_flags[i], active.render_flags[i]) << i;
+	}
+}
+
+TEST(WebFrame, PayloadCarriesActivePerturbSelect)
+{
+	Sim sim(kTwoBodies);
+	WebStateSlot slot;
+	CaptureState(*sim.model, *sim.data, slot);
+	ActiveViewState active{};
+	mjv_defaultOption(&active.vis_options);
+	mjv_defaultPerturb(&active.perturb);
+	active.perturb.select = 1;
+	active.perturb.active = mjPERT_TRANSLATE;
+	const Parsed p        = Parse(BuildStatePayload(*sim.model, slot, 1, nullptr, &active));
+
+	EXPECT_EQ(p.render.perturb.select, 1);
+	EXPECT_EQ(p.render.perturb.active, mjPERT_TRANSLATE);
 }
 
 TEST(WebFrame, PayloadCarriesTheControllersCameraAndInputMapping)

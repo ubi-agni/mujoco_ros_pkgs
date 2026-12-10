@@ -52,7 +52,7 @@ void CaptureState(const mjModel &model, const mjData &data, WebStateSlot &slot)
 }
 
 std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlot &slot, std::uint32_t model_crc32,
-                                         const ControllerView *controller)
+                                         const ControllerView *controller, const ActiveViewState *active)
 {
 	if (slot.state.size() != static_cast<std::size_t>(mj_stateSize(&model, slot.spec))) {
 		throw std::invalid_argument("BuildStatePayload: the state does not fit the model");
@@ -60,10 +60,19 @@ std::vector<std::byte> BuildStatePayload(const mjModel &model, const WebStateSlo
 	mjvCamera camera;
 	mjv_defaultFreeCamera(&model, &camera);
 	mjvPerturb perturb;
-	mjv_defaultPerturb(&perturb);
 	mjvOption vis_options;
-	mjv_defaultOption(&vis_options);
-	static const std::vector<std::uint8_t> render_flags = DefaultRenderFlags();
+	std::vector<std::uint8_t> render_flags;
+	if (active != nullptr) {
+		perturb     = active->perturb;
+		vis_options = active->vis_options;
+		render_flags.assign(std::begin(active->render_flags), std::end(active->render_flags));
+	} else {
+		mjv_defaultPerturb(&perturb);
+		mjv_defaultOption(&vis_options);
+		// Studio starts with the collision geom group hidden.
+		vis_options.geomgroup[2] = 0;
+		render_flags             = DefaultRenderFlags();
+	}
 	// A spectator's view: its UI never has the focus, and the camera is the free camera the viewer tumbles.
 	mujoco::studio::ViewerInputState viewer_input;
 	viewer_input.camera_index = mujoco::studio::kTumbleCameraIdx;
