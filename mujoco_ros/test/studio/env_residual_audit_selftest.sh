@@ -48,6 +48,9 @@ check_hit CMakeLists.txt 'include_directories(${PROJECT_SOURCE_DIR}/test''_env/i
 check_hit uses_wrapper.cpp 'MujocoEnvTest''Wrapper env;'
 check_hit uses_fixture.cpp '#include <mujoco_ros_testing_utils/mujoco_env''_fixture.hpp>'
 check_hit uses_header.hpp '#include <mujoco_ros/mujoco_env''.hpp>'
+check_hit rostest.test '<test pkg="x" test-name="t" args="mujoco_ros_test''_env"/>'
+check_hit scene.launch '<node pkg="x" name="mujoco_ros_test''_env"/>'
+check_hit scene.xml '<!-- mujoco_ros_test''_env -->'
 check_hit extras.cmake 'add_library(mujoco_ros::mujoco_ros_test''_env SHARED IMPORTED)'
 
 N=$((N + 1))

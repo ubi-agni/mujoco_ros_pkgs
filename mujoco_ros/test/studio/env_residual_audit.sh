@@ -34,7 +34,7 @@ HITS=$(grep -rnE "$PATTERN" "$ROOT" \
 	--exclude-dir=docs \
 	--include=CMakeLists.txt --include='*.cmake' --include='*.in' --include='*.cpp' --include='*.hpp' \
 	--include='*.h' --include='*.cc' --include='*.py' --include='*.sh' --include='*.yml' --include='*.yaml' \
-	--include='package.xml' || true)
+	--include='package.xml' --include='*.test' --include='*.launch' --include='*.xml' || true)
 if [ -n "$HITS" ]; then
 	echo "FAIL: build files or sources reference the removed MujocoEnv test owner:"
 	echo "$HITS"

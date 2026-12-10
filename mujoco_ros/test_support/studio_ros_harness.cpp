@@ -9,15 +9,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 
 namespace mujoco_ros::studio::testing {
-
-namespace {
-constexpr auto kStopTimeout = std::chrono::seconds(10);
-} // namespace
 
 struct StudioRosHarness::Impl
 {
@@ -35,13 +34,15 @@ struct StudioRosHarness::Impl
 	StudioServerHandle *handle = nullptr;
 	SensorHub *sensors         = nullptr;
 	RosStudioEmbedding embedding;
+	std::chrono::milliseconds stop_timeout{ 10000 };
+	std::shared_ptr<std::atomic<bool>> quit_gate;
 
 	/// True when the server thread ended. Quit is polled only once the server is ready, so a server that never gets
 	/// ready may not end within the bound; the thread is then abandoned and false is returned.
 	bool Stop()
 	{
 		quit.store(true);
-		const auto deadline = std::chrono::steady_clock::now() + kStopTimeout;
+		const auto deadline = std::chrono::steady_clock::now() + stop_timeout;
 		while (server_thread.joinable() && !finished.load() && std::chrono::steady_clock::now() < deadline) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
@@ -67,7 +68,14 @@ StudioRosHarness::StudioRosHarness() : impl_(std::make_unique<Impl>()) {}
 
 StudioRosHarness::~StudioRosHarness()
 {
-	Shutdown();
+	// A destructor must not throw, and a zombie server thread would corrupt the next test in the process, so a failed
+	// stop ends the process loudly instead of being swallowed.
+	try {
+		Shutdown();
+	} catch (const std::exception &e) {
+		std::fprintf(stderr, "FATAL: %s\n", e.what());
+		std::abort();
+	}
 }
 
 void StudioRosHarness::Start(StudioRosHarnessOptions options)
@@ -101,7 +109,9 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 	impl.executor->add_node(impl.node);
 	impl.spin_thread = std::thread([&impl] { impl.executor->spin(); });
 
-	impl.embedding.quit_requested = [&impl] { return impl.quit.load(); };
+	impl.stop_timeout             = options.stop_timeout;
+	impl.quit_gate                = options.quit_gate;
+	impl.embedding.quit_requested = [&impl] { return impl.quit.load() && (!impl.quit_gate || impl.quit_gate->load()); };
 	impl.embedding.on_ready       = [&impl](StudioServerHandle &handle, SensorHub &sensors) {
       impl.handle  = &handle;
       impl.sensors = &sensors;
@@ -172,7 +182,14 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 
 void StudioRosHarness::Shutdown()
 {
-	impl_->Stop();
+	if (!impl_->Stop()) {
+		// Same as Start's failure path: the abandoned server thread still uses this state, so it is leaked and the
+		// harness starts over with a fresh one instead of handing a zombie to the next Start.
+		impl_.release();
+		impl_ = std::make_unique<Impl>();
+		throw std::runtime_error(
+		    "StudioRosHarness::Shutdown: the server thread did not end after quit and was abandoned");
+	}
 }
 
 bool StudioRosHarness::ready() const

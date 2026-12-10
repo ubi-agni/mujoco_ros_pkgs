@@ -42,6 +42,7 @@
 #include <mujoco_ros/util.hpp>
 #include <mujoco_ros_laser/laser.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -97,34 +98,6 @@ Params laser_plugin_params()
 	};
 }
 
-// Spins a separate client node, as a downstream node would, so subscriptions deliver while the test thread steps. A
-// stop flag instead of executor.cancel(): cancel() before spin() has started is lost and the join would hang.
-class ClientNode
-{
-public:
-	ClientNode() : node_(std::make_shared<rclcpp::Node>("laser_test_client"))
-	{
-		executor_.add_node(node_);
-		spin_ = std::thread([this] {
-			while (!stop_.load()) {
-				executor_.spin_once(10ms);
-			}
-		});
-	}
-	~ClientNode()
-	{
-		stop_.store(true);
-		spin_.join();
-	}
-	rclcpp::Node *get() { return node_.get(); }
-
-private:
-	rclcpp::Node::SharedPtr node_;
-	rclcpp::executors::SingleThreadedExecutor executor_;
-	std::atomic<bool> stop_{ false };
-	std::thread spin_;
-};
-
 template <typename StampT>
 int64_t stamp_to_ns(const StampT &stamp)
 {
@@ -156,7 +129,7 @@ protected:
 			options.param_overrides.push_back(std::move(override_param));
 		}
 		harness_.Start(options);
-		client_ = std::make_unique<ClientNode>();
+		client_ = std::make_unique<testing::SpinningClientNode>("laser_test_client");
 		if (ExpectLoaded()) {
 			ASSERT_EQ(core().PluginStatistics().size(), 1u);
 			ASSERT_EQ(core().ReadyPluginCount(), 1u);
@@ -220,7 +193,7 @@ protected:
 	}
 
 	StudioRosHarness harness_;
-	std::unique_ptr<ClientNode> client_;
+	std::unique_ptr<testing::SpinningClientNode> client_;
 };
 
 TEST_F(LaserStudioFixture, PluginLoaded)

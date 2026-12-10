@@ -4,10 +4,12 @@
 #include <mujoco_ros_msgs/srv/get_sim_info.hpp>
 #include <mujoco_ros_msgs/srv/set_pause.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
 #include <gtest/gtest.h>
 #include <rclcpp/rclcpp.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <memory>
@@ -20,28 +22,6 @@ using mujoco_ros::studio::testing::StudioRosHarnessOptions;
 using namespace std::chrono_literals;
 
 namespace {
-
-// Spins a separate client node, as a downstream node would, so the helpers' futures complete.
-class ClientNode
-{
-public:
-	ClientNode() : node_(std::make_shared<rclcpp::Node>("harness_test_client")), executor_()
-	{
-		executor_.add_node(node_);
-		spin_ = std::thread([this] { executor_.spin(); });
-	}
-	~ClientNode()
-	{
-		executor_.cancel();
-		spin_.join();
-	}
-	rclcpp::Node *get() { return node_.get(); }
-
-private:
-	rclcpp::Node::SharedPtr node_;
-	rclcpp::executors::SingleThreadedExecutor executor_;
-	std::thread spin_;
-};
 
 bool WaitUntil(const std::function<bool()> &condition, std::chrono::seconds timeout)
 {
@@ -73,7 +53,7 @@ TEST_F(StudioRosHarnessTest, HarnessStartsPausedAndAdvertisesSetPause)
 	harness_.Start(PendulumOptions());
 	ASSERT_TRUE(harness_.ready());
 
-	ClientNode client;
+	testing::SpinningClientNode client("harness_test_client");
 	const std::string service = harness_.server_namespace() + "/set_pause";
 	EXPECT_TRUE(WaitUntil([&] { return testing::service_exists_for_test(client.get(), service); }, 10s))
 	    << service << " is not advertised";
@@ -86,7 +66,7 @@ TEST_F(StudioRosHarnessTest, HarnessStartsPausedAndAdvertisesSetPause)
 TEST_F(StudioRosHarnessTest, HarnessClientCallsSetPauseOnServerNamespace)
 {
 	harness_.Start(PendulumOptions());
-	ClientNode client;
+	testing::SpinningClientNode client("harness_test_client");
 
 	testing::ServiceCall<mujoco_ros_msgs::srv::SetPause> pause;
 	pause.request.paused = false;
@@ -104,7 +84,7 @@ TEST_F(StudioRosHarnessTest, HarnessStartPausedWinsOverUnpauseOverride)
 	options.start_paused = true;
 	options.param_overrides.emplace_back("unpause", rclcpp::ParameterValue(true));
 	harness_.Start(options);
-	ClientNode client;
+	testing::SpinningClientNode client("harness_test_client");
 
 	testing::ServiceCall<mujoco_ros_msgs::srv::GetSimInfo> info;
 	ASSERT_TRUE(testing::service_call_for_test(client.get(), harness_.server_namespace() + "/get_sim_info", info));
@@ -121,6 +101,39 @@ TEST_F(StudioRosHarnessTest, HarnessStartTimeoutFailsLoudAndAllowsRestart)
 	EXPECT_FALSE(harness_.ready());
 
 	harness_.Start(PendulumOptions());
+	EXPECT_TRUE(harness_.ready());
+}
+
+// A server thread that ignores quit must not be handed to the next Start: Shutdown fails loud and the harness starts
+// over with fresh state.
+TEST_F(StudioRosHarnessTest, HarnessShutdownFailsLoudWhenServerIgnoresQuitAndAllowsRestart)
+{
+	auto gate            = std::make_shared<std::atomic<bool>>(false);
+	auto options         = PendulumOptions();
+	options.stop_timeout = 300ms;
+	options.quit_gate    = gate;
+	harness_.Start(options);
+	ASSERT_TRUE(harness_.ready());
+
+	EXPECT_THROW(harness_.Shutdown(), std::runtime_error);
+	EXPECT_FALSE(harness_.ready());
+	// Let the abandoned server thread end on its own (its state is leaked, so it can). Studio allows one adapter at a
+	// time, so a fresh Start is refused until the zombie has released it; that is the corruption Shutdown prevents
+	// from reaching an unrelated test, so retry only that refusal and only for a bounded time.
+	gate->store(true);
+
+	const auto deadline = std::chrono::steady_clock::now() + 20s;
+	bool started        = false;
+	while (!started) {
+		try {
+			harness_.Start(PendulumOptions());
+			started = true;
+		} catch (const std::runtime_error &e) {
+			ASSERT_NE(std::string(e.what()).find("only one adapter"), std::string::npos) << e.what();
+			ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "the abandoned server never released the adapter";
+			std::this_thread::sleep_for(100ms);
+		}
+	}
 	EXPECT_TRUE(harness_.ready());
 }
 

@@ -9,6 +9,7 @@
 
 #include <rclcpp/parameter_value.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -29,6 +30,11 @@ struct StudioRosHarnessOptions
 	std::string admin_hash;
 	/// How long Start waits for the server to become ready before it fails.
 	std::chrono::milliseconds start_timeout{ 30000 };
+	/// How long Shutdown waits for the server thread to end after quit before it is abandoned and Shutdown throws.
+	std::chrono::milliseconds stop_timeout{ 10000 };
+	/// Test seam for the stop-failure path: while it holds false the server ignores quit, so Shutdown cannot end it.
+	/// Set it to true afterwards to let the abandoned (leaked) server thread end. Null in normal use.
+	std::shared_ptr<std::atomic<bool>> quit_gate;
 	/// Extra node parameter overrides (plugins, cameras, ...), applied before the fields above.
 	std::vector<std::pair<std::string, rclcpp::ParameterValue>> param_overrides;
 };
@@ -50,7 +56,10 @@ public:
 	/// first (failed load, unsupported parameter) or is not ready in time; the harness is then not ready and holds no
 	/// thread.
 	void Start(StudioRosHarnessOptions options);
-	/// Quits the server and joins its threads. A no-op when not running.
+	/// Quits the server and joins its threads. A no-op when not running. Fail-loud policy: when the server thread does
+	/// not end within `stop_timeout` it is abandoned (leaked together with its state), the harness is reset to a fresh
+	/// not-ready state, and std::runtime_error is thrown. The destructor cannot throw, so it prints to stderr and calls
+	/// std::abort() in that case rather than let a zombie server thread corrupt the next test in the process.
 	void Shutdown();
 	bool ready() const;
 	/// Valid after Start until Shutdown; use handle().core() for the Middleware Core.
