@@ -1299,6 +1299,76 @@ EqConstraint MiddlewareCore::GetEqConstraint(const std::string &name, const std:
 	return result;
 }
 
+namespace {
+
+// Value counts by joint type; qpos and dof differ for free and ball joints.
+int JointValueCount(int joint_type, bool velocity)
+{
+	switch (joint_type) {
+		case mjJNT_FREE:
+			return velocity ? 6 : 7;
+		case mjJNT_BALL:
+			return velocity ? 3 : 4;
+		default:
+			return 1;
+	}
+}
+
+void CheckJointValues(const mjModel &model, const std::map<std::string, std::vector<double>> &values, bool velocity)
+{
+	const char *kind = velocity ? "velocity" : "position";
+	for (const auto &[name, axis_values] : values) {
+		const int joint = mj_name2id(&model, mjOBJ_JOINT, name.c_str());
+		if (joint < 0) {
+			throw std::invalid_argument("initial joint " + std::string(kind) + ": unknown joint '" + name + "'");
+		}
+		const int expected = JointValueCount(model.jnt_type[joint], velocity);
+		if (static_cast<int>(axis_values.size()) != expected) {
+			throw std::invalid_argument("initial joint " + std::string(kind) + " for '" + name + "' needs exactly " +
+			                            std::to_string(expected) + " values, got " + std::to_string(axis_values.size()));
+		}
+		for (const double value : axis_values) {
+			if (!std::isfinite(value)) {
+				throw std::invalid_argument("initial joint " + std::string(kind) + " for '" + name +
+				                            "' has a non-finite value");
+			}
+		}
+	}
+}
+
+} // namespace
+
+void MiddlewareCore::LoadInitialJointStates(const InitialJointStates &states)
+{
+	auto &backend = Backend();
+	RequireOffPhysicsThread(backend, "Loading initial joint states");
+	backend.ControlReadModel([&](const mjModel &model, const mjData &) {
+		CheckJointValues(model, states.positions, false);
+		CheckJointValues(model, states.velocities, true);
+	});
+	backend.ControlApplyDataEdits([&](mjModel *model, mjData *data) {
+		// The model may have been replaced between the check and the write; fail loud instead of indexing blindly.
+		CheckJointValues(*model, states.positions, false);
+		CheckJointValues(*model, states.velocities, true);
+		for (const auto &[name, axis_values] : states.positions) {
+			const int joint = mj_name2id(model, mjOBJ_JOINT, name.c_str());
+			for (std::size_t axis = 0; axis < axis_values.size(); ++axis) {
+				data->qpos[model->jnt_qposadr[joint] + axis]        = axis_values[axis];
+				data->qvel[model->jnt_dofadr[joint] + axis]         = 0.0;
+				data->qfrc_applied[model->jnt_dofadr[joint] + axis] = 0.0;
+			}
+		}
+		for (const auto &[name, axis_values] : states.velocities) {
+			const int joint = mj_name2id(model, mjOBJ_JOINT, name.c_str());
+			for (std::size_t axis = 0; axis < axis_values.size(); ++axis) {
+				data->qvel[model->jnt_dofadr[joint] + axis]         = axis_values[axis];
+				data->qfrc_applied[model->jnt_dofadr[joint] + axis] = 0.0;
+			}
+		}
+		mj_forward(model, data);
+	});
+}
+
 RuntimeOptionsTransactionResult MiddlewareCore::GetRuntimeOptions()
 {
 	auto &backend              = Backend();

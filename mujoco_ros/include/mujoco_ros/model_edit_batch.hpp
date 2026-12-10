@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -159,6 +160,15 @@ struct EqConstraint
 	std::array<double, 3> anchor{};
 	std::array<double, 7> relpose{};
 	std::array<double, 5> polycoef{};
+};
+
+/// Initial joint values by joint name, as the `initial_joint_states` / `initial_joint_velocities` params carry them.
+/// Position counts: free 7 (x y z, quaternion w x y z), ball 4 (quaternion), slide/hinge 1. Velocity counts:
+/// free 6, ball 3, slide/hinge 1.
+struct InitialJointStates
+{
+	std::map<std::string, std::vector<double>> positions;
+	std::map<std::string, std::vector<double>> velocities;
 };
 
 /// Applied atomically: either every edit lands or none does.

@@ -141,6 +141,14 @@ public:
 	void SetEqConstraint(const EqConstraintEdit &edit, const std::string &admin_hash);
 	EqConstraint GetEqConstraint(const std::string &name, const std::string &admin_hash);
 
+	// --- Initial joint states ---
+	/// Writes the given joint positions and velocities into the live data (a position write zeroes that DOF's
+	/// velocity and applied force first, then velocities land) and runs mj_forward. The whole request is checked
+	/// against the live model first: an unknown joint, a wrong value count or a non-finite value throws
+	/// std::invalid_argument naming it and nothing is written. Not from a physics callback (std::logic_error);
+	/// std::runtime_error when no model is bound. No admin_hash gate: the caller that exposes it remotely gates it.
+	void LoadInitialJointStates(const InitialJointStates &states);
+
 	// --- Real-time factor ---
 	/// 0 = unbound, otherwise an exact multiple of real time (above 1 allowed). Waits for the host to apply it, so
 	/// not from a physics callback. Throws what IControlBackend::ControlSetRealTimeFactor throws; the prior factor

@@ -75,8 +75,7 @@ struct ServerParams
 	std::string modelfile;
 	std::map<std::string, std::string> bundle;
 	web::WebViewerOptions web_viewer;
-	bool allow_web_active = true;
-	// Configured features the Studio host cannot honor yet.
+	bool allow_web_active  = true;
 	bool has_initial_state = false;
 };
 
@@ -84,8 +83,9 @@ struct ServerParams
 void RejectUnsupported(const ServerParams &params)
 {
 	if (params.has_initial_state) {
-		throw std::runtime_error("initial joint states/velocities are configured, but the Studio host cannot apply "
-		                         "them yet");
+		// Not applied at startup: the load_initial_joint_states service owns applying (and re-applying) them.
+		MJR_WARN("initial joint states are configured; they are applied by the load_initial_joint_states service, "
+		         "not at startup");
 	}
 	if (params.wait_for_xml) {
 		throw std::runtime_error("wait_for_xml is not supported by the Studio host yet");

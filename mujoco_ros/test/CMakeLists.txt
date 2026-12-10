@@ -422,8 +422,7 @@ else()
   set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
   set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
 endif()
-set(MJR_REJECT_CASES initial_state wait_for_xml num_steps missing_model sim_time_rewind_not_bool topic_urdf_never_published)
-set(MJR_REJECT_initial_state "initial joint states" "${MJR_INITIAL_STATE_PARAM}")
+set(MJR_REJECT_CASES wait_for_xml num_steps missing_model sim_time_rewind_not_bool topic_urdf_never_published)
 set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
 set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
 set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
@@ -447,9 +446,11 @@ foreach(CASE ${MJR_REJECT_CASES})
 endforeach()
 
 # Every start names the sim time policy; enabling rewind warns.
-set(MJR_TIME_LOG_CASES default rewind)
+set(MJR_TIME_LOG_CASES default rewind initial_joint_params)
 set(MJR_TIME_LOG_default "sim_time_rewind disabled")
 set(MJR_TIME_LOG_rewind "WARN: sim_time_rewind enabled" "sim_time_rewind:=true")
+# Configured initial joint states no longer stop the start; the host says they wait for load_initial_joint_states.
+set(MJR_TIME_LOG_initial_joint_params "initial joint states are configured" "${MJR_INITIAL_STATE_PARAM}")
 foreach(CASE ${MJR_TIME_LOG_CASES})
   add_test(NAME mujoco_server_logs_sim_time_${CASE}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/server_startup_log_test.sh ${ROS_VERSION}
@@ -706,6 +707,31 @@ if(TARGET studio_eq_constraint_test)
   )
   target_link_libraries(studio_eq_constraint_test ${PROJECT_NAME} mujoco_ros_studio_adapter mujoco::studio project_option)
   target_compile_features(studio_eq_constraint_test PRIVATE cxx_std_20)
+endif()
+
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(studio_initial_joint_states_test studio/studio_initial_joint_states_test.cpp TIMEOUT 120)
+  target_link_libraries(studio_initial_joint_states_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_initial_joint_states_test studio/studio_initial_joint_states_test.cpp TIMEOUT 120)
+endif()
+if(TARGET studio_initial_joint_states_test)
+  target_sources(studio_initial_joint_states_test PRIVATE
+    $<TARGET_OBJECTS:mujoco_ros_middleware>
+    ${MJR_STUDIO_ADAPTER_OBJECTS}
+    ../src/runtime_options.cpp
+  )
+  target_compile_definitions(studio_initial_joint_states_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_include_directories(studio_initial_joint_states_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${GENERATED_HEADERS_DIR}
+    ${MUJOCO_DIR}/include
+    ${MUJOCO_DIR}/include/SDL2
+  )
+  target_link_libraries(studio_initial_joint_states_test ${PROJECT_NAME} mujoco_ros_studio_adapter mujoco::studio project_option)
+  target_compile_features(studio_initial_joint_states_test PRIVATE cxx_std_20)
 endif()
 
 if(ROS_VERSION EQUAL 1)
