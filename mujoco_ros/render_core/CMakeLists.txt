@@ -12,7 +12,8 @@ target_include_directories(mujoco_ros_render_core
     $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(mujoco_ros_render_core PUBLIC mujoco::mujoco)
+# Public headers use the GenerationId types the Middleware Core defines.
+target_link_libraries(mujoco_ros_render_core PUBLIC mujoco::mujoco mujoco_nexus::mujoco_nexus)
 # The mjrf offscreen backend renders through the Studio library's Filament scene builder, which
 # declares std::span in its headers. Consumers of the public headers stay on C++17.
 target_link_libraries(mujoco_ros_render_core PRIVATE mujoco::studio)

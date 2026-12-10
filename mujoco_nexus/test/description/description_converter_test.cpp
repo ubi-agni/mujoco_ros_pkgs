@@ -1017,8 +1017,7 @@ TEST_F(DescriptionConverterTest, GlbPbrBlockWithoutFactorsTakesGltfDefaults)
 
 	mjModel *model = mju::CompileWithMeshVfs(result.spec, result.basename_to_dir);
 	ASSERT_NE(model, nullptr) << mjs_getError(result.spec);
-	const int material_id =
-	    mj_name2id(model, mjOBJ_MATERIAL, result.glb_visual_bindings.front().material_name.c_str());
+	const int material_id = mj_name2id(model, mjOBJ_MATERIAL, result.glb_visual_bindings.front().material_name.c_str());
 	ASSERT_NE(material_id, -1);
 	EXPECT_NEAR(model->mat_metallic[material_id], 1.f, 1e-3);
 	EXPECT_NEAR(model->mat_roughness[material_id], 1.f, 1e-3);

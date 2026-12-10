@@ -1,0 +1,30 @@
+# catkin exports no CMake targets, so define the ones consumers link.
+# Public headers expose tinyxml2 types; the exported target links it.
+include(CMakeFindDependencyMacro)
+find_dependency(tinyxml2)
+
+set(_MUJOCO_NEXUS_MUJOCO_DIR "@MUJOCO_DIR@")
+if(NOT TARGET mujoco::mujoco)
+  find_library(_MUJOCO_NEXUS_MUJOCO_LIB
+    NAMES mujoco libmujoco.so
+    PATHS "${_MUJOCO_NEXUS_MUJOCO_DIR}/lib"
+    NO_DEFAULT_PATH
+  )
+  if(NOT _MUJOCO_NEXUS_MUJOCO_LIB)
+    message(FATAL_ERROR "mujoco_nexus: configured libmujoco not found under ${_MUJOCO_NEXUS_MUJOCO_DIR}/lib")
+  endif()
+  add_library(mujoco::mujoco SHARED IMPORTED GLOBAL)
+  set_target_properties(mujoco::mujoco PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_MUJOCO_LIB}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_MUJOCO_DIR}/include"
+  )
+endif()
+
+if(NOT TARGET mujoco_nexus::mujoco_nexus)
+  add_library(mujoco_nexus::mujoco_nexus SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_nexus PROPERTIES
+    IMPORTED_LOCATION "@CATKIN_DEVEL_PREFIX@/lib/libmujoco_nexus.so"
+    INTERFACE_INCLUDE_DIRECTORIES "@PROJECT_SOURCE_DIR@/include"
+    INTERFACE_LINK_LIBRARIES "mujoco::mujoco;tinyxml2::tinyxml2"
+  )
+endif()

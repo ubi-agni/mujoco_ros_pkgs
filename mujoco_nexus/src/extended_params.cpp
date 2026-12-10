@@ -35,7 +35,7 @@
  *********************************************************************/
 
 #include <mujoco_ros/extended_params.hpp>
-#include <mujoco_ros/logging.hpp>
+#include "core_logging.hpp"
 
 #include <cmath>
 #include <stdexcept>
@@ -233,8 +233,8 @@ void DispatchCustomExtendedParams(const std::string &joint_name, const ExtendedP
 	     custom             = custom->NextSiblingElement()) {
 		const auto *handler = registry.Find(custom->Name());
 		if (handler == nullptr) {
-			MJR_WARN_STREAM("Extended Params: joint '" << joint_name << "' has no registered handler for tag '"
-			                                           << custom->Name() << "' -- skipping");
+			MJR_NEXUS_WARN_STREAM("Extended Params: joint '" << joint_name << "' has no registered handler for tag '"
+			                                                 << custom->Name() << "' -- skipping");
 			continue;
 		}
 		(*handler)(joint_name, custom->Name(), *custom, context);

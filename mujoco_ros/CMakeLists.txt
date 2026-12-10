@@ -51,6 +51,7 @@ if (ROS_VERSION EQUAL "1")
       rosgraph_msgs
       dynamic_reconfigure
       mujoco_studio
+      mujoco_nexus
   )
 
   if(BUILD_PYTHON_BINDINGS)
@@ -65,7 +66,6 @@ if (ROS_VERSION EQUAL "1")
 
   # Find MuJoCo
   find_package(mujoco 4.0.1 REQUIRED)
-  find_package(tinyxml2 REQUIRED)
   include(InstallMujocoToWorkspace)
 else()
   find_package(ament_cmake REQUIRED)
@@ -106,9 +106,9 @@ else()
   find_package(sensor_msgs REQUIRED)
   find_package(std_msgs REQUIRED)
   find_package(std_srvs REQUIRED)
-  find_package(tinyxml2 REQUIRED)
   find_package(mujoco_studio REQUIRED)
   find_package(mujoco 4.0.1 REQUIRED)
+  find_package(mujoco_nexus REQUIRED)
   include(InstallMujocoToWorkspace)
 endif()
 
@@ -228,6 +228,7 @@ if (ROS_VERSION EQUAL "1")
       std_srvs
       rosgraph_msgs
       dynamic_reconfigure
+      mujoco_nexus
     INCLUDE_DIRS
       include
     LIBRARIES
@@ -418,6 +419,7 @@ else()
     std_msgs
     std_srvs
     mujoco
+    mujoco_nexus
   )
   if(BUILD_PYTHON_BINDINGS)
     ament_export_dependencies(py_binding_tools pybind11_vendor)

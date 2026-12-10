@@ -35,5 +35,7 @@ else()
 endif()
 unset(_MUJOCO_ROS_MODULE_PATH_POSITION)
 
+find_dependency(mujoco_nexus)
+
 include("${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreTargets.cmake")
 check_required_components(mujoco_ros_render_core)

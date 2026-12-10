@@ -45,10 +45,10 @@
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
   <depend version_gte="1.13.2">urdf</depend>
-  <depend>tinyxml2</depend>
   <depend>zlib</depend>
   <depend>boost</depend>
   <depend>mujoco_studio</depend>
+  <depend>mujoco_nexus</depend>
   <test_depend>mujoco_ros_testing_utils</test_depend>
   <test_depend condition="$ROS_VERSION == 1">rostest</test_depend>
   <test_depend condition="$ROS_VERSION == 1">rosconsole</test_depend>

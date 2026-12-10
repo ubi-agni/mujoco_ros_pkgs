@@ -92,13 +92,13 @@ TEST(MeshUriPrep, RelativeJoinsParent)
 	EXPECT_EQ(p, fs::path("/robot/dir/meshes/a.obj"));
 }
 
-TEST(MeshUriPrep, PackageShareResolvesMujocoRos)
+TEST(MeshUriPrep, PackageShareResolvesMujocoNexus)
 {
-	const std::string share = mujoco_ros::ResolvePackageShare("mujoco_ros");
+	const std::string share = mujoco_ros::ResolvePackageShare("mujoco_nexus");
 	ASSERT_FALSE(share.empty());
 	EXPECT_TRUE(fs::exists(fs::path(share) / "assets" / "default_world.xml"))
 	    << "expected installed/share assets; build+install overlay first";
-	auto p = mujoco_ros::NormalizeMeshUri("package://mujoco_ros/assets/default_world.xml", std::nullopt);
+	auto p = mujoco_ros::NormalizeMeshUri("package://mujoco_nexus/assets/default_world.xml", std::nullopt);
 	EXPECT_TRUE(fs::exists(p));
 }
 

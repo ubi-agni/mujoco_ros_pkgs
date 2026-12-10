@@ -19,9 +19,11 @@ elseif(ROS_VERSION EQUAL 2)
   find_package(mujoco_ros_testing_utils REQUIRED)
 endif()
 
-# Plain (no ROS node, no launch file) gtest unit tests for the Robot
-# Description Converter module -- unlike add_mujoco_ros_integration_test
-# below, these compile the needed sources directly and never spin up a live node.
+# Fakes of the Middleware Core interfaces live with the Core tests in mujoco_nexus.
+set(MJR_NEXUS_TEST_MIDDLEWARE_DIR "${PROJECT_SOURCE_DIR}/../mujoco_nexus/test/middleware")
+
+# Plain (no ROS node, no launch file) gtest unit tests that compile the needed
+# sources directly and never spin up a live node.
 function(add_mujoco_ros_unit_test TEST_NAME)
   set(multiValueArgs SOURCES)
   cmake_parse_arguments(UT "" "" "${multiValueArgs}" ${ARGN})
@@ -43,89 +45,20 @@ function(add_mujoco_ros_unit_test TEST_NAME)
       ${CMAKE_CURRENT_SOURCE_DIR}
       ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
       ${CMAKE_CURRENT_SOURCE_DIR}/render
+      ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
       ${PROJECT_SOURCE_DIR}/include
       ${GENERATED_HEADERS_DIR}
       ${mujoco_include_DIRS}
     )
     set(MJR_UNIT_LINK_MAIN TRUE)
-    if(TEST_NAME STREQUAL "description_converter_test")
+    if(TEST_NAME STREQUAL "viewer_geom_defaults_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE
-        ../src/extended_params.cpp
-        ../src/description_converter.cpp
-        ../src/mesh_uri_prep.cpp
-        ../src/glb_visual_prep.cpp
-        ../src/ascii_stl_convert.cpp
-      )
-      target_include_directories(${TEST_NAME} SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/cgltf
-      )
-      if(ROS_VERSION EQUAL 1)
-        target_link_libraries(${TEST_NAME}
-          ${MJR_ROS1_ROSLIB_LIBRARY}
-          ${MJR_ROS1_ROSCONSOLE_LIBRARY}
-        )
-      elseif(ROS_VERSION EQUAL 2 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${TEST_NAME} PRIVATE -Wno-error=old-style-cast)
-      endif()
-    elseif(TEST_NAME STREQUAL "description_bundle_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/description_bundle.cpp)
-    elseif(TEST_NAME STREQUAL "description_text_inject_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/description_text_inject.cpp)
-    elseif(TEST_NAME STREQUAL "mesh_uri_prep_test")
-      # Keep mesh URI coverage master-free. Linking the full mujoco_ros shared
-      # library pulls in runtime ROS publishers that wait for a master during
-      # static initialization; this unit only needs the mesh-prep sources.
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE
-        ../src/mesh_uri_prep.cpp
-        ../src/glb_visual_prep.cpp
-        ../src/ascii_stl_convert.cpp
-      )
-      target_include_directories(${TEST_NAME} SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/cgltf
-      )
-    elseif(TEST_NAME STREQUAL "glb_visual_prep_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/glb_visual_prep.cpp)
-      target_include_directories(${TEST_NAME} SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/cgltf
-      )
-      if(ROS_VERSION EQUAL 2 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${TEST_NAME} PRIVATE -Wno-error=old-style-cast)
-      endif()
-    elseif(TEST_NAME STREQUAL "ascii_stl_convert_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE
-        ../src/mesh_uri_prep.cpp
-        ../src/glb_visual_prep.cpp
-        ../src/ascii_stl_convert.cpp
-      )
-      target_include_directories(${TEST_NAME} SYSTEM PRIVATE
-        ${PROJECT_SOURCE_DIR}/third_party/cgltf
-      )
-    elseif(TEST_NAME STREQUAL "viewer_geom_defaults_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-    elseif(TEST_NAME STREQUAL "runtime_options_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/runtime_options.cpp)
-    elseif(TEST_NAME STREQUAL "middleware_core_test" OR TEST_NAME STREQUAL "model_edit_batch_test" OR TEST_NAME STREQUAL "sim_time_policy_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:mujoco_ros_middleware> ../src/runtime_options.cpp)
     elseif(TEST_NAME STREQUAL "attach_detach_service_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE
-        $<TARGET_OBJECTS:mujoco_ros_middleware>
-        ../src/runtime_options.cpp
-        ../src/studio/attach_detach_service.cpp
-      )
+      target_sources(${TEST_NAME} PRIVATE ../src/studio/attach_detach_service.cpp)
     elseif(TEST_NAME STREQUAL "ros_api_service_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE
-        $<TARGET_OBJECTS:mujoco_ros_middleware>
-        ../src/runtime_options.cpp
         ../src/plugin_control_api.cpp
         ../src/studio/ros_api_service.cpp
       )
@@ -148,17 +81,12 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     elseif(TEST_NAME STREQUAL "server_context_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE
-        $<TARGET_OBJECTS:mujoco_ros_middleware>
-        ../src/runtime_options.cpp
         ../src/sensor_hub.cpp
         ../src/server_context.cpp
         ../src/plugin_control_api.cpp
         ../src/offscreen_camera_publisher.cpp
       )
       target_link_libraries(${TEST_NAME} mujoco_ros_render_core)
-    elseif(TEST_NAME STREQUAL "plugin_host_test")
-      set(MJR_UNIT_LINK_MAIN FALSE)
-      target_sources(${TEST_NAME} PRIVATE ../src/middleware/plugin_host.cpp)
     elseif(TEST_NAME STREQUAL "sensor_hub_test")
       set(MJR_UNIT_LINK_MAIN FALSE)
       target_sources(${TEST_NAME} PRIVATE ../src/sensor_hub.cpp)
@@ -175,7 +103,7 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     endif()
     target_link_libraries(${TEST_NAME}
       mujoco::mujoco
-      tinyxml2::tinyxml2
+      mujoco_nexus::mujoco_nexus
       project_option
       project_warning
     )
@@ -194,65 +122,10 @@ function(add_mujoco_ros_unit_test TEST_NAME)
     if(ROS_VERSION EQUAL 2)
       ament_target_dependencies(${TEST_NAME} ament_index_cpp rclcpp)
     endif()
-    if(ROS_VERSION EQUAL 2 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND
-       (TEST_NAME STREQUAL "mesh_uri_prep_test" OR
-        TEST_NAME STREQUAL "glb_visual_prep_test" OR
-        TEST_NAME STREQUAL "ascii_stl_convert_test"))
-      target_compile_options(${TEST_NAME} PRIVATE -Wno-error=old-style-cast)
-    endif()
   endif()
 endfunction()
 
-if(ROS_VERSION EQUAL 1)
-  catkin_add_gtest(extended_params_test
-    description/extended_params_test.cpp
-    ../src/extended_params.cpp
-  )
-elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest(extended_params_test
-    description/extended_params_test.cpp
-    ../src/extended_params.cpp
-  )
-endif()
-if(TARGET extended_params_test)
-  target_include_directories(extended_params_test BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
-    ${PROJECT_SOURCE_DIR}/include
-  )
-  if(ROS_VERSION EQUAL 1)
-    target_include_directories(extended_params_test SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-  elseif(ROS_VERSION EQUAL 2)
-    target_include_directories(extended_params_test PRIVATE ${CMAKE_BINARY_DIR}/include)
-  endif()
-  target_compile_definitions(extended_params_test PRIVATE
-    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
-  )
-  if(ROS_VERSION EQUAL 1)
-    target_link_libraries(extended_params_test gtest_main)
-  endif()
-  target_link_libraries(extended_params_test
-    tinyxml2::tinyxml2
-    project_option
-    project_warning
-  )
-  if(ROS_VERSION EQUAL 1)
-    target_link_libraries(extended_params_test ${MJR_ROS1_ROSCONSOLE_LIBRARY})
-  elseif(ROS_VERSION EQUAL 2)
-    ament_target_dependencies(extended_params_test rclcpp)
-  endif()
-endif()
-add_mujoco_ros_unit_test(description_converter_test SOURCES description/description_converter_test.cpp)
-add_mujoco_ros_unit_test(description_text_inject_test SOURCES description_text_inject_test.cpp)
-add_mujoco_ros_unit_test(description_bundle_test SOURCES description/description_bundle_test.cpp)
-add_mujoco_ros_unit_test(mesh_uri_prep_test SOURCES description/mesh_uri_prep_test.cpp)
-add_mujoco_ros_unit_test(glb_visual_prep_test SOURCES description/glb_visual_prep_test.cpp)
-add_mujoco_ros_unit_test(ascii_stl_convert_test SOURCES description/ascii_stl_convert_test.cpp)
 add_mujoco_ros_unit_test(viewer_geom_defaults_test SOURCES render/viewer_geom_defaults_test.cpp)
-add_mujoco_ros_unit_test(runtime_options_test SOURCES plugin_host/runtime_options_test.cpp)
-add_mujoco_ros_unit_test(plugin_host_test SOURCES plugin_host/plugin_host_test.cpp)
-add_mujoco_ros_unit_test(middleware_core_test SOURCES plugin_host/middleware_core_test.cpp)
-add_mujoco_ros_unit_test(model_edit_batch_test SOURCES plugin_host/model_edit_batch_test.cpp)
-add_mujoco_ros_unit_test(sim_time_policy_test SOURCES plugin_host/sim_time_policy_test.cpp)
 add_mujoco_ros_unit_test(attach_detach_service_test SOURCES studio/attach_detach_service_test.cpp)
 add_mujoco_ros_unit_test(ros_api_service_test SOURCES studio/ros_api_service_test.cpp)
 add_mujoco_ros_unit_test(viewer_registry_test SOURCES studio/viewer_registry_test.cpp)
@@ -281,7 +154,6 @@ if(ROS_VERSION EQUAL 1)
     ${MJR_ROS1_ROSCONSOLE_LIBRARY}
     ${MJR_ROS1_ROSLIB_LIBRARY}
     mujoco::mujoco
-    tinyxml2::tinyxml2
     project_option
     project_warning
   )
@@ -294,6 +166,7 @@ if(ROS_VERSION EQUAL 1)
   )
   target_include_directories(ros1_plugin_adapter_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
     ${PROJECT_SOURCE_DIR}/include
     ${GENERATED_HEADERS_DIR}
     ${mujoco_include_DIRS}
@@ -310,6 +183,7 @@ if(ROS_VERSION EQUAL 2)
   ament_add_gtest(camera_stream_sink_test render/camera_stream_sink_test.cpp TIMEOUT 60)
   target_include_directories(camera_stream_sink_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/render
   )
   target_link_libraries(camera_stream_sink_test ${PROJECT_NAME} project_option)
@@ -565,9 +439,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_adapter_test)
   target_sources(studio_adapter_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_adapter_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
@@ -588,9 +460,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_spec_editor_recompile_test)
   target_sources(studio_spec_editor_recompile_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_spec_editor_recompile_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -611,9 +481,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_attach_detach_test)
   target_sources(studio_attach_detach_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_attach_detach_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -635,9 +503,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_ros_api_test)
   target_sources(studio_ros_api_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
     ../src/studio/ros_api_service.cpp
   )
   target_compile_definitions(studio_ros_api_test PRIVATE
@@ -661,9 +527,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_reload_world_test)
   target_sources(studio_reload_world_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_reload_world_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -687,9 +551,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_string_load_test)
   target_sources(studio_string_load_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_string_load_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -712,9 +574,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_body_geom_edit_test)
   target_sources(studio_body_geom_edit_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_body_geom_edit_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -737,9 +597,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_eq_constraint_test)
   target_sources(studio_eq_constraint_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_eq_constraint_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -762,9 +620,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_initial_joint_states_test)
   target_sources(studio_initial_joint_states_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_initial_joint_states_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -787,9 +643,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_lazy_spec_test)
   target_sources(studio_lazy_spec_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_lazy_spec_test PRIVATE
     TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
@@ -813,9 +667,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET web_viewer_listener_test)
   target_sources(web_viewer_listener_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_link_libraries(web_viewer_listener_test mujoco_ros_studio_adapter Boost::headers project_option)
   # studio/web/web_ui_port.h uses C++20 std::span.
@@ -830,9 +682,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET studio_offscreen_test)
   target_sources(studio_offscreen_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(studio_offscreen_test PRIVATE
     TEST_MODEL_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
@@ -849,9 +699,7 @@ elseif(ROS_VERSION EQUAL 2)
 endif()
 if(TARGET web_frame_test)
   target_sources(web_frame_test PRIVATE
-    $<TARGET_OBJECTS:mujoco_ros_middleware>
     ${MJR_STUDIO_ADAPTER_OBJECTS}
-    ../src/runtime_options.cpp
   )
   target_compile_definitions(web_frame_test PRIVATE
     TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
@@ -877,6 +725,7 @@ if(TARGET studio_server_embed_test)
   target_include_directories(studio_server_embed_test PRIVATE
     ${PROJECT_SOURCE_DIR}/src/studio
     ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
+    ${MJR_NEXUS_TEST_MIDDLEWARE_DIR}
     ${PROJECT_SOURCE_DIR}/third_party/mujoco_studio_web
     ${MUJOCO_DIR}/include
   )
@@ -984,6 +833,14 @@ if(ROS_VERSION EQUAL 1)
   set_tests_properties(installed_export_uses_workspace_mujoco_prefix PROPERTIES TIMEOUT 30)
 endif()
 
+add_test(NAME mujoco_nexus_link_boundary
+  COMMAND ${CMAKE_COMMAND}
+    "-DNEXUS_LIBRARY=$<TARGET_FILE:mujoco_nexus::mujoco_nexus>"
+    "-DNEXUS_INTERFACE_LINKS=$<TARGET_PROPERTY:mujoco_nexus::mujoco_nexus,INTERFACE_LINK_LIBRARIES>"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/nexus_link_boundary_test.cmake
+)
+set_tests_properties(mujoco_nexus_link_boundary PROPERTIES TIMEOUT 30)
+
 add_test(NAME render_core_standalone_installed
   COMMAND ${CMAKE_COMMAND}
     -DBUILD_DIR=${CMAKE_BINARY_DIR}
@@ -991,99 +848,12 @@ add_test(NAME render_core_standalone_installed
     -DSTANDALONE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_core_standalone_build
     -DINSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
     -DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}
+    -DMUJOCO_NEXUS_DIR=${mujoco_nexus_DIR}
     -DSTANDALONE_COVERAGE=${_render_core_standalone_coverage}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/render/render_core_standalone/run_installed_smoke.cmake
 )
 set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE)
 
-# Helper function handling ROS 1/2 specific setup
-function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
-  set(options USE_GTEST_MAIN)
-  set(oneValueArgs ROS1_LAUNCH ROS2_LAUNCH)
-  set(multiValueArgs EXTRA_LIBS)
-  cmake_parse_arguments(TEST "${options}" "${oneValueArgs}" "${multiValueArgs}" "${ARGN}")
-
-  if(ROS_VERSION EQUAL 1)
-    add_rostest_gtest(${TEST_NAME}
-      ${TEST_ROS1_LAUNCH}
-      ${TEST_SOURCE}
-    )
-
-    add_dependencies(${TEST_NAME}
-      ${${PROJECT_NAME}_EXPORTED_TARGETS}
-      ${catkin_EXPORTED_TARGETS}
-    )
-
-    if(TEST_USE_GTEST_MAIN)
-      target_link_libraries(${TEST_NAME} gtest_main)
-    endif()
-
-    target_link_libraries(${TEST_NAME}
-      ${PROJECT_NAME}
-      ${mujoco_ros_testing_utils_LIBRARIES}
-      project_option
-      project_warning
-      ${TEST_EXTRA_LIBS}
-    )
-
-    target_include_directories(${TEST_NAME}
-      BEFORE
-      PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
-        ${mujoco_ros_testing_utils_INCLUDE_DIRS}
-    )
-    target_include_directories(${TEST_NAME} PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}
-      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
-    )
-    target_compile_options(${TEST_NAME} PRIVATE
-      "-I${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include"
-    )
-  elseif(ROS_VERSION EQUAL 2)
-    set(TEST_EXECUTABLE ${TEST_NAME})
-    set(TEST_LAUNCH_NAME ${TEST_NAME}_launch)
-
-    ament_add_gtest_executable(${TEST_EXECUTABLE}
-      ${TEST_SOURCE}
-    )
-
-    target_link_libraries(${TEST_EXECUTABLE}
-      ${PROJECT_NAME}
-      project_option
-      project_warning
-      ${TEST_EXTRA_LIBS}
-    )
-
-    target_include_directories(${TEST_EXECUTABLE} BEFORE PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include
-    )
-    target_include_directories(${TEST_EXECUTABLE} PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}
-      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_host
-    )
-    target_compile_options(${TEST_EXECUTABLE} BEFORE PRIVATE
-      "-I${CMAKE_CURRENT_SOURCE_DIR}/../../mujoco_ros_testing_utils/include"
-    )
-
-    # Register ROS 2 test launch file
-    add_launch_test(${TEST_ROS2_LAUNCH}
-      TARGET ${TEST_LAUNCH_NAME}
-      ARGS "test_binary:=$<TARGET_FILE:${TEST_EXECUTABLE}>"
-    )
-  endif()
-endfunction()
-
-add_mujoco_ros_integration_test(
-  description_converter_integration_test
-  description/description_converter_test.cpp
-  USE_GTEST_MAIN
-  ROS1_LAUNCH launch/description_converter_integration.test
-  ROS2_LAUNCH launch/description_converter_integration.test.py
-)
-target_compile_definitions(description_converter_integration_test PRIVATE
-  TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
-  DESCRIPTION_CONVERTER_INTEGRATION_TESTS
-)
 # File-sourced description bundle on the in-process ROS Simulation Server (StudioRosHarness); ROS 2 only.
 if(ROS_VERSION EQUAL 2)
   ament_add_gtest(description_bundle_integration_test description/description_bundle_integration_test.cpp TIMEOUT 120)

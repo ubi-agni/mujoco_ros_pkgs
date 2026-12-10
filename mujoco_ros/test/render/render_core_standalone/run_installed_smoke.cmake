@@ -8,6 +8,11 @@ if(EXPECTED_MUJOCO_DIR STREQUAL "")
   message(FATAL_ERROR "standalone smoke requires the configured MuJoCo root")
 endif()
 
+# RenderCore headers use mujoco_nexus types; the staged prefix holds only this package.
+if(NOT DEFINED MUJOCO_NEXUS_DIR OR NOT EXISTS "${MUJOCO_NEXUS_DIR}")
+  message(FATAL_ERROR "standalone smoke requires the mujoco_nexus CMake config directory")
+endif()
+
 set(_staged_install_prefix "${STANDALONE_BINARY_DIR}/staged_install")
 file(REMOVE_RECURSE "${_staged_install_prefix}")
 file(MAKE_DIRECTORY "${_staged_install_prefix}")
@@ -232,6 +237,7 @@ execute_process(
           -S "${STANDALONE_SOURCE_DIR}"
           -B "${_standalone_consumer_binary_dir}"
           "-DCMAKE_PREFIX_PATH=${_alternate_mujoco_prefix};${_staged_install_prefix}"
+          "-Dmujoco_nexus_DIR=${MUJOCO_NEXUS_DIR}"
           "-DCMAKE_MODULE_PATH=${_alternate_mujoco_prefix}/lib/cmake/mujoco"
           "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON"
           "-DEXPECTED_INSTALL_PREFIX=${_staged_install_prefix}"
@@ -292,6 +298,7 @@ function(_assert_stale_location_rejected VARIABLE_NAME)
             -S "${STANDALONE_SOURCE_DIR}"
             -B "${_negative_binary_dir}"
             "-DCMAKE_PREFIX_PATH=${_alternate_mujoco_prefix};${_staged_install_prefix}"
+            "-Dmujoco_nexus_DIR=${MUJOCO_NEXUS_DIR}"
             "-DCMAKE_MODULE_PATH=${_alternate_mujoco_prefix}/lib/cmake/mujoco"
             "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON"
             "-DEXPECTED_INSTALL_PREFIX=${_staged_install_prefix}"

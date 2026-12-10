@@ -193,7 +193,7 @@ mjsElement *ComposeIntoWorld(mjSpec *world_spec, mjSpec *robot_spec, const Compo
 mjsElement *ComposeIntoWorld(mjSpec *world_spec, mjSpec *robot_spec, const std::string &prefix,
                              const mjtNum pos[3] = nullptr, const mjtNum quat[4] = nullptr);
 
-// Loads mujoco_ros/assets/default_world.xml from the package share directory.
+// Loads mujoco_nexus/assets/default_world.xml from the package share directory.
 // Caller owns the returned mjSpec* and must mj_deleteSpec() it.
 // Throws std::runtime_error if the share path or XML parse fails.
 mjSpec *LoadDefaultWorldSpec();

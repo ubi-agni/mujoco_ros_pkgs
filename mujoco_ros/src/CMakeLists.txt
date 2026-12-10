@@ -39,39 +39,16 @@ target_include_directories(mujoco_ros_web_session PUBLIC
 )
 target_link_libraries(mujoco_ros_web_session PRIVATE project_option project_warning)
 
-# Simulation Middleware Core: internal library (object files folded into mujoco_ros).
-add_library(mujoco_ros_middleware OBJECT
-  middleware/middleware_core.cpp
-  middleware/model_edit_batch.cpp
-  middleware/plugin_host.cpp
-  middleware/sim_time_policy.cpp
-)
-set_property(TARGET mujoco_ros_middleware PROPERTY POSITION_INDEPENDENT_CODE ON)
-target_include_directories(mujoco_ros_middleware PUBLIC
-  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-target_link_libraries(mujoco_ros_middleware PUBLIC mujoco::mujoco)
-target_link_libraries(mujoco_ros_middleware PRIVATE project_option project_warning)
-
 if(ROS_VERSION EQUAL "1")
   set(MJR_SOURCE_FILES
     ros_one/plugin_utils.cpp
     ros_one/server_context.cpp
     ros_one/camera_stream_sink.cpp
     ros_one/description_source_resolve.cpp
-    runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
-    extended_params.cpp
-    description_text_inject.cpp
-    description_converter.cpp
-    description_bundle.cpp
-    mesh_uri_prep.cpp
-    glb_visual_prep.cpp
-    ascii_stl_convert.cpp
   )
 else()
   set(MJR_SOURCE_FILES
@@ -79,23 +56,14 @@ else()
     ros_two/server_context.cpp
     ros_two/camera_stream_sink.cpp
     ros_two/description_source_resolve.cpp
-    runtime_options.cpp
     sensor_hub.cpp
     server_context.cpp
     plugin_control_api.cpp
     offscreen_camera_publisher.cpp
-    extended_params.cpp
-    description_text_inject.cpp
-    description_converter.cpp
-    description_bundle.cpp
-    mesh_uri_prep.cpp
-    glb_visual_prep.cpp
-    ascii_stl_convert.cpp
   )
 endif()
 
 add_library(${PROJECT_NAME} SHARED
-  $<TARGET_OBJECTS:mujoco_ros_middleware>
   ${MJR_SOURCE_FILES}
 )
 if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
@@ -114,15 +82,12 @@ target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC
   ${catkin_INCLUDE_DIRS}
 )
 
-target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/cgltf
-)
 target_link_libraries(${PROJECT_NAME}
   PUBLIC
    mujoco::mujoco
+   mujoco_nexus::mujoco_nexus
    mujoco_ros_render_core
   PRIVATE
-   tinyxml2::tinyxml2
    project_option
    project_warning
 )
@@ -132,6 +97,11 @@ get_target_property(_mjr_public_libs ${PROJECT_NAME} INTERFACE_LINK_LIBRARIES)
 if(NOT _mjr_public_libs MATCHES "mujoco_ros_render_core")
   message(FATAL_ERROR
     "mujoco_ros must PUBLIC-link mujoco_ros_render_core (INTERFACE_LINK_LIBRARIES=${_mjr_public_libs})")
+endif()
+# Plugin packages that depend only on mujoco_ros reach the Middleware Core headers and symbols through this link.
+if(NOT _mjr_public_libs MATCHES "mujoco_nexus::mujoco_nexus")
+  message(FATAL_ERROR
+    "mujoco_ros must PUBLIC-link mujoco_nexus::mujoco_nexus (INTERFACE_LINK_LIBRARIES=${_mjr_public_libs})")
 endif()
 if (ROS_VERSION EQUAL "1")
   target_link_libraries(${PROJECT_NAME}
@@ -184,7 +154,7 @@ set_property(TARGET mujoco_ros_studio_adapter PROPERTY POSITION_INDEPENDENT_CODE
 # Threads are public.
 target_link_libraries(mujoco_ros_studio_adapter
   PUBLIC
-    mujoco_ros_middleware
+    mujoco_nexus::mujoco_nexus
     mujoco_ros_render_core
     mujoco::studio
     ZLIB::ZLIB

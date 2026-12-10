@@ -38,7 +38,6 @@
 
 #include <mujoco_ros/ascii_stl_convert.hpp>
 #include <mujoco_ros/glb_visual_prep.hpp>
-#include <mujoco_ros/ros_version.hpp>
 #include <tinyxml2.h>
 
 #include <cctype>

@@ -53,10 +53,9 @@
 #include <stdexcept>
 
 #include <mujoco_ros/extended_params.hpp>
-#include <mujoco_ros/logging.hpp>
 #include <mujoco_ros/mesh_uri_prep.hpp>
-#include <mujoco_ros/ros_version.hpp>
 #include <tinyxml2.h>
+#include "core_logging.hpp"
 #include <unistd.h>
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/package.h>
@@ -95,15 +94,15 @@ bool HasNonBlankName(const char *name)
 	return false;
 }
 
-std::string MujocoRosSharePath()
+std::string MujocoNexusSharePath()
 {
 #if MJR_ROS_VERSION == ROS_1
-	std::string share = ros::package::getPath("mujoco_ros");
+	std::string share = ros::package::getPath("mujoco_nexus");
 	if (share.empty())
-		throw std::runtime_error("Robot Description Converter: ros::package::getPath('mujoco_ros') returned empty");
+		throw std::runtime_error("Robot Description Converter: ros::package::getPath('mujoco_nexus') returned empty");
 	return share;
 #else
-	return ament_index_cpp::get_package_share_directory("mujoco_ros");
+	return ament_index_cpp::get_package_share_directory("mujoco_nexus");
 #endif
 }
 
@@ -552,10 +551,10 @@ std::map<std::string, double> ParseUrdfJointFriction(const std::string &urdf_tex
 		const char *joint_name = joint->Attribute("name");
 		const double ds        = friction->DoubleAttribute("ds", std::nan(""));
 		if (!HasNonBlankName(joint_name) || std::isnan(ds)) {
-			MJR_WARN_STREAM("Robot Description Converter: <joint> '"
-			                << (joint_name != nullptr ? joint_name : "<unnamed>")
-			                << "' has a <friction> tag without a usable 'ds' attribute; contact "
-			                << "friction for it is left at MuJoCo defaults");
+			MJR_NEXUS_WARN_STREAM("Robot Description Converter: <joint> '"
+			                      << (joint_name != nullptr ? joint_name : "<unnamed>")
+			                      << "' has a <friction> tag without a usable 'ds' attribute; contact "
+			                      << "friction for it is left at MuJoCo defaults");
 			continue;
 		}
 		ds_by_joint.emplace(joint_name, ds);
@@ -568,8 +567,8 @@ void ApplyUrdfJointFriction(mjSpec *robot_spec, const std::map<std::string, doub
 	for (const auto &[joint_name, ds] : ds_by_joint) {
 		mjsElement *joint_element = mjs_findElement(robot_spec, mjOBJ_JOINT, joint_name.c_str());
 		if (joint_element == nullptr) {
-			MJR_WARN_STREAM("Robot Description Converter: <friction ds> for joint '"
-			                << joint_name << "' was skipped because the joint is not in the model");
+			MJR_NEXUS_WARN_STREAM("Robot Description Converter: <friction ds> for joint '"
+			                      << joint_name << "' was skipped because the joint is not in the model");
 			continue;
 		}
 		mjsBody *child_body = mjs_getParent(joint_element);
@@ -856,7 +855,7 @@ void AssignGeneratedGeomNames(mjSpec *robot_spec)
 
 mjSpec *LoadDefaultWorldSpec()
 {
-	const std::string path = MujocoRosSharePath() + "/assets/default_world.xml";
+	const std::string path = MujocoNexusSharePath() + "/assets/default_world.xml";
 	char error[1000]       = { 0 };
 	mjSpec *spec           = mj_parseXML(path.c_str(), nullptr, error, sizeof(error));
 	if (spec == nullptr)
@@ -966,22 +965,23 @@ void LogSpecActuatorInventory(const char *stage, mjSpec *spec, const std::string
 	for (mjsElement *element = mjs_firstElement(spec, mjOBJ_ACTUATOR); element != nullptr;
 	     element             = mjs_nextElement(spec, element)) {
 		mjsActuator *actuator = mjs_asActuator(element);
-		MJR_DEBUG_STREAM("[Robot Description Converter]["
-		                 << stage << "] actuator[" << count << "] name='" << SpecElementName(element) << "' target='"
-		                 << ActuatorTarget(actuator) << "' expected_composed_name='" << prefix + SpecElementName(element)
-		                 << "' expected_composed_target='" << prefix + ActuatorTarget(actuator) << "'");
+		MJR_NEXUS_DEBUG_STREAM("[Robot Description Converter]["
+		                       << stage << "] actuator[" << count << "] name='" << SpecElementName(element)
+		                       << "' target='" << ActuatorTarget(actuator) << "' expected_composed_name='"
+		                       << prefix + SpecElementName(element) << "' expected_composed_target='"
+		                       << prefix + ActuatorTarget(actuator) << "'");
 		++count;
 	}
-	MJR_INFO_STREAM("[Robot Description Converter][" << stage << "] actuator_count=" << count);
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][" << stage << "] actuator_count=" << count);
 }
 
 void LogModelActuatorInventory(const char *stage, const mjModel *model)
 {
-	MJR_INFO_STREAM("[Robot Description Converter][" << stage << "] model_nu=" << model->nu);
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][" << stage << "] model_nu=" << model->nu);
 	for (int id = 0; id < model->nu; ++id) {
 		const char *name = mj_id2name(model, mjOBJ_ACTUATOR, id);
-		MJR_DEBUG_STREAM("[Robot Description Converter][" << stage << "] actuator[" << id << "] name='"
-		                                                  << (name != nullptr ? name : "<unnamed>") << "'");
+		MJR_NEXUS_DEBUG_STREAM("[Robot Description Converter][" << stage << "] actuator[" << id << "] name='"
+		                                                        << (name != nullptr ? name : "<unnamed>") << "'");
 	}
 }
 } // namespace
@@ -999,17 +999,17 @@ void GenerateActuatorsFromRos2Control(mjSpec *spec, const std::string &urdf_text
 			names << command_interfaces[index];
 		}
 		interface_count += command_interfaces.size();
-		MJR_DEBUG_STREAM("[Robot Description Converter][parse] joint='" << joint_name << "' deduped_command_interfaces=["
-		                                                                << names.str()
-		                                                                << "] count=" << command_interfaces.size());
+		MJR_NEXUS_DEBUG_STREAM("[Robot Description Converter][parse] joint='"
+		                       << joint_name << "' deduped_command_interfaces=[" << names.str()
+		                       << "] count=" << command_interfaces.size());
 	}
-	MJR_INFO_STREAM("[Robot Description Converter][parse] ros2_control_joint_count="
-	                << interfaces.size() << " deduped_command_interface_count=" << interface_count);
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][parse] ros2_control_joint_count="
+	                      << interfaces.size() << " deduped_command_interface_count=" << interface_count);
 	if (interfaces.empty()) {
-		MJR_INFO("[Robot Description Converter][generation] skipped: no ros2_control command interfaces");
+		MJR_NEXUS_INFO_STREAM("[Robot Description Converter][generation] skipped: no ros2_control command interfaces");
 		return;
 	}
-	MJR_INFO("[Robot Description Converter][generation] enabled");
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][generation] enabled");
 	tinyxml2::XMLDocument doc;
 	if (doc.Parse(urdf_text.c_str(), urdf_text.size()) != tinyxml2::XML_SUCCESS)
 		throw std::runtime_error("Robot Description Converter: failed to parse URDF while generating actuators");
@@ -1098,15 +1098,16 @@ void GenerateActuatorsFromRos2Control(mjSpec *spec, const std::string &urdf_text
 			act->trntype = mjTRN_JOINT;
 			mjs_setString(act->target, joint.name.c_str());
 			ConfigureActuatorForInterface(act, interface, joint.limit, joint.override_params);
-			MJR_DEBUG_STREAM("[Robot Description Converter][generation] actuator='"
-			                 << joint.name + suffix->second << "' source_joint='" << joint.name << "' interface='"
-			                 << interface << "' target_joint='" << ActuatorTarget(act) << "' gain=" << act->gainprm[0]
-			                 << " bias_velocity=" << -act->biasprm[2] << " ctrlrange=[" << act->ctrlrange[0] << ","
-			                 << act->ctrlrange[1] << "] forcerange=[" << act->forcerange[0] << "," << act->forcerange[1]
-			                 << "]");
+			MJR_NEXUS_DEBUG_STREAM("[Robot Description Converter][generation] actuator='"
+			                       << joint.name + suffix->second << "' source_joint='" << joint.name << "' interface='"
+			                       << interface << "' target_joint='" << ActuatorTarget(act)
+			                       << "' gain=" << act->gainprm[0] << " bias_velocity=" << -act->biasprm[2]
+			                       << " ctrlrange=[" << act->ctrlrange[0] << "," << act->ctrlrange[1] << "] forcerange=["
+			                       << act->forcerange[0] << "," << act->forcerange[1] << "]");
 		}
 	}
-	MJR_INFO_STREAM("[Robot Description Converter][generation] generated_actuator_count=" << actuator_names.size());
+	MJR_NEXUS_INFO_STREAM(
+	    "[Robot Description Converter][generation] generated_actuator_count=" << actuator_names.size());
 }
 
 void ApplyGravcompOverrides(mjSpec *spec, const ParsedSrdfExtensions &srdf)
@@ -1153,7 +1154,8 @@ ConversionResult ConvertDescription(const std::string &urdf_path, const std::str
 	AssignGeneratedGeomNames(spec);
 	ApplyGlbVisualMaterials(spec, prep.glb_visual_bindings);
 	ApplyUrdfJointFriction(spec, ParseUrdfJointFriction(ready_xml));
-	MJR_INFO_STREAM("[Robot Description Converter][generation] requested=" << std::boolalpha << generate_actuators);
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][generation] requested=" << std::boolalpha
+	                                                                             << generate_actuators);
 
 	ParsedSrdfExtensions srdf_extensions;
 	try {
@@ -1197,7 +1199,7 @@ ConversionResult ConvertDescription(const std::string &urdf_path, const std::str
 			throw;
 		}
 	} else {
-		MJR_INFO("[Robot Description Converter][generation] skipped: description.generate_actuators=false");
+		MJR_NEXUS_INFO_STREAM("[Robot Description Converter][generation] skipped: description.generate_actuators=false");
 	}
 	LogSpecActuatorInventory("standalone", result.spec);
 	return result;
@@ -1212,7 +1214,7 @@ mjsElement *ComposeIntoWorld(mjSpec *world_spec, mjSpec *robot_spec, const Compo
 	try {
 		robot_root = FindRobotRootBody(robot_spec, options.robot_root_body);
 		root_name  = BodyName(robot_root);
-		MJR_INFO_STREAM("[Robot Description Converter][compose-before] attach_prefix='" << prefix << "'");
+		MJR_NEXUS_INFO_STREAM("[Robot Description Converter][compose-before] attach_prefix='" << prefix << "'");
 		LogSpecActuatorInventory("compose-standalone", robot_spec, prefix);
 		LogSpecActuatorInventory("compose-world-before", world_spec);
 	} catch (const std::runtime_error &error) {
@@ -1254,8 +1256,8 @@ mjsElement *ComposeIntoWorld(mjSpec *world_spec, mjSpec *robot_spec, const Compo
 		                         "' -- world_spec is now poisoned, discard and rebuild it, do not retry");
 
 	LogSpecActuatorInventory("compose-world-after", world_spec);
-	MJR_INFO_STREAM("[Robot Description Converter][compose-after] attach_prefix='"
-	                << prefix << "' prefix_applies_to_actuator_names_and_joint_targets=true");
+	MJR_NEXUS_INFO_STREAM("[Robot Description Converter][compose-after] attach_prefix='"
+	                      << prefix << "' prefix_applies_to_actuator_names_and_joint_targets=true");
 
 	if (options.pos != nullptr || options.quat != nullptr) {
 		mjsBody *attached_body = mjs_asBody(attached);
@@ -1341,7 +1343,7 @@ std::string ComputeDefaultWorldModelCacheKey(const std::string &robot_key, const
 {
 	std::ostringstream key;
 	key << robot_key << '\0' << attach_prefix << '\0' << static_cast<int>(base_mode) << '\0'
-	    << HashFileBytesForModelCache(MujocoRosSharePath() + "/assets/default_world.xml");
+	    << HashFileBytesForModelCache(MujocoNexusSharePath() + "/assets/default_world.xml");
 	std::ostringstream hex;
 	hex << std::hex << std::hash<std::string>{}(key.str());
 	return hex.str();
@@ -1608,7 +1610,7 @@ std::string HashComposeInputs(const std::string &robot_cache_path, const std::st
 {
 	std::ostringstream key;
 	key << HashFileBytesForModelCache(robot_cache_path) << '\0'
-	    << HashFileBytesForModelCache(world_mjcf_path.empty() ? MujocoRosSharePath() + "/assets/default_world.xml" :
+	    << HashFileBytesForModelCache(world_mjcf_path.empty() ? MujocoNexusSharePath() + "/assets/default_world.xml" :
 	                                                            world_mjcf_path)
 	    << '\0' << options.prefix << '\0' << options.world_frame << '\0' << options.robot_root_body << '\0'
 	    << static_cast<int>(options.base_mode) << '\0';
@@ -1694,8 +1696,8 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 
 	if (!robot_cache_usable()) {
 		if (!stale_reason.empty())
-			MJR_WARN_STREAM("[Robot Description Converter][model-cache] reconverting robot, stale entry '"
-			                << robot_cache_path.string() << "': " << stale_reason);
+			MJR_NEXUS_WARN_STREAM("[Robot Description Converter][model-cache] reconverting robot, stale entry '"
+			                      << robot_cache_path.string() << "': " << stale_reason);
 		ConversionResult robot =
 		    ConvertDescription(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
 		const SpecPtr robot_spec(robot.spec, &mj_deleteSpec);
@@ -1712,8 +1714,8 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 		std::error_code ec;
 		std::filesystem::copy_file(tmp_path, model_cache_path, std::filesystem::copy_options::overwrite_existing, ec);
 		if (ec)
-			MJR_WARN_STREAM("[Robot Description Converter][model-cache] failed to populate cache entry '"
-			                << model_cache_path.string() << "': " << ec.message());
+			MJR_NEXUS_WARN_STREAM("[Robot Description Converter][model-cache] failed to populate cache entry '"
+			                      << model_cache_path.string() << "': " << ec.message());
 	}
 	return tmp_path;
 }
