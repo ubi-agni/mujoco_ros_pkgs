@@ -989,10 +989,17 @@ set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE
 
 # Helper function handling ROS 1/2 specific setup
 function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
-  set(options USE_GTEST_MAIN)
+  set(options USE_GTEST_MAIN NO_TEST_ENV)
   set(oneValueArgs ROS1_LAUNCH ROS2_LAUNCH)
   set(multiValueArgs EXTRA_LIBS)
   cmake_parse_arguments(TEST "${options}" "${oneValueArgs}" "${multiValueArgs}" "${ARGN}")
+
+  # NO_TEST_ENV: the test needs the product library only, not the test-only MujocoEnv owner.
+  if(TEST_NO_TEST_ENV)
+    set(TEST_ENV_LIB ${PROJECT_NAME})
+  else()
+    set(TEST_ENV_LIB mujoco_ros_test_env)
+  endif()
 
   if(ROS_VERSION EQUAL 1)
     add_rostest_gtest(${TEST_NAME}
@@ -1010,7 +1017,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     endif()
 
     target_link_libraries(${TEST_NAME}
-      mujoco_ros_test_env
+      ${TEST_ENV_LIB}
       ${mujoco_ros_testing_utils_LIBRARIES}
       project_option
       project_warning
@@ -1039,7 +1046,7 @@ function(add_mujoco_ros_integration_test TEST_NAME TEST_SOURCE)
     )
 
     target_link_libraries(${TEST_EXECUTABLE}
-      mujoco_ros_test_env
+      ${TEST_ENV_LIB}
       project_option
       project_warning
       ${TEST_EXTRA_LIBS}
@@ -1068,6 +1075,7 @@ add_mujoco_ros_integration_test(
   description_converter_integration_test
   description/description_converter_test.cpp
   USE_GTEST_MAIN
+  NO_TEST_ENV
   ROS1_LAUNCH launch/description_converter_integration.test
   ROS2_LAUNCH launch/description_converter_integration.test.py
 )
@@ -1088,15 +1096,18 @@ if(ROS_VERSION EQUAL 1 AND WITH_GUI STREQUAL "ON")
   add_rostest(launch/mujoco_env_lifetime.test)
 endif()
 
-add_mujoco_ros_integration_test(
-  description_bundle_integration_test
-  description/description_bundle_integration_test.cpp
-  ROS1_LAUNCH launch/description_bundle_integration.test
-  ROS2_LAUNCH launch/description_bundle_integration.test.py
-)
-target_compile_definitions(description_bundle_integration_test PRIVATE
-  TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
-)
+# File-sourced description bundle on the in-process ROS Simulation Server (StudioRosHarness); ROS 2 only.
+if(ROS_VERSION EQUAL 2)
+  ament_add_gtest(description_bundle_integration_test description/description_bundle_integration_test.cpp TIMEOUT 120)
+  target_include_directories(description_bundle_integration_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/../mujoco_ros_testing_utils/include
+  )
+  target_compile_definitions(description_bundle_integration_test PRIVATE
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_link_libraries(description_bundle_integration_test mujoco_ros_studio_test_support project_option)
+endif()
 
 add_mujoco_ros_integration_test(
   ros_interface_test

@@ -35,90 +35,32 @@
 
 /* Authors: David P. Leins */
 
-// Verifies that when urdf.source/srdf.source params are set on the
-// mujoco_server node, FetchRosConfiguration() drives the description-bundle
-// description-bundle path instead of -- or, when absent, in addition to --
-// the pre-existing modelfile path, ending in a valid loaded model. This covers
-// both startup-path variants exercised by the integration test.
+// Verifies that urdf.source/srdf.source node parameters drive the Studio description-bundle load on the in-process
+// ROS Simulation Server (StudioRosHarness): a file-sourced bundle ends in a running model. ROS 2 only, like the
+// harness. Topic sources are covered by the Studio description-source tests.
+
+#include <mujoco_ros/ros_version.hpp>
+
+#if MJR_ROS_VERSION == ROS_2
+
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/studio/studio_ros_harness.hpp>
 
 #include <gtest/gtest.h>
-
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
-
-#include <mujoco_ros/mujoco_env.hpp>
-
-#include <chrono>
-#include <fstream>
-#include <future>
-#include <sstream>
-#include <string>
-#include <thread>
-
-#if MJR_ROS_VERSION == ROS_1
-#include <ros/ros.h>
-#include <std_msgs/String.h>
-#else // MJR_ROS_VERSION == ROS_2
+#include <mujoco/mujoco.h>
 #include <rclcpp/rclcpp.hpp>
-#include <std_msgs/msg/string.hpp>
-#endif
 
-int main(int argc, char **argv)
-{
-#if MJR_ROS_VERSION == ROS_1
-	::testing::InitGoogleTest(&argc, argv);
-	ros::init(argc, argv, "description_bundle_integration_test");
+#include <cstdlib>
+#include <string>
 
-	ros::AsyncSpinner spinner(1);
-	spinner.start();
-	ros::NodeHandle nh;
-	int ret = RUN_ALL_TESTS();
-
-	spinner.stop();
-	ros::shutdown();
-#else // MJR_ROS_VERSION == ROS_2
-	rclcpp::init(argc, argv);
-	::testing::InitGoogleTest(&argc, argv);
-	int ret = RUN_ALL_TESTS();
-	rclcpp::shutdown();
-#endif
-	return ret;
-}
-
-using namespace mujoco_ros;
+using mujoco_ros::studio::testing::StudioRosHarness;
+using mujoco_ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
-
-std::string ReadFileToString(const std::string &path)
-{
-	std::ifstream file_stream(path);
-	std::stringstream buffer;
-	buffer << file_stream.rdbuf();
-	return buffer.str();
-}
 
 std::string ResourcePath(const std::string &name)
 {
 	return std::string(TEST_RESOURCES_DIR) + "/" + name;
-}
-
-std::string DescriptionParam(const std::string &canonical_name)
-{
-#if MJR_ROS_VERSION == ROS_1
-	std::string ros_name = canonical_name;
-	for (char &character : ros_name) {
-		if (character == '.') {
-			character = '/';
-		}
-	}
-	return ros_name;
-#else // MJR_ROS_VERSION == ROS_2
-	return canonical_name;
-#endif
-}
-
-void SetBundleBaseModeFixed(testing::TestNodeHandle *node_handle)
-{
-	node_handle->setParam(DescriptionParam("description.base_mode"), "fixed");
 }
 
 int CountFreeJointsOnBody(const mjModel *model, const std::string &body_name)
@@ -134,305 +76,130 @@ int CountFreeJointsOnBody(const mjModel *model, const std::string &body_name)
 	return count;
 }
 
-#if MJR_ROS_VERSION == ROS_2
-// A minimal, separately-spinning node that latches a single std_msgs/String
-// on the given topic -- stands in for a urdf publisher so
-// ResolveTopicSource's throwaway-node + rclcpp::spin_until_future_complete
-// wait has an actual, independently-spinning publisher to receive from.
-class FakeDescriptionTopicPublisher
+class DescriptionBundleStudioTest : public ::testing::Test
 {
-public:
-	FakeDescriptionTopicPublisher(const std::string &node_name, const std::string &topic_name,
-	                              const std::string &content)
-	    : node_(std::make_shared<rclcpp::Node>(node_name))
+protected:
+	void SetUp() override { ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0); }
+
+	void Set(const std::string &name, const std::string &value)
 	{
-		auto qos = rclcpp::QoS(1).transient_local().reliable();
-		pub_     = node_->create_publisher<std_msgs::msg::String>(topic_name, qos);
-		executor_.add_node(node_);
-		spin_thread_        = std::thread([this]() { executor_.spin(); });
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		while (node_->get_publishers_info_by_topic(topic_name).empty()) {
-			if (std::chrono::steady_clock::now() >= deadline) {
-				executor_.cancel();
-				spin_thread_.join();
-				throw std::runtime_error("description publisher graph discovery timed out");
-			}
-			std::this_thread::yield();
-		}
-		std_msgs::msg::String msg;
-		msg.data = content;
-		pub_->publish(msg);
+		options_.param_overrides.emplace_back(name, rclcpp::ParameterValue(value));
+	}
+	void UrdfFile(const std::string &name)
+	{
+		Set("urdf.source", "file");
+		Set("urdf.path", ResourcePath(name));
+	}
+	void SrdfFile(const std::string &name)
+	{
+		Set("srdf.source", "file");
+		Set("srdf.path", ResourcePath(name));
+	}
+	void BaseMode(const std::string &mode) { Set("description.base_mode", mode); }
+
+	// Starts the server (throws when the load fails) and runs `check` on the loaded model.
+	template <typename Check>
+	void StartAndCheck(Check check)
+	{
+		harness_.Start(options_);
+		ASSERT_TRUE(harness_.ready());
+		EXPECT_EQ(harness_.handle().core().OperationalStatus(), 0) << "server did not finish loading";
+		bool ran = false;
+		harness_.handle().WithBorrowedModel([&](const mjModel *model, const mjData *) {
+			ran = true;
+			check(model);
+		});
+		EXPECT_TRUE(ran);
 	}
 
-	~FakeDescriptionTopicPublisher()
-	{
-		executor_.cancel();
-		if (spin_thread_.joinable()) {
-			spin_thread_.join();
-		}
-	}
-
-	// Owns a spinning thread bound to `this` -- copying or moving would leave
-	// a dangling `this` capture in the spin lambda, so both are disabled.
-	FakeDescriptionTopicPublisher(const FakeDescriptionTopicPublisher &)            = delete;
-	FakeDescriptionTopicPublisher &operator=(const FakeDescriptionTopicPublisher &) = delete;
-	FakeDescriptionTopicPublisher(FakeDescriptionTopicPublisher &&)                 = delete;
-	FakeDescriptionTopicPublisher &operator=(FakeDescriptionTopicPublisher &&)      = delete;
-
-private:
-	rclcpp::Node::SharedPtr node_;
-	rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
-	rclcpp::executors::SingleThreadedExecutor executor_;
-	std::thread spin_thread_;
+	StudioRosHarnessOptions options_;
+	StudioRosHarness harness_;
 };
-#endif
 
 } // namespace
 
-TEST_F(BaseEnvFixture, FileSourcedBundleProducesARunningEnv)
+TEST_F(DescriptionBundleStudioTest, FileSourcedBundleProducesARunningModel)
 {
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("two_link_robot.urdf"));
-	nh->setParam(DescriptionParam("srdf.source"), "file");
-	nh->setParam(DescriptionParam("srdf.path"), ResourcePath("two_link_robot.srdf"));
-	SetBundleBaseModeFixed(nh.get());
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-
-	// Must be asserted BEFORE StartEventLoop(): LoadWithModelAndData() (mujoco_ros/src/loading.cpp)
-	// consumes and resets is_python_request to 0 unconditionally once it runs, regardless of what
-	// FetchRosConfiguration() set it to -- so checking it after the load has completed can never
-	// distinguish the bug (set to 1) from the fix (set to 0). It tells LoadWithModelAndData()
-	// whether the model/data buffers are Python-owned (no-op deleter) or C++-owned
-	// (mj_deleteModel/mj_deleteData). load_model_from_description() allocates via plain
-	// mj_loadModel/mj_makeData -- genuinely C++-owned -- so leaving this at 1 (as an earlier
-	// version of this code did) would silently leak the model forever instead of freeing it on the
-	// next reload or on ~MujocoEnv(). Confirmed this catches the regression: re-introducing
-	// is_python_request.store(1) in FetchRosConfiguration() makes this EXPECT_EQ fail while every
-	// other assertion in this test still passes.
-	EXPECT_EQ(env_ptr->settings_.is_python_request.load(), 0)
-	    << "is_python_request must be 0 for a C++-owned model, or it will never be freed!";
-
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "description bundle did not become idle before timeout!";
-	EXPECT_TRUE(env_ptr->sim_state_.model_valid) << "Model loaded from the file-sourced bundle should be valid!";
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	// Empty modelfile + active bundle -> composed into the default world.
-	EXPECT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_BODY, "base_link"), -1);
-	EXPECT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_GEOM, "ground_plane"), -1);
-	EXPECT_EQ(env_ptr->getFilename(), ResourcePath("two_link_robot.urdf"))
-	    << "filename_ should reflect the bundle's resolved URDF path, not a stale value!";
-
-	env_ptr->shutdown();
+	UrdfFile("two_link_robot.urdf");
+	SrdfFile("two_link_robot.srdf");
+	BaseMode("fixed");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		// Empty modelfile + active bundle -> composed into the default world.
+		EXPECT_NE(mj_name2id(model, mjOBJ_BODY, "base_link"), -1);
+		EXPECT_NE(mj_name2id(model, mjOBJ_GEOM, "ground_plane"), -1);
+	});
 }
 
-#if MJR_ROS_VERSION == ROS_1
-TEST_F(BaseEnvFixture, RosOneSlashParametersMapToCanonicalBundleKeys)
+TEST_F(DescriptionBundleStudioTest, CustomSrdfTagsDoNotBreakNormalConversionWithoutHandlers)
 {
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("two_link_robot.urdf"));
-	nh->setParam(DescriptionParam("srdf.source"), "file");
-	nh->setParam(DescriptionParam("srdf.path"), ResourcePath("srdf_extended_params_with_custom_tags.srdf"));
-	SetBundleBaseModeFixed(nh.get());
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	ASSERT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)));
-	ASSERT_TRUE(env_ptr->sim_state_.model_valid);
-	ASSERT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_BODY, "base_link"), -1);
-	EXPECT_EQ(env_ptr->getFilename(), ResourcePath("two_link_robot.urdf"));
-	env_ptr->shutdown();
-}
-#endif
-
-TEST_F(BaseEnvFixture, CustomSrdfTagsDoNotBreakNormalConversionWithoutHandlers)
-{
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("two_link_robot.urdf"));
-	nh->setParam(DescriptionParam("srdf.source"), "file");
-	nh->setParam(DescriptionParam("srdf.path"), ResourcePath("srdf_extended_params_with_custom_tags.srdf"));
-	SetBundleBaseModeFixed(nh.get());
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "description bundle did not become idle before timeout!";
-	EXPECT_TRUE(env_ptr->sim_state_.model_valid);
-	env_ptr->shutdown();
+	UrdfFile("two_link_robot.urdf");
+	SrdfFile("srdf_extended_params_with_custom_tags.srdf");
+	BaseMode("fixed");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		EXPECT_NE(mj_name2id(model, mjOBJ_BODY, "base_link"), -1);
+	});
 }
 
-TEST_F(BaseEnvFixture, SrdfActuatorOverrideAppliesThroughRosParamBundle)
+TEST_F(DescriptionBundleStudioTest, SrdfActuatorOverrideAppliesThroughRosParamBundle)
 {
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("ros2_control_two_link_robot.urdf"));
-	nh->setParam(DescriptionParam("srdf.source"), "file");
-	nh->setParam(DescriptionParam("srdf.path"), ResourcePath("srdf_extended_params_actuator_override.srdf"));
-	nh->setParam(DescriptionParam("description.generate_actuators"), "true");
-	SetBundleBaseModeFixed(nh.get());
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "description bundle did not become idle before timeout!";
-	EXPECT_TRUE(env_ptr->sim_state_.model_valid);
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	const int actuator = mj_name2id(env_ptr->getModelPtr(), mjOBJ_ACTUATOR, "joint_1_act_pos");
-	ASSERT_NE(actuator, -1);
-	EXPECT_DOUBLE_EQ(env_ptr->getModelPtr()->actuator_gainprm[mjNGAIN * actuator], 500.0);
-	env_ptr->shutdown();
+	UrdfFile("ros2_control_two_link_robot.urdf");
+	SrdfFile("srdf_extended_params_actuator_override.srdf");
+	Set("description.generate_actuators", "true");
+	BaseMode("fixed");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		const int actuator = mj_name2id(model, mjOBJ_ACTUATOR, "joint_1_act_pos");
+		ASSERT_NE(actuator, -1);
+		EXPECT_DOUBLE_EQ(model->actuator_gainprm[mjNGAIN * actuator], 500.0);
+	});
 }
 
-TEST_F(BaseEnvFixture, TopicSourcedUrdfProducesARunningEnv)
+TEST_F(DescriptionBundleStudioTest, AbsentBundleParamsLeavesPlainModelfilePathWorking)
 {
-	std::string urdf_content = ReadFileToString(ResourcePath("two_link_robot.urdf"));
-	ASSERT_FALSE(urdf_content.empty()) << "Failed to read fixture URDF from disk!";
+	// Absent description parameters must preserve the plain modelfile path.
+	options_.modelfile = std::string(TEST_RESOURCES_DIR) + "/minimal_world.xml";
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		EXPECT_EQ(mj_name2id(model, mjOBJ_BODY, "base_link"), -1);
+	});
+}
 
-	std::string topic_name = "/topic_sourced_urdf_test/robot_description";
-#if MJR_ROS_VERSION == ROS_1
-	// ROS 1 topics are latched automatically for any subscriber that connects
-	// after the publish, as long as the publisher set latch=true -- no second
-	// node/spinner is required. Wait for ResolveTopicSource's subscriber before
-	// publishing so this test verifies delivery rather than registration timing.
-	ros::Publisher pub = nh->advertise<std_msgs::String>(topic_name, 1, /*latch=*/true);
-	std_msgs::String msg;
-	msg.data = urdf_content;
-#else // MJR_ROS_VERSION == ROS_2
-	// This is the case that exercises the throwaway-node + transient_local
-	// wait: a real, independently spinning second node latching the message
-	// via transient_local QoS, read via ResolveTopicSource's own throwaway
-	// node + rclcpp::spin_until_future_complete.
-	FakeDescriptionTopicPublisher topic_publisher("fake_rdf_publisher", topic_name, urdf_content);
-#endif
+TEST_F(DescriptionBundleStudioTest, UrdfOnlyBundleUsesDefaultWorld)
+{
+	UrdfFile("two_link_robot.urdf");
+	BaseMode("fixed");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		EXPECT_NE(mj_name2id(model, mjOBJ_BODY, "base_link"), -1);
+		EXPECT_NE(mj_name2id(model, mjOBJ_GEOM, "ground_plane"), -1);
+	});
+}
 
-	nh->setParam(DescriptionParam("urdf.source"), "topic");
-	nh->setParam(DescriptionParam("urdf.topic"), topic_name);
-	nh->setParam(DescriptionParam("srdf.source"), "file");
-	nh->setParam(DescriptionParam("srdf.path"), ResourcePath("two_link_robot.srdf"));
-	SetBundleBaseModeFixed(nh.get());
+TEST_F(DescriptionBundleStudioTest, BundleWithModelfileUsesThatFileAsWorld)
+{
+	UrdfFile("two_link_robot.urdf");
+	options_.modelfile = std::string(TEST_RESOURCES_DIR) + "/minimal_world.xml";
+	BaseMode("fixed");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		EXPECT_NE(mj_name2id(model, mjOBJ_BODY, "base_link"), -1);
+		// minimal_world has no ground_plane -- absence proves we did not fall back to default_world
+		EXPECT_EQ(mj_name2id(model, mjOBJ_GEOM, "ground_plane"), -1);
+	});
+}
 
-#if MJR_ROS_VERSION == ROS_1
-	auto env_future =
-	    std::async(std::launch::async, [&]() { return std::make_unique<MujocoEnvTestWrapper>("", nh.get()); });
-	const auto subscriber_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (pub.getNumSubscribers() == 0 && std::chrono::steady_clock::now() < subscriber_deadline) {
-		ros::WallDuration(0.01).sleep();
-	}
-	ASSERT_GT(pub.getNumSubscribers(), 0U) << "Topic-source subscriber did not connect before timeout!";
-	pub.publish(msg);
-	env_ptr = env_future.get();
+TEST_F(DescriptionBundleStudioTest, AutoBaseModeThroughBundleAddsFreeJointForUnanchoredRoot)
+{
+	UrdfFile("unanchored_root_robot.urdf");
+	BaseMode("auto");
+	StartAndCheck([](const mjModel *model) {
+		ASSERT_NE(model, nullptr);
+		EXPECT_EQ(CountFreeJointsOnBody(model, "base_link"), 1);
+	});
+}
+
 #else
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
+#error "description_bundle_integration_test is ROS 2 only (StudioRosHarness)"
 #endif
-
-	// See FileSourcedBundleProducesARunningEnv for why this must be checked here (before
-	// StartEventLoop() consumes and resets it) rather than after the load completes.
-	EXPECT_EQ(env_ptr->settings_.is_python_request.load(), 0)
-	    << "is_python_request must be 0 for a C++-owned model, or it will never be freed!";
-
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "Topic-sourced description bundle did not finish loading before timeout!";
-	EXPECT_TRUE(env_ptr->sim_state_.model_valid) << "Model loaded from the topic-sourced bundle should be valid!";
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	EXPECT_EQ(env_ptr->getModelPtr()->nbody, 3); // world + base_link + link_1
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, TopicSourceTimesOutLoudlyWhenNothingIsPublished)
-{
-	nh->setParam(DescriptionParam("urdf.source"), "topic");
-	nh->setParam(DescriptionParam("urdf.topic"), "topic_sourced_urdf_test/nobody_publishes_here");
-
-	EXPECT_THROW(std::make_unique<MujocoEnvTestWrapper>("", nh.get()), std::runtime_error);
-}
-
-TEST_F(BaseEnvFixture, AbsentBundleParamsLeavesPlainModelfilePathWorking)
-{
-	// Absent description parameters must preserve the existing modelfile path.
-	// An empty flat-parameter map makes description parsing return std::nullopt.
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	nh->setParam("modelfile", xml_path);
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(2)))
-	    << "Plain modelfile load did not finish before timeout!";
-	EXPECT_EQ(env_ptr->getFilename(), xml_path) << "Model was not loaded correctly via the modelfile path!";
-	EXPECT_TRUE(env_ptr->sim_state_.model_valid);
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, UrdfOnlyBundleUsesDefaultWorld)
-{
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("two_link_robot.urdf"));
-	SetBundleBaseModeFixed(nh.get());
-	// no srdf.*; leave modelfile unset/empty
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "description bundle did not become idle before timeout!";
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	EXPECT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_BODY, "base_link"), -1);
-	EXPECT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_GEOM, "ground_plane"), -1);
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, BundleWithModelfileUsesThatFileAsWorld)
-{
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("two_link_robot.urdf"));
-	// minimal_world.xml is already under TEST_RESOURCES_DIR (converter tests).
-	nh->setParam("modelfile", std::string(TEST_RESOURCES_DIR) + "/minimal_world.xml");
-	SetBundleBaseModeFixed(nh.get());
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "description bundle did not become idle before timeout!";
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	EXPECT_NE(mj_name2id(env_ptr->getModelPtr(), mjOBJ_BODY, "base_link"), -1);
-	// minimal_world has no ground_plane -- absence proves we did not fall back to default_world
-	EXPECT_EQ(mj_name2id(env_ptr->getModelPtr(), mjOBJ_GEOM, "ground_plane"), -1);
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, AutoBaseModeThroughBundleAddsFreeJointForUnanchoredRoot)
-{
-	nh->setParam(DescriptionParam("urdf.source"), "file");
-	nh->setParam(DescriptionParam("urdf.path"), ResourcePath("unanchored_root_robot.urdf"));
-	nh->setParam(DescriptionParam("description.base_mode"), "auto");
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	env_ptr->StartPhysicsLoop();
-	env_ptr->StartEventLoop();
-
-	EXPECT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(5)))
-	    << "auto base_mode bundle did not become idle before timeout!";
-	ASSERT_TRUE(env_ptr->getModelPtr());
-	EXPECT_EQ(CountFreeJointsOnBody(env_ptr->getModelPtr(), "base_link"), 1);
-
-	env_ptr->shutdown();
-}
