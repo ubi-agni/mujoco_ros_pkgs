@@ -33,6 +33,16 @@ if(EXISTS "${_MUJOCO_ROS_PACKAGE_PREFIX}/lib/libmujoco_ros_test_env.so" AND NOT 
   )
 endif()
 
+# The test-only Studio ROS embed harness is installed only when mujoco_ros was built with tests.
+if(EXISTS "${_MUJOCO_ROS_PACKAGE_PREFIX}/lib/libmujoco_ros_studio_test_support.so" AND NOT TARGET mujoco_ros::mujoco_ros_studio_test_support)
+  add_library(mujoco_ros::mujoco_ros_studio_test_support SHARED IMPORTED)
+  set_target_properties(mujoco_ros::mujoco_ros_studio_test_support PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_ROS_PACKAGE_PREFIX}/lib/libmujoco_ros_studio_test_support.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_ROS_PACKAGE_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco_ros::mujoco_ros_studio"
+  )
+endif()
+
 set(mujoco_FOUND TRUE)
 set(mujoco_INCLUDE_DIRS "${_MUJOCO_ROS_PREFIX}/include")
 set(mujoco_LIBRARIES mujoco::mujoco)

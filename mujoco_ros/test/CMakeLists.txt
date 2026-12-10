@@ -879,6 +879,19 @@ if(TARGET studio_server_embed_test)
   target_link_libraries(studio_server_embed_test mujoco_ros_studio Boost::headers ZLIB::ZLIB project_option)
 endif()
 
+# The in-process ROS embed harness (ROS 2 only).
+if(ROS_VERSION EQUAL 2)
+  ament_add_gtest(studio_ros_harness_test studio/studio_ros_harness_test.cpp TIMEOUT 120)
+  target_include_directories(studio_ros_harness_test PRIVATE
+    ${PROJECT_SOURCE_DIR}/../mujoco_ros_testing_utils/include
+  )
+  target_compile_definitions(studio_ros_harness_test PRIVATE
+    TEST_MODEL_FILE="${PROJECT_SOURCE_DIR}/assets/pendulum_world.xml"
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+  )
+  target_link_libraries(studio_ros_harness_test mujoco_ros_studio_test_support project_option)
+endif()
+
 # Reads the web viewer parameters through the flavor's real parameter reader. ROS 1 needs a master for parameters.
 if(ROS_VERSION EQUAL 1)
   add_rostest_gtest(web_params_test launch/web_params_test.test studio/web_params_test.cpp)
