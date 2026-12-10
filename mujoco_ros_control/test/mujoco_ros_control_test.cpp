@@ -46,9 +46,9 @@
 #include <unistd.h>
 
 #include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
+#include <ros/ros.h>
 #include <controller_interface/controller.h>
 #include <controller_manager/controller_loader_interface.h>
 #include <hardware_interface/joint_state_interface.h>

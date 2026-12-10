@@ -36,27 +36,14 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros/util.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
+#include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <geometry_msgs/PointStamped.h>
-#include <geometry_msgs/QuaternionStamped.h>
-#include <geometry_msgs/Vector3Stamped.h>
-#include <mujoco_ros_msgs/CamProjectionStamped.h>
-#include <mujoco_ros_msgs/GeomFromToStamped.h>
-#include <mujoco_ros_msgs/RegisterSensorNoiseModels.h>
-#include <mujoco_ros_msgs/ScalarStamped.h>
-#include <mujoco_ros_msgs/SensorNoiseModel.h>
-#include <ros/package.h>
-#include <ros/ros.h>
-#include <tf2/convert.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
-#else
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
 #include <geometry_msgs/msg/quaternion_stamped.hpp>
@@ -68,7 +55,6 @@
 #include <mujoco_ros_msgs/srv/register_sensor_noise_models.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
-#endif
 
 #include <Eigen/Dense>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -76,38 +62,31 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 using namespace mujoco_ros;
+using mujoco_ros::studio::testing::StudioRosHarness;
+using mujoco_ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
 
 static constexpr int NUM_SAMPLES                      = 5000;
-static constexpr double FIRST_MESSAGE_TIMEOUT_SECONDS = 2.0;
+static constexpr double FIRST_MESSAGE_TIMEOUT_SECONDS = 5.0;
 static constexpr double NOISY_MEAN_TOLERANCE          = 2e-3;
 static constexpr double NOISY_VARIANCE_TOLERANCE      = 1e-4;
 // GT samples are constant; Eigen variance is still denormal FP noise (~1e-28), not exact 0.
 static constexpr double GT_VARIANCE_TOLERANCE = 1e-12;
+// The sim is paused and driven by Step, so every message is produced by the batch the test just stepped.
+static constexpr int kStepBatch = 5;
 
-#if MJR_ROS_VERSION == ROS_1
-using CamProjectionStamped      = mujoco_ros_msgs::CamProjectionStamped;
-using GeomFromToStamped         = mujoco_ros_msgs::GeomFromToStamped;
-using PointStamped              = geometry_msgs::PointStamped;
-using QuaternionStamped         = geometry_msgs::QuaternionStamped;
-using RegisterSensorNoiseModels = mujoco_ros_msgs::RegisterSensorNoiseModels;
-using ScalarStamped             = mujoco_ros_msgs::ScalarStamped;
-using SensorNoiseModel          = mujoco_ros_msgs::SensorNoiseModel;
-using Vector3Stamped            = geometry_msgs::Vector3Stamped;
-
-template <typename MessageT>
-using MessageConstPtr = typename MessageT::ConstPtr;
-#else
 using CamProjectionStamped      = mujoco_ros_msgs::msg::CamProjectionStamped;
 using GeomFromToStamped         = mujoco_ros_msgs::msg::GeomFromToStamped;
 using PointStamped              = geometry_msgs::msg::PointStamped;
@@ -116,153 +95,19 @@ using RegisterSensorNoiseModels = mujoco_ros_msgs::srv::RegisterSensorNoiseModel
 using ScalarStamped             = mujoco_ros_msgs::msg::ScalarStamped;
 using SensorNoiseModel          = mujoco_ros_msgs::msg::SensorNoiseModel;
 using Vector3Stamped            = geometry_msgs::msg::Vector3Stamped;
+using Params                    = std::vector<std::pair<std::string, rclcpp::ParameterValue>>;
 
 template <typename MessageT>
 using MessageConstPtr = typename MessageT::ConstSharedPtr;
-#endif
 
 std::string get_sensors_model_path(const std::string &file = "sensors_world.xml")
 {
-#if MJR_ROS_VERSION == ROS_1
-	return ros::package::getPath("mujoco_ros_sensors") + "/test/" + file;
-#else
 	return ament_index_cpp::get_package_share_directory("mujoco_ros_sensors") + "/test/" + file;
-#endif
-}
-
-void configure_plugin_params(testing::TestNodeHandle &nh)
-{
-#if MJR_ROS_VERSION == ROS_2
-	nh.setParam("MujocoPlugins.names", std::vector<std::string>{ "mujoco_ros_sensors" });
-	nh.setParam("MujocoPlugins.mujoco_ros_sensors.type", "mujoco_ros_sensors/MujocoRosSensorsPlugin");
-#else
-	(void)nh;
-#endif
-}
-
-void clear_test_params(testing::TestNodeHandle &nh)
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::param::del(nh.getNamespace());
-#else
-	nh.clearNode();
-#endif
-}
-
-void init_ros(int argc, char **argv)
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::init(argc, argv, "mujoco_ros_sensors_test");
-	ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Debug);
-	ros::console::notifyLoggerLevelsChanged();
-#else
-	rclcpp::init(argc, argv);
-#endif
-}
-
-int run_all_tests()
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::AsyncSpinner spinner(1);
-	spinner.start();
-	const int ret = RUN_ALL_TESTS();
-	spinner.stop();
-	return ret;
-#else
-	const int ret = RUN_ALL_TESTS();
-	rclcpp::shutdown();
-	return ret;
-#endif
-}
-
-std::string noise_model_service_name(MujocoEnvTestWrapper *env_ptr)
-{
-#if MJR_ROS_VERSION == ROS_1
-	(void)env_ptr;
-	return "/sensors/register_noise_models";
-#else
-	return env_ptr->GetHandleNamespace() + "/mujoco_ros_sensors/sensors/register_noise_models";
-#endif
-}
-
-std::string sensor_topic_name(MujocoEnvTestWrapper *env_ptr, const std::string &sensor_name)
-{
-#if MJR_ROS_VERSION == ROS_1
-	(void)env_ptr;
-	return "/" + sensor_name;
-#else
-	return env_ptr->GetHandleNamespace() + "/" + sensor_name;
-#endif
-}
-
-template <typename MessageT>
-MessageConstPtr<MessageT> wait_for_message(MujocoEnvTestWrapper *env_ptr, const std::string &topic,
-                                           double timeout_seconds)
-{
-#if MJR_ROS_VERSION == ROS_1
-	(void)env_ptr;
-	return ros::topic::waitForMessage<MessageT>(topic, ros::Duration(timeout_seconds));
-#else
-	MessageConstPtr<MessageT> message;
-	auto sub = env_ptr->template create_subscription<MessageT>(
-	    topic, rclcpp::QoS(10), [&message](const MessageConstPtr<MessageT> msg) { message = msg; });
-
-	const auto deadline =
-	    std::chrono::steady_clock::now() +
-	    std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout_seconds));
-	while (message == nullptr && std::chrono::steady_clock::now() < deadline) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	return message;
-#endif
-}
-
-template <typename MessageT, typename CallbackT>
-auto subscribe_to(MujocoEnvTestWrapper *env_ptr, testing::TestNodeHandle *nh, const std::string &topic, int queue_size,
-                  CallbackT &&callback)
-{
-#if MJR_ROS_VERSION == ROS_1
-	(void)env_ptr;
-	return nh->template subscribe<MessageT>(topic, queue_size, std::forward<CallbackT>(callback));
-#else
-	(void)nh;
-	return env_ptr->template create_subscription<MessageT>(topic, rclcpp::QoS(queue_size),
-	                                                       std::forward<CallbackT>(callback));
-#endif
 }
 
 void wait_for_subscription_discovery()
 {
 	std::this_thread::sleep_for(std::chrono::milliseconds(250));
-}
-
-bool call_register_noise_models(MujocoEnvTestWrapper *env_ptr, testing::ServiceCall<RegisterSensorNoiseModels> &srv,
-                                const std::string &pause_admin_hash = std::string())
-{
-	// Eval-mode envs require the constructor admin hash to pause; service hash is separate.
-	EXPECT_TRUE(env_ptr->pauseBlocking(pause_admin_hash));
-
-	const auto service_name = noise_model_service_name(env_ptr);
-	const auto deadline     = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-	while (!testing::service_exists_for_test(env_ptr, service_name) && std::chrono::steady_clock::now() < deadline) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-	return testing::service_call_for_test(env_ptr, service_name, srv);
-}
-
-int getSensorByName(const std::string &sensor_name, mjModel *model)
-{
-	for (int n = 0; n < model->nsensor; n++) {
-		if (!model->names[model->name_sensoradr[n]]) {
-			continue;
-		}
-
-		if (sensor_name == mj_id2name(model, mjOBJ_SENSOR, n)) {
-			return n;
-		}
-	}
-	ADD_FAILURE() << "Could not find sensor `" << sensor_name << "' in model";
-	return -1;
 }
 
 void compare_vectors(const std::vector<double> &a, const std::vector<double> &b, double tol, bool same)
@@ -299,133 +144,233 @@ void store_next_sample(std::atomic<int> &sample_count, SampleWriterT &&sample_wr
 	sample_count.store(sample + 1, std::memory_order_release);
 }
 
-bool collect_samples(MujocoEnvTestWrapper *env_ptr, std::atomic<int> &n, std::atomic<int> &n_gt)
+struct SensorInfo
 {
-	static constexpr int STEP_BATCH_SIZE = 100;
-	static constexpr int WARMUP_SAMPLES  = 5;
-
-	EXPECT_TRUE(env_ptr->pauseBlocking());
-	wait_for_subscription_discovery();
-
-	env_ptr->step(WARMUP_SAMPLES);
-	const auto warmup_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-	while (min_collected_samples(n, n_gt) < WARMUP_SAMPLES && std::chrono::steady_clock::now() < warmup_deadline) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	n.store(0, std::memory_order_release);
-	n_gt.store(0, std::memory_order_release);
-
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-	while ((collected_samples(n) < NUM_SAMPLES || collected_samples(n_gt) < NUM_SAMPLES) &&
-	       std::chrono::steady_clock::now() < deadline) {
-		const int missing_samples = NUM_SAMPLES - min_collected_samples(n, n_gt);
-		const int steps_to_run    = std::min(STEP_BATCH_SIZE, std::max(1, missing_samples));
-		const int target_samples  = std::min(NUM_SAMPLES, min_collected_samples(n, n_gt) + steps_to_run);
-		env_ptr->step(steps_to_run);
-
-		const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-		while (min_collected_samples(n, n_gt) < target_samples && std::chrono::steady_clock::now() < drain_deadline) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-	}
-
-	return collected_samples(n) >= NUM_SAMPLES && collected_samples(n_gt) >= NUM_SAMPLES;
-}
-
-std::vector<testing::TopicInfo> wait_for_sensor_topics(MujocoEnvTestWrapper *env_ptr, mjModel *model,
-                                                       bool expect_gt_topics)
-{
-	std::vector<testing::TopicInfo> topics;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-
-	while (std::chrono::steady_clock::now() < deadline) {
-		topics = testing::get_available_topics_for_test(env_ptr);
-
-		bool found_all_topics = true;
-		for (int n = 0; n < model->nsensor; n++) {
-			if (!model->names[model->name_sensoradr[n]]) {
-				continue;
-			}
-
-			const std::string sensor_name = mj_id2name(model, mjOBJ_SENSOR, n);
-			found_all_topics &= testing::has_topic(topics, sensor_topic_name(env_ptr, sensor_name));
-			if (expect_gt_topics) {
-				found_all_topics &= testing::has_topic(topics, sensor_topic_name(env_ptr, sensor_name + "_GT"));
-			}
-		}
-
-		if (found_all_topics) {
-			return topics;
-		}
-
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-
-	return topics;
-}
+	int id        = -1;
+	int adr       = 0;
+	int dim       = 0;
+	double cutoff = 1.0;
+};
 
 } // namespace
-
-int main(int argc, char **argv)
-{
-#if MJR_ROS_VERSION == ROS_1
-	::testing::InitGoogleTest(&argc, argv);
-	init_ros(argc, argv);
-#else
-	init_ros(argc, argv);
-	::testing::InitGoogleTest(&argc, argv);
-#endif
-	return run_all_tests();
-}
 
 class SensorsFixture : public ::testing::Test
 {
 protected:
-	std::unique_ptr<testing::TestNodeHandle> nh;
-	std::unique_ptr<MujocoEnvTestWrapper> env_ptr;
-	mjModel *m = nullptr;
-	mjData *d  = nullptr;
-
 	/// Hook for params that must exist before the plugin loads (e.g. update_rate).
-	virtual void ConfigureExtraParams() {}
+	virtual Params ExtraParams() const { return {}; }
 
 	void setup(bool eval_mode, const std::string &model_file = "sensors_world.xml")
 	{
-		nh = std::make_unique<testing::TestNodeHandle>("~");
-		nh->setParam("eval_mode", eval_mode);
-		nh->setParam("unpause", true);
-		nh->setParam("no_render", true);
-#if MJR_ROS_VERSION == ROS_1
-		nh->setParam("use_sim_time", true);
-#endif
-		configure_plugin_params(*nh);
-		ConfigureExtraParams();
-
-		env_ptr = std::make_unique<MujocoEnvTestWrapper>(eval_mode ? "some_hash" : "", nh.get());
-
-		const std::string xml_path = get_sensors_model_path(model_file);
-		env_ptr->StartWithXML(xml_path);
-
-		float seconds = 0;
-		while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001f;
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		StudioRosHarnessOptions options;
+		options.modelfile = get_sensors_model_path(model_file);
+		options.param_overrides.emplace_back("MujocoPlugins.names",
+		                                     rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_sensors" }));
+		options.param_overrides.emplace_back(
+		    "MujocoPlugins.mujoco_ros_sensors.type",
+		    rclcpp::ParameterValue(std::string("mujoco_ros_sensors/MujocoRosSensorsPlugin")));
+		options.param_overrides.emplace_back("eval_mode", rclcpp::ParameterValue(eval_mode));
+		if (eval_mode) {
+			options.admin_hash = "some_hash";
 		}
-		ASSERT_EQ(env_ptr->getFilename(), xml_path) << "Model was not loaded correctly!";
-
-		m = env_ptr->getModelPtr();
-		d = env_ptr->getDataPtr();
+		for (auto &param : ExtraParams()) {
+			options.param_overrides.push_back(std::move(param));
+		}
+		harness_.Start(options);
+		client_ = std::make_unique<testing::SpinningClientNode>("sensors_test_client");
 	}
 
 	void TearDown() override
 	{
-		if (env_ptr != nullptr) {
-			env_ptr->shutdown();
-		}
-		if (nh != nullptr) {
-			clear_test_params(*nh);
-		}
+		client_.reset();
+		harness_.Shutdown();
 	}
+
+	middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+
+	std::string TopicOf(const std::string &sensor) const { return harness_.server_namespace() + "/" + sensor; }
+
+	std::vector<testing::TopicInfo> AvailableTopics() { return testing::get_available_topics_for_test(client_->get()); }
+
+	SensorInfo FindSensor(const std::string &name)
+	{
+		SensorInfo info;
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *) {
+			info.id = mj_name2id(m, mjOBJ_SENSOR, name.c_str());
+			if (info.id < 0) {
+				return;
+			}
+			info.adr    = m->sensor_adr[info.id];
+			info.dim    = m->sensor_dim[info.id];
+			info.cutoff = m->sensor_cutoff[info.id] > 0 ? m->sensor_cutoff[info.id] : 1;
+		});
+		EXPECT_GE(info.id, 0) << "Could not find sensor `" << name << "' in model";
+		return info;
+	}
+
+	/// Live sensordata value as the native streams publish it (divided by the sensor cutoff).
+	double SensorData(const SensorInfo &sensor, int i = 0)
+	{
+		double value = 0.0;
+		harness_.handle().WithBorrowedModel(
+		    [&](const mjModel *, const mjData *d) { value = d->sensordata[sensor.adr + i] / sensor.cutoff; });
+		return value;
+	}
+
+	std::vector<std::string> NamedSensors()
+	{
+		std::vector<std::string> names;
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *) {
+			for (int n = 0; n < m->nsensor; n++) {
+				if (m->names[m->name_sensoradr[n]]) {
+					names.emplace_back(mj_id2name(m, mjOBJ_SENSOR, n));
+				}
+			}
+		});
+		return names;
+	}
+
+	double SimTime()
+	{
+		double time = 0.0;
+		harness_.handle().WithBorrowedModel([&](const mjModel *, const mjData *d) { time = d->time; });
+		return time;
+	}
+
+	double Timestep()
+	{
+		double step = 0.0;
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *) { step = m->opt.timestep; });
+		return step;
+	}
+
+	mujoco_ros::sensors::ISensorStream *NativeStream(const std::string &name)
+	{
+		return const_cast<mujoco_ros::sensors::ISensorStream *>(
+		    static_cast<const mujoco_ros::sensors::ISensorStream *>(harness_.sensors().Native().Get(name)));
+	}
+
+	template <typename MessageT, typename CallbackT>
+	auto Subscribe(const std::string &topic, int queue_size, CallbackT &&callback)
+	{
+		return client_->get()->create_subscription<MessageT>(topic, rclcpp::QoS(queue_size),
+		                                                     std::forward<CallbackT>(callback));
+	}
+
+	/// Steps the paused sim until `done` holds or the timeout passes.
+	template <typename Done>
+	bool StepUntil(std::chrono::duration<double> timeout, Done &&done)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (!done() && std::chrono::steady_clock::now() < deadline) {
+			core().Step(kStepBatch);
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return done();
+	}
+
+	template <typename MessageT>
+	MessageConstPtr<MessageT> WaitForMessage(const std::string &topic, double timeout_seconds)
+	{
+		std::mutex mutex;
+		MessageConstPtr<MessageT> message;
+		auto sub = Subscribe<MessageT>(topic, 10, [&](MessageConstPtr<MessageT> msg) {
+			std::lock_guard<std::mutex> lock(mutex);
+			message = msg;
+		});
+		StepUntil(std::chrono::duration<double>(timeout_seconds), [&] {
+			std::lock_guard<std::mutex> lock(mutex);
+			return message != nullptr;
+		});
+		std::lock_guard<std::mutex> lock(mutex);
+		return message;
+	}
+
+	template <typename MessageT>
+	MessageConstPtr<MessageT> ExpectValueAndGt(const std::string &sensor)
+	{
+		wait_for_subscription_discovery();
+		const auto gt    = WaitForMessage<MessageT>(TopicOf(sensor + "_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+		const auto value = WaitForMessage<MessageT>(TopicOf(sensor), FIRST_MESSAGE_TIMEOUT_SECONDS);
+		EXPECT_TRUE(gt != nullptr) << "No GT message for " << sensor;
+		EXPECT_TRUE(value != nullptr) << "No value message for " << sensor;
+		return value;
+	}
+
+	bool CallRegisterNoiseModels(testing::ServiceCall<RegisterSensorNoiseModels> &srv)
+	{
+		const auto service_name = TopicOf("mujoco_ros_sensors/sensors/register_noise_models");
+		const auto deadline     = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (!testing::service_exists(client_->get(), service_name, false) &&
+		       std::chrono::steady_clock::now() < deadline) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return testing::service_call_for_test(client_->get(), service_name, srv);
+	}
+
+	/// Steps the paused sim in batches until NUM_SAMPLES arrived on both subscriptions.
+	bool CollectSamples(std::atomic<int> &n, std::atomic<int> &n_gt)
+	{
+		static constexpr int STEP_BATCH_SIZE = 100;
+		static constexpr int WARMUP_SAMPLES  = 5;
+
+		wait_for_subscription_discovery();
+
+		core().Step(WARMUP_SAMPLES);
+		const auto warmup_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+		while (min_collected_samples(n, n_gt) < WARMUP_SAMPLES && std::chrono::steady_clock::now() < warmup_deadline) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		n.store(0, std::memory_order_release);
+		n_gt.store(0, std::memory_order_release);
+
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+		while ((collected_samples(n) < NUM_SAMPLES || collected_samples(n_gt) < NUM_SAMPLES) &&
+		       std::chrono::steady_clock::now() < deadline) {
+			const int missing_samples = NUM_SAMPLES - min_collected_samples(n, n_gt);
+			const int steps_to_run    = std::min(STEP_BATCH_SIZE, std::max(1, missing_samples));
+			const int target_samples  = std::min(NUM_SAMPLES, min_collected_samples(n, n_gt) + steps_to_run);
+			core().Step(steps_to_run);
+
+			const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+			while (min_collected_samples(n, n_gt) < target_samples && std::chrono::steady_clock::now() < drain_deadline) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		}
+
+		return collected_samples(n) >= NUM_SAMPLES && collected_samples(n_gt) >= NUM_SAMPLES;
+	}
+
+	std::vector<testing::TopicInfo> WaitForSensorTopics(bool expect_gt_topics)
+	{
+		std::vector<testing::TopicInfo> topics;
+		const auto names    = NamedSensors();
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
+		while (std::chrono::steady_clock::now() < deadline) {
+			topics = AvailableTopics();
+
+			bool found_all_topics = true;
+			for (const auto &sensor_name : names) {
+				found_all_topics &= testing::has_topic(topics, TopicOf(sensor_name));
+				if (expect_gt_topics) {
+					found_all_topics &= testing::has_topic(topics, TopicOf(sensor_name + "_GT"));
+				}
+			}
+
+			if (found_all_topics) {
+				return topics;
+			}
+
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+
+		return topics;
+	}
+
+	StudioRosHarness harness_;
+	std::unique_ptr<testing::SpinningClientNode> client_;
 };
 
 class TrainEnvFixture : public SensorsFixture
@@ -449,78 +394,58 @@ protected:
 
 TEST_F(TrainEnvFixture, PluginLoaded)
 {
-	ASSERT_EQ(env_ptr->GetPluginStats().size(), 1u);
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-	EXPECT_EQ(env_ptr->GetPluginStats().front().type, "mujoco_ros_sensors/MujocoRosSensorsPlugin");
+	ASSERT_EQ(core().PluginStatistics().size(), 1u);
+	EXPECT_EQ(core().ReadyPluginCount(), 1u);
+	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_ros_sensors/MujocoRosSensorsPlugin");
 }
 
 TEST_F(TrainEnvFixture, NativeStreamsRegisteredInHub)
 {
-	wait_for_sensor_topics(env_ptr.get(), m, true);
-	const auto native = env_ptr->sensors().Native();
-	int named         = 0;
-	for (int n = 0; n < m->nsensor; n++) {
-		if (!m->names[m->name_sensoradr[n]]) {
-			continue;
-		}
-		named++;
-		const std::string sensor_name = mj_id2name(m, mjOBJ_SENSOR, n);
-		const auto *stream            = native.Get(sensor_name);
+	WaitForSensorTopics(true);
+	const auto native = harness_.sensors().Native();
+	const auto names  = NamedSensors();
+	for (const auto &sensor_name : names) {
+		const auto *stream = native.Get(sensor_name);
 		ASSERT_NE(stream, nullptr) << "No native stream for sensor " << sensor_name;
 		EXPECT_TRUE(stream->is_public());
 		EXPECT_EQ(stream->name(), sensor_name);
 	}
-	EXPECT_GT(named, 0);
-	EXPECT_EQ(native.Names().size(), static_cast<std::size_t>(named));
-	EXPECT_EQ(env_ptr->sensors().Custom().Names().size(), 0u);
+	EXPECT_FALSE(names.empty());
+	EXPECT_EQ(native.Names().size(), names.size());
+	EXPECT_EQ(harness_.sensors().Custom().Names().size(), 0u);
 }
 
 TEST_F(TrainEnvFixture, SensorCreatedTrain)
 {
-	const auto topics = wait_for_sensor_topics(env_ptr.get(), m, true);
+	const auto topics = WaitForSensorTopics(true);
 
-	for (int n = 0; n < m->nsensor; n++) {
-		if (!m->names[m->name_sensoradr[n]]) {
-			continue;
-		}
-
-		const std::string sensor_name = mj_id2name(m, mjOBJ_SENSOR, n);
-		EXPECT_TRUE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), sensor_name)))
+	for (const auto &sensor_name : NamedSensors()) {
+		EXPECT_TRUE(testing::has_topic(topics, TopicOf(sensor_name)))
 		    << "Value topic should have been generated for sensor " << sensor_name;
-		EXPECT_TRUE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), sensor_name + "_GT")))
+		EXPECT_TRUE(testing::has_topic(topics, TopicOf(sensor_name + "_GT")))
 		    << "GT topic should have been generated for sensor " << sensor_name;
 	}
 }
 
 TEST_F(EvalEnvFixture, SensorCreatedEval)
 {
-	const auto topics = wait_for_sensor_topics(env_ptr.get(), m, false);
+	const auto topics = WaitForSensorTopics(false);
 
-	for (int n = 0; n < m->nsensor; n++) {
-		if (!m->names[m->name_sensoradr[n]]) {
-			continue;
-		}
-
-		const std::string sensor_name = mj_id2name(m, mjOBJ_SENSOR, n);
-		EXPECT_TRUE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), sensor_name)))
+	for (const auto &sensor_name : NamedSensors()) {
+		EXPECT_TRUE(testing::has_topic(topics, TopicOf(sensor_name)))
 		    << "Value topic should have been generated for sensor " << sensor_name;
-		EXPECT_FALSE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), sensor_name + "_GT")))
+		EXPECT_FALSE(testing::has_topic(topics, TopicOf(sensor_name + "_GT")))
 		    << "GT topic should not have been generated for sensor " << sensor_name;
 	}
 }
 
 TEST_F(TrainEnvFixture, Sensor3DOF)
 {
-	const int n_sensor = getSensorByName("vel_EE", m);
-	ASSERT_GE(n_sensor, 0);
+	const auto sensor = FindSensor("vel_EE");
+	ASSERT_GE(sensor.id, 0);
 
-	const int adr    = m->sensor_adr[n_sensor];
-	const int cutoff = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
-
-	const auto msgPtr_GT = wait_for_message<Vector3Stamped>(env_ptr.get(), sensor_topic_name(env_ptr.get(), "vel_EE_GT"),
-	                                                        FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto msgPtr    = wait_for_message<Vector3Stamped>(env_ptr.get(), sensor_topic_name(env_ptr.get(), "vel_EE"),
-	                                                        FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr_GT = WaitForMessage<Vector3Stamped>(TopicOf("vel_EE_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr    = WaitForMessage<Vector3Stamped>(TopicOf("vel_EE"), FIRST_MESSAGE_TIMEOUT_SECONDS);
 
 	ASSERT_TRUE(msgPtr != nullptr) << "Could not get message on /vel_EE topic!";
 	ASSERT_TRUE(msgPtr_GT != nullptr) << "Could not get message on /vel_EE_GT topic!";
@@ -537,39 +462,37 @@ TEST_F(TrainEnvFixture, Sensor3DOF)
 	testing::ServiceCall<RegisterSensorNoiseModels> srv;
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "example_hash";
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv)) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 
 	std::array<double, 3 * NUM_SAMPLES> values{};
 	std::array<double, 3 * NUM_SAMPLES> values_gt{};
 	std::atomic<int> n{ 0 };
 	std::atomic<int> n_gt{ 0 };
 
-	auto sub = subscribe_to<Vector3Stamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_EE"),
-	                                        NUM_SAMPLES, [&values, &n](const MessageConstPtr<Vector3Stamped> &msg) {
-		                                        store_next_sample(n, [&values, &msg](int sample) {
-			                                        values[sample * 3]     = msg->vector.x;
-			                                        values[sample * 3 + 1] = msg->vector.y;
-			                                        values[sample * 3 + 2] = msg->vector.z;
+	auto sub = Subscribe<Vector3Stamped>(TopicOf("vel_EE"), NUM_SAMPLES,
+	                                     [&values, &n](const MessageConstPtr<Vector3Stamped> &msg) {
+		                                     store_next_sample(n, [&values, &msg](int sample) {
+			                                     values[sample * 3]     = msg->vector.x;
+			                                     values[sample * 3 + 1] = msg->vector.y;
+			                                     values[sample * 3 + 2] = msg->vector.z;
+		                                     });
+	                                     });
+
+	auto sub_gt = Subscribe<Vector3Stamped>(TopicOf("vel_EE_GT"), NUM_SAMPLES,
+	                                        [&values_gt, &n_gt](const MessageConstPtr<Vector3Stamped> &msg) {
+		                                        store_next_sample(n_gt, [&values_gt, &msg](int sample) {
+			                                        values_gt[sample * 3]     = msg->vector.x;
+			                                        values_gt[sample * 3 + 1] = msg->vector.y;
+			                                        values_gt[sample * 3 + 2] = msg->vector.z;
 		                                        });
 	                                        });
 
-	auto sub_gt =
-	    subscribe_to<Vector3Stamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_EE_GT"), NUM_SAMPLES,
-	                                 [&values_gt, &n_gt](const MessageConstPtr<Vector3Stamped> &msg) {
-		                                 store_next_sample(n_gt, [&values_gt, &msg](int sample) {
-			                                 values_gt[sample * 3]     = msg->vector.x;
-			                                 values_gt[sample * 3 + 1] = msg->vector.y;
-			                                 values_gt[sample * 3 + 2] = msg->vector.z;
-		                                 });
-	                                 });
-
-	ASSERT_TRUE(collect_samples(env_ptr.get(), n, n_gt))
-	    << "Messages not received within 15s (got " << collected_samples(n) << " and " << collected_samples(n_gt)
-	    << " of " << NUM_SAMPLES << " expected, respectively)";
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
+	                                     << " expected, respectively)";
 
 	compare_vectors({ values_gt[0], values_gt[1], values_gt[2] },
-	                { d->sensordata[adr] / cutoff, d->sensordata[adr + 1] / cutoff, d->sensordata[adr + 2] / cutoff },
-	                0.0001, true);
+	                { SensorData(sensor, 0), SensorData(sensor, 1), SensorData(sensor, 2) }, 0.0001, true);
 
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 3, Eigen::RowMajor>> values_map(values.data());
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 3, Eigen::RowMajor>> values_gt_map(values_gt.data());
@@ -590,9 +513,9 @@ TEST_F(TrainEnvFixture, Sensor3DOF)
 	Eigen::Matrix<double, 1, 3> variances_gt =
 	    (values_gt_map.rowwise() - values_gt_map.colwise().mean()).array().square().colwise().mean();
 
-	EXPECT_NEAR(means_gt(0), d->sensordata[adr] / cutoff, 1e-3);
-	EXPECT_NEAR(means_gt(1), d->sensordata[adr + 1] / cutoff, 1e-3);
-	EXPECT_NEAR(means_gt(2), d->sensordata[adr + 2] / cutoff, 1e-3);
+	EXPECT_NEAR(means_gt(0), SensorData(sensor, 0), 1e-3);
+	EXPECT_NEAR(means_gt(1), SensorData(sensor, 1), 1e-3);
+	EXPECT_NEAR(means_gt(2), SensorData(sensor, 2), 1e-3);
 
 	EXPECT_NEAR(variances_gt(0), 0, GT_VARIANCE_TOLERANCE);
 	EXPECT_NEAR(variances_gt(1), 0, GT_VARIANCE_TOLERANCE);
@@ -601,18 +524,13 @@ TEST_F(TrainEnvFixture, Sensor3DOF)
 
 TEST_F(TrainEnvFixture, StampFollowsSimTime)
 {
-	const auto step_ns = util::simTimeToNanoseconds(m->opt.timestep);
-	const auto before  = util::simTimeToNanoseconds(d->time);
-	const auto msg     = wait_for_message<Vector3Stamped>(env_ptr.get(), sensor_topic_name(env_ptr.get(), "vel_EE_GT"),
-	                                                      FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto after   = util::simTimeToNanoseconds(d->time);
+	const auto step_ns = util::simTimeToNanoseconds(Timestep());
+	const auto before  = util::simTimeToNanoseconds(SimTime());
+	const auto msg     = WaitForMessage<Vector3Stamped>(TopicOf("vel_EE_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto after   = util::simTimeToNanoseconds(SimTime());
 	ASSERT_TRUE(msg != nullptr) << "Could not get message on vel_EE_GT topic!";
 
-#if MJR_ROS_VERSION == ROS_1
-	const auto stamp_ns = static_cast<int64_t>(msg->header.stamp.toNSec());
-#else
 	const auto stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
-#endif
 	// Stamps come from data->time: on the sim step grid, never ahead of the sim, and not stale or zero.
 	EXPECT_EQ(stamp_ns % step_ns, 0) << "Stamp " << stamp_ns << " ns is not a multiple of the sim step " << step_ns;
 	EXPECT_LE(stamp_ns, after) << "Stamp is ahead of data->time (wall/ROS clock leak?)";
@@ -621,16 +539,11 @@ TEST_F(TrainEnvFixture, StampFollowsSimTime)
 
 TEST_F(TrainEnvFixture, Framepos)
 {
-	const int n_sensor = getSensorByName("immovable_pos", m);
-	ASSERT_GE(n_sensor, 0);
+	const auto sensor = FindSensor("immovable_pos");
+	ASSERT_GE(sensor.id, 0);
 
-	const int adr    = m->sensor_adr[n_sensor];
-	const int cutoff = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
-
-	const auto msgPtr_GT = wait_for_message<PointStamped>(
-	    env_ptr.get(), sensor_topic_name(env_ptr.get(), "immovable_pos_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto msgPtr = wait_for_message<PointStamped>(env_ptr.get(), sensor_topic_name(env_ptr.get(), "immovable_pos"),
-	                                                   FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr_GT = WaitForMessage<PointStamped>(TopicOf("immovable_pos_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr    = WaitForMessage<PointStamped>(TopicOf("immovable_pos"), FIRST_MESSAGE_TIMEOUT_SECONDS);
 
 	ASSERT_TRUE(msgPtr != nullptr) << "Could not get message on /immovable_pos topic!";
 	ASSERT_TRUE(msgPtr_GT != nullptr) << "Could not get message on /immovable_pos_GT topic!";
@@ -647,39 +560,37 @@ TEST_F(TrainEnvFixture, Framepos)
 	testing::ServiceCall<RegisterSensorNoiseModels> srv;
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "example_hash";
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv)) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 
 	std::array<double, 3 * NUM_SAMPLES> values{};
 	std::array<double, 3 * NUM_SAMPLES> values_gt{};
 	std::atomic<int> n{ 0 };
 	std::atomic<int> n_gt{ 0 };
 
-	auto sub = subscribe_to<PointStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "immovable_pos"),
-	                                      NUM_SAMPLES, [&values, &n](const MessageConstPtr<PointStamped> &msg) {
-		                                      store_next_sample(n, [&values, &msg](int sample) {
-			                                      values[sample * 3]     = msg->point.x;
-			                                      values[sample * 3 + 1] = msg->point.y;
-			                                      values[sample * 3 + 2] = msg->point.z;
+	auto sub = Subscribe<PointStamped>(TopicOf("immovable_pos"), NUM_SAMPLES,
+	                                   [&values, &n](const MessageConstPtr<PointStamped> &msg) {
+		                                   store_next_sample(n, [&values, &msg](int sample) {
+			                                   values[sample * 3]     = msg->point.x;
+			                                   values[sample * 3 + 1] = msg->point.y;
+			                                   values[sample * 3 + 2] = msg->point.z;
+		                                   });
+	                                   });
+
+	auto sub_gt = Subscribe<PointStamped>(TopicOf("immovable_pos_GT"), NUM_SAMPLES,
+	                                      [&values_gt, &n_gt](const MessageConstPtr<PointStamped> &msg) {
+		                                      store_next_sample(n_gt, [&values_gt, &msg](int sample) {
+			                                      values_gt[sample * 3]     = msg->point.x;
+			                                      values_gt[sample * 3 + 1] = msg->point.y;
+			                                      values_gt[sample * 3 + 2] = msg->point.z;
 		                                      });
 	                                      });
 
-	auto sub_gt =
-	    subscribe_to<PointStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "immovable_pos_GT"),
-	                               NUM_SAMPLES, [&values_gt, &n_gt](const MessageConstPtr<PointStamped> &msg) {
-		                               store_next_sample(n_gt, [&values_gt, &msg](int sample) {
-			                               values_gt[sample * 3]     = msg->point.x;
-			                               values_gt[sample * 3 + 1] = msg->point.y;
-			                               values_gt[sample * 3 + 2] = msg->point.z;
-		                               });
-	                               });
-
-	ASSERT_TRUE(collect_samples(env_ptr.get(), n, n_gt))
-	    << "Messages not received within 15s (got " << collected_samples(n) << " and " << collected_samples(n_gt)
-	    << " of " << NUM_SAMPLES << " expected, respectively)";
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
+	                                     << " expected, respectively)";
 
 	compare_vectors({ values_gt[0], values_gt[1], values_gt[2] },
-	                { d->sensordata[adr] / cutoff, d->sensordata[adr + 1] / cutoff, d->sensordata[adr + 2] / cutoff },
-	                0.0001, true);
+	                { SensorData(sensor, 0), SensorData(sensor, 1), SensorData(sensor, 2) }, 0.0001, true);
 
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 3, Eigen::RowMajor>> values_map(values.data());
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 3, Eigen::RowMajor>> values_gt_map(values_gt.data());
@@ -700,9 +611,9 @@ TEST_F(TrainEnvFixture, Framepos)
 	Eigen::Matrix<double, 1, 3> variances_gt =
 	    (values_gt_map.rowwise() - values_gt_map.colwise().mean()).array().square().colwise().mean();
 
-	EXPECT_NEAR(means_gt[0], d->sensordata[adr] / cutoff, 1e-3);
-	EXPECT_NEAR(means_gt[1], d->sensordata[adr + 1] / cutoff, 1e-3);
-	EXPECT_NEAR(means_gt[2], d->sensordata[adr + 2] / cutoff, 1e-3);
+	EXPECT_NEAR(means_gt[0], SensorData(sensor, 0), 1e-3);
+	EXPECT_NEAR(means_gt[1], SensorData(sensor, 1), 1e-3);
+	EXPECT_NEAR(means_gt[2], SensorData(sensor, 2), 1e-3);
 
 	EXPECT_NEAR(variances_gt[0], 0, GT_VARIANCE_TOLERANCE);
 	EXPECT_NEAR(variances_gt[1], 0, GT_VARIANCE_TOLERANCE);
@@ -711,16 +622,11 @@ TEST_F(TrainEnvFixture, Framepos)
 
 TEST_F(TrainEnvFixture, ScalarStamped)
 {
-	const int n_sensor = getSensorByName("vel_joint2", m);
-	ASSERT_GE(n_sensor, 0);
+	const auto sensor = FindSensor("vel_joint2");
+	ASSERT_GE(sensor.id, 0);
 
-	const int adr    = m->sensor_adr[n_sensor];
-	const int cutoff = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
-
-	const auto msgPtr_GT = wait_for_message<ScalarStamped>(
-	    env_ptr.get(), sensor_topic_name(env_ptr.get(), "vel_joint2_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto msgPtr = wait_for_message<ScalarStamped>(env_ptr.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"),
-	                                                    FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr_GT = WaitForMessage<ScalarStamped>(TopicOf("vel_joint2_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr    = WaitForMessage<ScalarStamped>(TopicOf("vel_joint2"), FIRST_MESSAGE_TIMEOUT_SECONDS);
 
 	ASSERT_TRUE(msgPtr != nullptr) << "Could not get message on /vel_joint2 topic!";
 	ASSERT_TRUE(msgPtr_GT != nullptr) << "Could not get message on /vel_joint2_GT topic!";
@@ -736,30 +642,28 @@ TEST_F(TrainEnvFixture, ScalarStamped)
 	testing::ServiceCall<RegisterSensorNoiseModels> srv;
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "example_hash";
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv)) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 
 	std::array<double, NUM_SAMPLES> values{};
 	std::array<double, NUM_SAMPLES> values_gt{};
 	std::atomic<int> n{ 0 };
 	std::atomic<int> n_gt{ 0 };
 
-	auto sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"),
-	                                       NUM_SAMPLES, [&values, &n](const MessageConstPtr<ScalarStamped> &msg) {
-		                                       store_next_sample(
-		                                           n, [&values, &msg](int sample) { values[sample] = msg->value; });
-	                                       });
+	auto sub = Subscribe<ScalarStamped>(
+	    TopicOf("vel_joint2"), NUM_SAMPLES, [&values, &n](const MessageConstPtr<ScalarStamped> &msg) {
+		    store_next_sample(n, [&values, &msg](int sample) { values[sample] = msg->value; });
+	    });
 
-	auto sub_gt = subscribe_to<ScalarStamped>(
-	    env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2_GT"), NUM_SAMPLES,
-	    [&values_gt, &n_gt](const MessageConstPtr<ScalarStamped> &msg) {
+	auto sub_gt = Subscribe<ScalarStamped>(
+	    TopicOf("vel_joint2_GT"), NUM_SAMPLES, [&values_gt, &n_gt](const MessageConstPtr<ScalarStamped> &msg) {
 		    store_next_sample(n_gt, [&values_gt, &msg](int sample) { values_gt[sample] = msg->value; });
 	    });
 
-	ASSERT_TRUE(collect_samples(env_ptr.get(), n, n_gt))
-	    << "Messages not received within 15s (got " << collected_samples(n) << " and " << collected_samples(n_gt)
-	    << " of " << NUM_SAMPLES << " expected, respectively)";
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
+	                                     << " expected, respectively)";
 
-	EXPECT_NEAR(values_gt[0], d->sensordata[adr] / cutoff, 0.0001) << "GT differs from actual sensor value";
+	EXPECT_NEAR(values_gt[0], SensorData(sensor, 0), 0.0001) << "GT differs from actual sensor value";
 
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 1>> values_map(values.data());
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 1>> values_gt_map(values_gt.data());
@@ -774,22 +678,18 @@ TEST_F(TrainEnvFixture, ScalarStamped)
 	double mean_gt     = values_gt_map.colwise().mean()(0);
 	double variance_gt = (values_gt_map.rowwise() - values_gt_map.colwise().mean()).array().square().colwise().mean()(0);
 
-	EXPECT_NEAR(mean_gt, d->sensordata[adr] / cutoff, 0.0001);
+	EXPECT_NEAR(mean_gt, SensorData(sensor, 0), 0.0001);
 	EXPECT_NEAR(variance_gt, 0, GT_VARIANCE_TOLERANCE);
 }
 
 TEST_F(TrainEnvFixture, Quaternion)
 {
-	const int n_sensor = getSensorByName("immovable_quat", m);
-	ASSERT_GE(n_sensor, 0);
+	const auto sensor = FindSensor("immovable_quat");
+	ASSERT_GE(sensor.id, 0);
 
-	const int adr    = m->sensor_adr[n_sensor];
-	const int cutoff = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
-
-	const auto msgPtr_GT = wait_for_message<QuaternionStamped>(
-	    env_ptr.get(), sensor_topic_name(env_ptr.get(), "immovable_quat_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto msgPtr = wait_for_message<QuaternionStamped>(
-	    env_ptr.get(), sensor_topic_name(env_ptr.get(), "immovable_quat"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr_GT =
+	    WaitForMessage<QuaternionStamped>(TopicOf("immovable_quat_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
+	const auto msgPtr = WaitForMessage<QuaternionStamped>(TopicOf("immovable_quat"), FIRST_MESSAGE_TIMEOUT_SECONDS);
 
 	ASSERT_TRUE(msgPtr != nullptr) << "Could not get message on /immovable_quat topic!";
 	ASSERT_TRUE(msgPtr_GT != nullptr) << "Could not get message on /immovable_quat_GT topic!";
@@ -807,7 +707,7 @@ TEST_F(TrainEnvFixture, Quaternion)
 	testing::ServiceCall<RegisterSensorNoiseModels> srv;
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "example_hash";
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv)) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 
 	std::array<double, 3 * NUM_SAMPLES> values{};
 	std::array<double, 3 * NUM_SAMPLES> values_gt{};
@@ -815,9 +715,8 @@ TEST_F(TrainEnvFixture, Quaternion)
 	std::atomic<int> n{ 0 };
 	std::atomic<int> n_gt{ 0 };
 
-	auto sub = subscribe_to<QuaternionStamped>(
-	    env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "immovable_quat"), NUM_SAMPLES,
-	    [&values, &n](const MessageConstPtr<QuaternionStamped> &msg) {
+	auto sub = Subscribe<QuaternionStamped>(
+	    TopicOf("immovable_quat"), NUM_SAMPLES, [&values, &n](const MessageConstPtr<QuaternionStamped> &msg) {
 		    store_next_sample(n, [&values, &msg](int sample) {
 			    tf2::Quaternion q;
 			    tf2::fromMsg(msg->quaternion, q);
@@ -826,8 +725,8 @@ TEST_F(TrainEnvFixture, Quaternion)
 		    });
 	    });
 
-	auto sub_gt = subscribe_to<QuaternionStamped>(
-	    env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "immovable_quat_GT"), NUM_SAMPLES,
+	auto sub_gt = Subscribe<QuaternionStamped>(
+	    TopicOf("immovable_quat_GT"), NUM_SAMPLES,
 	    [&values_gt, &gt_quat, &n_gt](const MessageConstPtr<QuaternionStamped> &msg) {
 		    store_next_sample(n_gt, [&values_gt, &gt_quat, &msg](int sample) {
 			    if (sample == 0) {
@@ -840,13 +739,12 @@ TEST_F(TrainEnvFixture, Quaternion)
 		    });
 	    });
 
-	ASSERT_TRUE(collect_samples(env_ptr.get(), n, n_gt))
-	    << "Messages not received within 15s (got " << collected_samples(n) << " and " << collected_samples(n_gt)
-	    << " of " << NUM_SAMPLES << " expected, respectively)";
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
+	                                     << " expected, respectively)";
 
 	compare_vectors(gt_quat,
-	                { d->sensordata[adr] / cutoff, d->sensordata[adr + 1] / cutoff, d->sensordata[adr + 2] / cutoff,
-	                  d->sensordata[adr + 3] / cutoff },
+	                { SensorData(sensor, 0), SensorData(sensor, 1), SensorData(sensor, 2), SensorData(sensor, 3) },
 	                0.0001, true);
 
 	Eigen::Map<Eigen::Matrix<double, NUM_SAMPLES, 3, Eigen::RowMajor>> values_map(values.data());
@@ -895,7 +793,7 @@ TEST_F(EvalEnvFixture, NoAdmEvalNoiseModelChange)
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "some_wrong_hash";
 
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv, "some_hash")) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 	EXPECT_FALSE(srv.response.success) << "Service call should have failed!";
 }
 
@@ -911,7 +809,7 @@ TEST_F(EvalEnvFixture, AllowedEvalNoiseModelChange)
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "some_hash";
 
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv, "some_hash")) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 	EXPECT_TRUE(srv.response.success) << "Service call should have succeeded!";
 }
 
@@ -927,7 +825,7 @@ TEST_F(TrainEnvFixture, UnknownSensorAddNoise)
 	srv.request.noise_models.emplace_back(noise_model);
 	srv.request.admin_hash = "example_hash";
 
-	EXPECT_TRUE(call_register_noise_models(env_ptr.get(), srv)) << "Service call failed!";
+	EXPECT_TRUE(CallRegisterNoiseModels(srv)) << "Service call failed!";
 	EXPECT_TRUE(srv.response.success) << "Service call should have succeeded!";
 }
 
@@ -937,37 +835,23 @@ bool is_finite(double v)
 {
 	return std::isfinite(v);
 }
-
-template <typename MessageT>
-MessageConstPtr<MessageT> expect_value_and_gt(MujocoEnvTestWrapper *env_ptr, const std::string &sensor)
-{
-	wait_for_subscription_discovery();
-	const auto gt =
-	    wait_for_message<MessageT>(env_ptr, sensor_topic_name(env_ptr, sensor + "_GT"), FIRST_MESSAGE_TIMEOUT_SECONDS);
-	const auto value =
-	    wait_for_message<MessageT>(env_ptr, sensor_topic_name(env_ptr, sensor), FIRST_MESSAGE_TIMEOUT_SECONDS);
-	EXPECT_TRUE(gt != nullptr) << "No GT message for " << sensor;
-	EXPECT_TRUE(value != nullptr) << "No value message for " << sensor;
-	return value;
-}
-
 } // namespace
 
 TEST_F(TrainEnvFixture, FrameAngVelPublishesVector3)
 {
-	const auto world = expect_value_and_gt<Vector3Stamped>(env_ptr.get(), "angvel_world");
+	const auto world = ExpectValueAndGt<Vector3Stamped>("angvel_world");
 	ASSERT_TRUE(world != nullptr);
 	EXPECT_EQ(world->header.frame_id, "world");
 	EXPECT_TRUE(is_finite(world->vector.x) && is_finite(world->vector.y) && is_finite(world->vector.z));
 
-	const auto ref = expect_value_and_gt<Vector3Stamped>(env_ptr.get(), "angvel_ref");
+	const auto ref = ExpectValueAndGt<Vector3Stamped>("angvel_ref");
 	ASSERT_TRUE(ref != nullptr);
 	EXPECT_EQ(ref->header.frame_id, "base_link");
 }
 
 TEST_F(TrainEnvFixture, TendonActFrcPublishesScalar)
 {
-	const auto msg = expect_value_and_gt<ScalarStamped>(env_ptr.get(), "tendon_act_frc");
+	const auto msg = ExpectValueAndGt<ScalarStamped>("tendon_act_frc");
 	ASSERT_TRUE(msg != nullptr);
 	EXPECT_EQ(msg->header.frame_id, "world");
 	EXPECT_TRUE(is_finite(msg->value));
@@ -976,7 +860,7 @@ TEST_F(TrainEnvFixture, TendonActFrcPublishesScalar)
 TEST_F(TrainEnvFixture, EnergySensorsPublishScalarWorldFrame)
 {
 	for (const char *name : { "energy_pot", "energy_kin" }) {
-		const auto msg = expect_value_and_gt<ScalarStamped>(env_ptr.get(), name);
+		const auto msg = ExpectValueAndGt<ScalarStamped>(name);
 		ASSERT_TRUE(msg != nullptr) << name;
 		EXPECT_EQ(msg->header.frame_id, "world") << name;
 		EXPECT_TRUE(is_finite(msg->value)) << name;
@@ -985,7 +869,7 @@ TEST_F(TrainEnvFixture, EnergySensorsPublishScalarWorldFrame)
 
 TEST_F(TrainEnvFixture, InsideSitePublishesScalar)
 {
-	const auto msg = expect_value_and_gt<ScalarStamped>(env_ptr.get(), "inside_ball");
+	const auto msg = ExpectValueAndGt<ScalarStamped>("inside_ball");
 	ASSERT_TRUE(msg != nullptr);
 	// Frame is the body owning the ref site (joint2_site sits on end_link).
 	EXPECT_EQ(msg->header.frame_id, "end_link");
@@ -994,22 +878,22 @@ TEST_F(TrainEnvFixture, InsideSitePublishesScalar)
 
 TEST_F(TrainEnvFixture, GeomDistNormalFromToPublish)
 {
-	const int dist_id = getSensorByName("geom_dist", m);
-	const int from_id = getSensorByName("geom_fromto", m);
+	const int dist_id = FindSensor("geom_dist").id;
+	const int from_id = FindSensor("geom_fromto").id;
 	ASSERT_GE(dist_id, 0);
 	ASSERT_GE(from_id, 0);
 
-	const auto dist = expect_value_and_gt<ScalarStamped>(env_ptr.get(), "geom_dist");
+	const auto dist = ExpectValueAndGt<ScalarStamped>("geom_dist");
 	ASSERT_TRUE(dist != nullptr);
 	EXPECT_EQ(dist->header.frame_id, "world");
 	EXPECT_TRUE(is_finite(dist->value));
 
-	const auto normal = expect_value_and_gt<Vector3Stamped>(env_ptr.get(), "geom_normal");
+	const auto normal = ExpectValueAndGt<Vector3Stamped>("geom_normal");
 	ASSERT_TRUE(normal != nullptr);
 	EXPECT_EQ(normal->header.frame_id, "world");
 	EXPECT_TRUE(is_finite(normal->vector.x) && is_finite(normal->vector.y) && is_finite(normal->vector.z));
 
-	const auto from_to = expect_value_and_gt<GeomFromToStamped>(env_ptr.get(), "geom_fromto");
+	const auto from_to = ExpectValueAndGt<GeomFromToStamped>("geom_fromto");
 	ASSERT_TRUE(from_to != nullptr);
 	EXPECT_EQ(from_to->header.frame_id, "world");
 	EXPECT_TRUE(is_finite(from_to->point_from.x) && is_finite(from_to->point_to.z));
@@ -1017,28 +901,27 @@ TEST_F(TrainEnvFixture, GeomDistNormalFromToPublish)
 
 TEST_F(TrainEnvFixture, GeomFromToValueMatchesSensordata)
 {
-	const int n = getSensorByName("geom_fromto", m);
-	ASSERT_GE(n, 0);
+	const auto sensor = FindSensor("geom_fromto");
+	ASSERT_GE(sensor.id, 0);
 	// A truncated or shifted 6-wide read would show up here as a mismatch.
-	ASSERT_EQ(m->sensor_dim[n], 6);
+	ASSERT_EQ(sensor.dim, 6);
 
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	const auto *stream = env_ptr->sensors().Native().Get("geom_fromto");
-	ASSERT_NE(stream, nullptr);
-	auto *native_stream = const_cast<mujoco_ros::sensors::ISensorStream *>(
-	    static_cast<const mujoco_ros::sensors::ISensorStream *>(stream));
-	const auto msg      = std::any_cast<GeomFromToStamped>(native_stream->BuildValue(m, d));
-	const int adr       = m->sensor_adr[n];
-	const double cutoff = m->sensor_cutoff[n] > 0 ? m->sensor_cutoff[n] : 1;
-	EXPECT_NEAR(msg.point_from.x, d->sensordata[adr] / cutoff, 1e-6);
-	EXPECT_NEAR(msg.point_from.z, d->sensordata[adr + 2] / cutoff, 1e-6);
-	EXPECT_NEAR(msg.point_to.x, d->sensordata[adr + 3] / cutoff, 1e-6);
-	EXPECT_NEAR(msg.point_to.z, d->sensordata[adr + 5] / cutoff, 1e-6);
+	auto *native_stream = NativeStream("geom_fromto");
+	ASSERT_NE(native_stream, nullptr);
+	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+		const auto msg      = std::any_cast<GeomFromToStamped>(native_stream->BuildValue(m, d));
+		const int adr       = m->sensor_adr[sensor.id];
+		const double cutoff = m->sensor_cutoff[sensor.id] > 0 ? m->sensor_cutoff[sensor.id] : 1;
+		EXPECT_NEAR(msg.point_from.x, d->sensordata[adr] / cutoff, 1e-6);
+		EXPECT_NEAR(msg.point_from.z, d->sensordata[adr + 2] / cutoff, 1e-6);
+		EXPECT_NEAR(msg.point_to.x, d->sensordata[adr + 3] / cutoff, 1e-6);
+		EXPECT_NEAR(msg.point_to.z, d->sensordata[adr + 5] / cutoff, 1e-6);
+	});
 }
 
 TEST_F(TrainEnvFixture, CamProjectionPublishesUV)
 {
-	const auto msg = expect_value_and_gt<CamProjectionStamped>(env_ptr.get(), "cam_proj");
+	const auto msg = ExpectValueAndGt<CamProjectionStamped>("cam_proj");
 	ASSERT_TRUE(msg != nullptr);
 	EXPECT_EQ(msg->header.frame_id, "cam1");
 	EXPECT_TRUE(is_finite(msg->u) && is_finite(msg->v));
@@ -1046,43 +929,35 @@ TEST_F(TrainEnvFixture, CamProjectionPublishesUV)
 
 TEST_F(SkipWorldFixture, ValidSensorSurvivesSkippedNeighbours)
 {
-	const auto topics = wait_for_sensor_topics(env_ptr.get(), m, false);
-	EXPECT_TRUE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), "ball_pos")));
-	EXPECT_NE(env_ptr->sensors().Native().Get("ball_pos"), nullptr);
+	const auto topics = WaitForSensorTopics(false);
+	EXPECT_TRUE(testing::has_topic(topics, TopicOf("ball_pos")));
+	EXPECT_NE(harness_.sensors().Native().Get("ball_pos"), nullptr);
 }
 
 TEST_F(SkipWorldFixture, UnresolvedInsideSiteSkipped)
 {
-	wait_for_sensor_topics(env_ptr.get(), m, false);
-	const auto topics = testing::get_available_topics_for_test(env_ptr.get());
+	WaitForSensorTopics(false);
+	const auto topics = AvailableTopics();
 	for (const char *suffix : { "", "_GT" }) {
-		EXPECT_FALSE(
-		    testing::has_topic(topics, sensor_topic_name(env_ptr.get(), std::string("inside_unnamed_body") + suffix)));
+		EXPECT_FALSE(testing::has_topic(topics, TopicOf(std::string("inside_unnamed_body") + suffix)));
 	}
-	EXPECT_EQ(env_ptr->sensors().Native().Get("inside_unnamed_body"), nullptr);
+	EXPECT_EQ(harness_.sensors().Native().Get("inside_unnamed_body"), nullptr);
 }
 
 TEST_F(SkipWorldFixture, IgnoreTypesHaveNoTopicsOrHubEntries)
 {
-	wait_for_sensor_topics(env_ptr.get(), m, false);
-	const auto topics = testing::get_available_topics_for_test(env_ptr.get());
+	WaitForSensorTopics(false);
+	const auto topics = AvailableTopics();
 	for (const char *name : { "sim_clock", "ball_contact", "user_sensor" }) {
 		for (const char *suffix : { "", "_GT" }) {
-			EXPECT_FALSE(testing::has_topic(topics, sensor_topic_name(env_ptr.get(), std::string(name) + suffix)))
-			    << name << suffix;
+			EXPECT_FALSE(testing::has_topic(topics, TopicOf(std::string(name) + suffix))) << name << suffix;
 		}
-		EXPECT_EQ(env_ptr->sensors().Native().Get(name), nullptr) << name;
+		EXPECT_EQ(harness_.sensors().Native().Get(name), nullptr) << name;
 	}
-	EXPECT_EQ(env_ptr->sensors().Native().Names().size(), 1u);
+	EXPECT_EQ(harness_.sensors().Native().Names().size(), 1u);
 }
 
 namespace {
-
-mujoco_ros::sensors::ISensorStream *native_stream(MujocoEnvTestWrapper *env_ptr, const std::string &name)
-{
-	return const_cast<mujoco_ros::sensors::ISensorStream *>(
-	    static_cast<const mujoco_ros::sensors::ISensorStream *>(env_ptr->sensors().Native().Get(name)));
-}
 
 constexpr double RATE_HZ = 10.0;
 
@@ -1090,36 +965,31 @@ constexpr double RATE_HZ = 10.0;
 
 TEST_F(TrainEnvFixture, NoValuePublishWithoutSubscriber)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto gt_sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2_GT"),
-	                                          10, [](MessageConstPtr<ScalarStamped>) {});
+	auto gt_sub = Subscribe<ScalarStamped>(TopicOf("vel_joint2_GT"), 10, [](MessageConstPtr<ScalarStamped>) {});
 	wait_for_subscription_discovery();
-	env_ptr->step(20);
+	core().Step(20);
 	EXPECT_EQ(stream->value_publish_count(), 0u);
 	EXPECT_GT(stream->gt_publish_count(), 0u);
 }
 
 TEST_F(TrainEnvFixture, NoGtPublishWithoutSubscriber)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"), 10,
-	                                       [](MessageConstPtr<ScalarStamped>) {});
+	auto sub = Subscribe<ScalarStamped>(TopicOf("vel_joint2"), 10, [](MessageConstPtr<ScalarStamped>) {});
 	wait_for_subscription_discovery();
-	env_ptr->step(20);
+	core().Step(20);
 	EXPECT_GT(stream->value_publish_count(), 0u);
 	EXPECT_EQ(stream->gt_publish_count(), 0u);
 }
 
 TEST_F(TrainEnvFixture, NoPublishWithoutAnySubscriber)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	env_ptr->step(20);
+	core().Step(20);
 	EXPECT_EQ(stream->value_publish_count(), 0u);
 	EXPECT_EQ(stream->gt_publish_count(), 0u);
 }
@@ -1128,61 +998,57 @@ TEST_F(TrainEnvFixture, NoPublishWithoutAnySubscriber)
 // after the step builds from the mjData it finds.
 TEST_F(TrainEnvFixture, UnwatchedStreamIsNotBuiltByTheStep)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
-	const int n_sensor = getSensorByName("vel_joint2", m);
-	const int adr      = m->sensor_adr[n_sensor];
-	const int cutoff   = (m->sensor_cutoff[n_sensor] > 0 ? m->sensor_cutoff[n_sensor] : 1);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	env_ptr->step(1);
-	d->sensordata[adr] = 123.5;
-	EXPECT_DOUBLE_EQ(std::any_cast<ScalarStamped>(stream->GroundTruth(m, d)).value, 123.5 / cutoff);
+	const auto sensor = FindSensor("vel_joint2");
+	ASSERT_GE(sensor.id, 0);
+	core().Step(1);
+	// Edit and read inside one hold: nothing may re-forward the model in between and overwrite the planted value.
+	harness_.handle().HoldPhysics([&] {
+		harness_.handle().EditLive([&](mjModel *, mjData *d) { d->sensordata[sensor.adr] = 123.5; }, false);
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+			EXPECT_DOUBLE_EQ(std::any_cast<ScalarStamped>(stream->GroundTruth(m, d)).value, 123.5 / sensor.cutoff);
+		});
+	});
 }
 
 TEST_F(TrainEnvFixture, UnsetUpdateRatePublishesEveryStep)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
 	EXPECT_EQ(stream->config().update_rate, 0.0);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"), 10,
-	                                       [](MessageConstPtr<ScalarStamped>) {});
+	auto sub = Subscribe<ScalarStamped>(TopicOf("vel_joint2"), 10, [](MessageConstPtr<ScalarStamped>) {});
 	wait_for_subscription_discovery();
 	const auto before = stream->value_publish_count();
-	env_ptr->step(20);
+	core().Step(20);
 	EXPECT_EQ(stream->value_publish_count() - before, 20u);
 }
 
-// update_rate is only injected through ROS2 params; the ROS1 plugin config has no equivalent hook in this fixture.
-#if MJR_ROS_VERSION == ROS_2
 class RateFixture : public SensorsFixture
 {
 protected:
 	void SetUp() override { setup(false); }
-	void ConfigureExtraParams() override
+	Params ExtraParams() const override
 	{
-#if MJR_ROS_VERSION == ROS_2
-		nh->setParam("MujocoPlugins.mujoco_ros_sensors.vel_joint2.update_rate", RATE_HZ);
-#endif
+		return { { "MujocoPlugins.mujoco_ros_sensors.vel_joint2.update_rate", rclcpp::ParameterValue(RATE_HZ) },
+			      { "sim_time_rewind", rclcpp::ParameterValue(true) } };
 	}
 };
 
 // Python reads BuildValue every step regardless of rate; asserted in Task 6.
 TEST_F(RateFixture, UpdateRateLimitsRosPublishCadence)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
 	EXPECT_DOUBLE_EQ(stream->config().update_rate, RATE_HZ);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"), 10,
-	                                       [](MessageConstPtr<ScalarStamped>) {});
+	auto sub = Subscribe<ScalarStamped>(TopicOf("vel_joint2"), 10, [](MessageConstPtr<ScalarStamped>) {});
 	wait_for_subscription_discovery();
 
-	const int steps         = static_cast<int>(std::ceil(1.0 / m->opt.timestep));
+	const int steps         = static_cast<int>(std::ceil(1.0 / Timestep()));
 	const auto before       = stream->value_publish_count();
-	const double start_time = d->time;
-	env_ptr->step(steps);
-	const double elapsed = d->time - start_time;
+	const double start_time = SimTime();
+	core().Step(steps);
+	const double elapsed = SimTime() - start_time;
 	const auto published = stream->value_publish_count() - before;
 	// One publish per period, plus the first step after the (possibly stale) last publish.
 	EXPECT_NEAR(static_cast<double>(published), elapsed * RATE_HZ, 1.5) << "elapsed " << elapsed;
@@ -1192,22 +1058,28 @@ TEST_F(RateFixture, UpdateRateLimitsRosPublishCadence)
 
 TEST_F(RateFixture, UpdateRateResetsOnSimTimeRewind)
 {
-	auto *stream = native_stream(env_ptr.get(), "vel_joint2");
+	auto *stream = NativeStream("vel_joint2");
 	ASSERT_NE(stream, nullptr);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto sub = subscribe_to<ScalarStamped>(env_ptr.get(), nh.get(), sensor_topic_name(env_ptr.get(), "vel_joint2"), 10,
-	                                       [](MessageConstPtr<ScalarStamped>) {});
+	auto sub = Subscribe<ScalarStamped>(TopicOf("vel_joint2"), 10, [](MessageConstPtr<ScalarStamped>) {});
 	wait_for_subscription_discovery();
-	env_ptr->step(5);
+	core().Step(5);
 	// Move far ahead so the period is long over, then rewind: only the rewind rule can allow the next publish.
-	d->time += 100.0;
-	env_ptr->step(1);
+	harness_.handle().ApplyDataEdits([](mjModel *, mjData *d) { d->time += 100.0; });
+	core().Step(1);
 	const auto after_forward = stream->value_publish_count();
-	d->time                  = 0.0;
-	env_ptr->step(1);
+	harness_.handle().ApplyDataEdits([](mjModel *, mjData *d) { d->time = 0.0; });
+	core().Step(1);
 	EXPECT_EQ(stream->value_publish_count(), after_forward + 1);
-	env_ptr->step(1);
+	core().Step(1);
 	EXPECT_EQ(stream->value_publish_count(), after_forward + 1)
 	    << "rate limit must apply again after the rewind publish";
 }
-#endif
+
+int main(int argc, char **argv)
+{
+	rclcpp::init(argc, argv);
+	::testing::InitGoogleTest(&argc, argv);
+	const int ret = RUN_ALL_TESTS();
+	rclcpp::shutdown();
+	return ret;
+}
