@@ -132,6 +132,15 @@ public:
 	void SetGeomProperties(const GeomPropertiesEdit &edit, const std::string &admin_hash);
 	GeomProperties GetGeomProperties(const std::string &geom, const std::string &admin_hash);
 
+	// --- Equality constraints ---
+	// Same staging as the body and geom setters: the admin hash first, then the whole request is checked against the
+	// live model and refused with std::invalid_argument naming the offender (unknown constraint, type mismatch, a
+	// field the type has no use for, an unknown element) before anything is applied. Element changes go through the
+	// spec (the compiler owns the object ids); values, solver parameters and the active flag are written live and
+	// survive a later recompile. Not from a physics callback (std::logic_error); std::runtime_error when no model.
+	void SetEqConstraint(const EqConstraintEdit &edit, const std::string &admin_hash);
+	EqConstraint GetEqConstraint(const std::string &name, const std::string &admin_hash);
+
 	// --- Real-time factor ---
 	/// 0 = unbound, otherwise an exact multiple of real time (above 1 allowed). Waits for the host to apply it, so
 	/// not from a physics callback. Throws what IControlBackend::ControlSetRealTimeFactor throws; the prior factor

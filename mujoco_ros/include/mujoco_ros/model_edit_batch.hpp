@@ -130,6 +130,37 @@ struct GeomProperties
 	int type = 0; ///< mjtGeom
 };
 
+/// One equality constraint request in Studio RosAPI terms: a field is a requested change when present. `type` is the
+/// constraint type the client believes it edits (mjtEq); a mismatch with the model is refused, never reinterpreted.
+/// Fields the type has no use for (anchor on a joint, polycoef on a weld, ...) are refused too.
+struct EqConstraintEdit
+{
+	std::string name;
+	int type = 0;
+	std::optional<bool> active;
+	std::optional<std::array<double, 7>> solver_params; ///< solimp (5) then solref (2)
+	std::optional<std::string> element1; ///< body/site, joint or tendon by the constraint's type
+	std::optional<std::string> element2;
+	std::optional<double> torquescale; ///< weld
+	std::optional<std::array<double, 3>> anchor; ///< weld, connect
+	std::optional<std::array<double, 7>> relpose; ///< weld: x y z, quaternion w x y z
+	std::optional<std::array<double, 5>> polycoef; ///< joint, tendon
+};
+
+/// Fields the constraint's type does not use stay zero or empty.
+struct EqConstraint
+{
+	int type    = 0;
+	bool active = false;
+	std::array<double, 7> solver_params{};
+	std::string element1;
+	std::string element2;
+	double torquescale = 0.0;
+	std::array<double, 3> anchor{};
+	std::array<double, 7> relpose{};
+	std::array<double, 5> polycoef{};
+};
+
 /// Applied atomically: either every edit lands or none does.
 struct ModelEditBatch
 {

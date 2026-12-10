@@ -141,6 +141,7 @@ public:
 	/// nothing undoes a partial write. Does not hold physics afterwards. std::logic_error inside a physics callback;
 	/// while a ControlHoldPhysics body is parked it times out like any other physics wait.
 	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) override;
+	void ControlApplyModelEdits(std::function<void(mjModel *, mjData *)> apply) override;
 	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read) override;
 	/// The spec edit goes through the Attach/Detach swap (staged copy, compile, state mapped by name), so a refusal
 	/// throws std::runtime_error with the prior model, spec and dynamics kept.

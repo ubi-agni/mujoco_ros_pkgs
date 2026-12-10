@@ -428,6 +428,14 @@ void StudioControlBackend::ControlApplyDataEdits(std::function<void(mjModel *, m
 	ControlWithPhysicsLock([&] { ControlEditLive(apply, false); });
 }
 
+void StudioControlBackend::ControlApplyModelEdits(std::function<void(mjModel *, mjData *)> apply)
+{
+	if (in_physics_callback) {
+		throw std::logic_error("Applying model edits cannot start inside a physics callback: use ControlEditLive");
+	}
+	ControlWithPhysicsLock([&] { ControlEditLive(apply, true); });
+}
+
 std::uint64_t StudioControlBackend::ControlModelGeneration() const
 {
 	return model_generation_.load();
@@ -1000,6 +1008,32 @@ bool StudioControlBackend::TakeAttachRequest()
 	return true;
 }
 
+namespace {
+
+/// Physics lock held: writes the live active flag of every named equality constraint into `stage`.
+void CarryEqualityActive(const mjModel *model, const mjData *data, mjSpec &stage)
+{
+	// The swap maps joints and actuators by name, but the recompile restarts constraints at their spec value, which
+	// would silently re-enable one that was switched off at runtime.
+	if (model == nullptr || data == nullptr) {
+		return;
+	}
+	for (mjsElement *element = mjs_firstElement(&stage, mjOBJ_EQUALITY); element != nullptr;
+	     element             = mjs_nextElement(&stage, element)) {
+		const mjString *name = mjs_getName(element);
+		const char *text     = name != nullptr ? mjs_getString(name) : nullptr;
+		if (text == nullptr || *text == '\0') {
+			continue;
+		}
+		const int eq = mj_name2id(model, mjOBJ_EQUALITY, text);
+		if (eq >= 0) {
+			mjs_asEquality(element)->active = data->eq_active[eq];
+		}
+	}
+}
+
+} // namespace
+
 mjSpec *StudioControlBackend::StageSpecChange(mjSpec *live_spec, std::vector<std::string> &removed_bodies)
 {
 	if (!in_flight_attach_) {
@@ -1011,6 +1045,7 @@ mjSpec *StudioControlBackend::StageSpecChange(mjSpec *live_spec, std::vector<std
 		throw std::runtime_error(std::string("cannot copy the live spec to stage the attach: ") +
 		                         mjs_getError(live_spec));
 	}
+	CarryEqualityActive(model_.load(), data_.load(), *stage);
 	if (request.edit) {
 		// The edit throws before it changes anything, so the untouched stage is deleted normally.
 		request.edit(*stage);

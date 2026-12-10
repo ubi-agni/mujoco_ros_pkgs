@@ -1499,6 +1499,11 @@ void EnvControlBackend::ControlApplyDataEdits(std::function<void(mjModel *, mjDa
 	throw std::logic_error("Editing the live data through the Control API is not supported by MujocoEnv");
 }
 
+void EnvControlBackend::ControlApplyModelEdits(std::function<void(mjModel *, mjData *)>)
+{
+	throw std::logic_error("Editing the live model through the Control API is not supported by MujocoEnv");
+}
+
 void EnvControlBackend::ControlEditSpec(const std::function<void(mjSpec &)> &)
 {
 	throw std::logic_error("Spec edits through the Control API are not supported by MujocoEnv");

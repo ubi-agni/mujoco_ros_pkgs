@@ -128,6 +128,10 @@ public:
 	{
 		throw std::logic_error("FakeControlBackend has no live model");
 	}
+	void ControlApplyModelEdits(std::function<void(mjModel *, mjData *)>) override
+	{
+		throw std::logic_error("FakeControlBackend has no live model");
+	}
 	void ControlEditSpec(const std::function<void(mjSpec &)> &) override
 	{
 		throw std::logic_error("FakeControlBackend has no live spec");

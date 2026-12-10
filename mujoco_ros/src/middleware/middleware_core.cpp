@@ -1071,6 +1071,234 @@ GeomProperties MiddlewareCore::GetGeomProperties(const std::string &geom_name, c
 	return properties;
 }
 
+namespace {
+
+enum class EqKind
+{
+	kWeld,
+	kConnect,
+	kJoint,
+	kTendon
+};
+
+EqKind RequireSupportedEqType(int type, const std::string &who)
+{
+	switch (type) {
+		case mjEQ_WELD:
+			return EqKind::kWeld;
+		case mjEQ_CONNECT:
+			return EqKind::kConnect;
+		case mjEQ_JOINT:
+			return EqKind::kJoint;
+		case mjEQ_TENDON:
+			return EqKind::kTendon;
+		default:
+			throw std::invalid_argument(who + " has type " + std::to_string(type) +
+			                            ", which is not one of weld, connect, joint, tendon");
+	}
+}
+
+/// Type of the objects a constraint's elements name.
+mjtObj EqElementType(const mjModel &model, int eq, EqKind kind)
+{
+	switch (kind) {
+		case EqKind::kJoint:
+			return mjOBJ_JOINT;
+		case EqKind::kTendon:
+			return mjOBJ_TENDON;
+		default:
+			return static_cast<mjtObj>(model.eq_objtype[eq]) == mjOBJ_SITE ? mjOBJ_SITE : mjOBJ_XBODY;
+	}
+}
+
+int ResolveEq(const mjModel &model, const std::string &name)
+{
+	const int eq = name.empty() ? -1 : mj_name2id(&model, mjOBJ_EQUALITY, name.c_str());
+	if (eq < 0) {
+		throw std::invalid_argument("unknown equality constraint '" + name + "'");
+	}
+	return eq;
+}
+
+std::string EqElementName(const mjModel &model, int eq, int index, EqKind kind)
+{
+	const int id       = index == 0 ? model.eq_obj1id[eq] : model.eq_obj2id[eq];
+	const char *result = mj_id2name(&model, EqElementType(model, eq, kind), id);
+	return result != nullptr ? result : "";
+}
+
+struct EqPlan
+{
+	/// Empty when no element changes.
+	std::function<void(mjSpec &)> spec_edit;
+	bool writes_values = false;
+};
+
+EqPlan PlanEqConstraint(const mjModel &model, const EqConstraintEdit &edit)
+{
+	const std::string who = "equality constraint '" + edit.name + "'";
+	const int eq          = ResolveEq(model, edit.name);
+	const EqKind kind     = RequireSupportedEqType(model.eq_type[eq], who);
+	if (edit.type != model.eq_type[eq]) {
+		throw std::invalid_argument(who + " is of type " + std::to_string(model.eq_type[eq]) + ", not " +
+		                            std::to_string(edit.type));
+	}
+	if (!edit.active && !edit.solver_params && !edit.element1 && !edit.element2 && !edit.torquescale && !edit.anchor &&
+	    !edit.relpose && !edit.polycoef) {
+		throw std::invalid_argument(who + " request sets no field");
+	}
+	const bool weld = kind == EqKind::kWeld;
+	if (edit.torquescale && !weld) {
+		throw std::invalid_argument(who + " has no torquescale; only weld constraints do");
+	}
+	if (edit.relpose && !weld) {
+		throw std::invalid_argument(who + " has no relpose; only weld constraints do");
+	}
+	if (edit.anchor && !weld && kind != EqKind::kConnect) {
+		throw std::invalid_argument(who + " has no anchor; only weld and connect constraints do");
+	}
+	if (edit.polycoef && kind != EqKind::kJoint && kind != EqKind::kTendon) {
+		throw std::invalid_argument(who + " has no polycoef; only joint and tendon constraints do");
+	}
+	if ((edit.solver_params && !AllFinite(*edit.solver_params)) || (edit.anchor && !AllFinite(*edit.anchor)) ||
+	    (edit.polycoef && !AllFinite(*edit.polycoef)) || (edit.torquescale && !std::isfinite(*edit.torquescale))) {
+		throw std::invalid_argument(who + " values must be finite");
+	}
+	if (edit.relpose) {
+		const std::array<double, 4> quat{ (*edit.relpose)[3], (*edit.relpose)[4], (*edit.relpose)[5],
+			                               (*edit.relpose)[6] };
+		if (!AllFinite(*edit.relpose) || QuatNorm(quat) < mjMINVAL) {
+			throw std::invalid_argument(who + " relpose must be finite with a non-zero quaternion");
+		}
+	}
+
+	const mjtObj element_type = EqElementType(model, eq, kind);
+	std::array<std::optional<std::string>, 2> renames;
+	const std::array<const std::optional<std::string> *, 2> requested{ &edit.element1, &edit.element2 };
+	for (int i = 0; i < 2; ++i) {
+		const auto &name = *requested[static_cast<std::size_t>(i)];
+		if (!name) {
+			continue;
+		}
+		if (name->empty() || mj_name2id(&model, element_type, name->c_str()) < 0) {
+			throw std::invalid_argument(who + " element" + std::to_string(i + 1) + " '" + *name + "' is not a " +
+			                            mju_type2Str(element_type) + " of the model");
+		}
+		if (*name != EqElementName(model, eq, i, kind)) {
+			renames[static_cast<std::size_t>(i)] = *name;
+		}
+	}
+
+	EqPlan plan;
+	plan.writes_values =
+	    edit.active || edit.solver_params || edit.torquescale || edit.anchor || edit.relpose || edit.polycoef;
+	if (renames[0] || renames[1]) {
+		plan.spec_edit = [name = edit.name, renames](mjSpec &spec) {
+			mjsElement *element = mjs_findElement(&spec, mjOBJ_EQUALITY, name.c_str());
+			if (element == nullptr) {
+				throw std::runtime_error("equality constraint '" + name + "' does not exist in the spec");
+			}
+			mjsEquality *equality = mjs_asEquality(element);
+			if (renames[0]) {
+				mjs_setString(equality->name1, renames[0]->c_str());
+			}
+			if (renames[1]) {
+				mjs_setString(equality->name2, renames[1]->c_str());
+			}
+		};
+	}
+	return plan;
+}
+
+/// Writes the values of an already planned request. Checks again first: a write cannot be undone, and the model may
+/// have changed since the plan.
+void WriteEqValues(mjModel &model, mjData &data, const EqConstraintEdit &edit)
+{
+	const int eq      = ResolveEq(model, edit.name);
+	const EqKind kind = RequireSupportedEqType(model.eq_type[eq], "equality constraint '" + edit.name + "'");
+	if (edit.type != model.eq_type[eq]) {
+		throw std::invalid_argument("equality constraint '" + edit.name + "' changed its type since the request");
+	}
+	mjtNum *values = model.eq_data + eq * mjNEQDATA;
+	if (edit.anchor) {
+		mju_copy(values, edit.anchor->data(), 3);
+	}
+	if (edit.polycoef) {
+		mju_copy(values, edit.polycoef->data(), 5);
+	}
+	if (edit.relpose) {
+		mju_copy(values + 3, edit.relpose->data(), 7);
+		// A weld compiled without a relpose is flagged in the last slot and re-derived by mj_setConst; an explicit one
+		// must not be overwritten by it.
+		values[mjNEQDATA - 1] = 0;
+	}
+	if (edit.torquescale && kind == EqKind::kWeld) {
+		values[10] = *edit.torquescale;
+	}
+	if (edit.solver_params) {
+		mju_copy(model.eq_solimp + eq * mjNIMP, edit.solver_params->data(), mjNIMP);
+		mju_copy(model.eq_solref + eq * mjNREF, edit.solver_params->data() + mjNIMP, mjNREF);
+	}
+	if (edit.active) {
+		data.eq_active[eq] = *edit.active ? 1 : 0;
+	}
+}
+
+} // namespace
+
+void MiddlewareCore::SetEqConstraint(const EqConstraintEdit &edit, const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "equality constraint");
+	RequireOffPhysicsThread(backend, "An equality constraint edit");
+	EqPlan plan;
+	backend.ControlReadModel([&](const mjModel &model, const mjData &) { plan = PlanEqConstraint(model, edit); });
+	// Spec first: the recompile replaces the model, and the values then land on the new one.
+	if (plan.spec_edit) {
+		backend.ControlEditSpec(plan.spec_edit);
+	}
+	if (plan.writes_values) {
+		try {
+			backend.ControlApplyModelEdits([&](mjModel *model, mjData *data) { WriteEqValues(*model, *data, edit); });
+		} catch (const std::exception &e) {
+			if (plan.spec_edit) {
+				throw std::runtime_error(
+				    std::string("equality elements were applied, but the following value edit failed: ") + e.what());
+			}
+			throw;
+		}
+	}
+}
+
+EqConstraint MiddlewareCore::GetEqConstraint(const std::string &name, const std::string &admin_hash)
+{
+	auto &backend = Backend();
+	RequireAdminHash(backend, admin_hash, "equality constraint");
+	EqConstraint result;
+	backend.ControlReadModel([&](const mjModel &model, const mjData &data) {
+		const int eq         = ResolveEq(model, name);
+		const EqKind kind    = RequireSupportedEqType(model.eq_type[eq], "equality constraint '" + name + "'");
+		const mjtNum *values = model.eq_data + eq * mjNEQDATA;
+		result.type          = model.eq_type[eq];
+		result.active        = data.eq_active[eq] != 0;
+		std::copy_n(model.eq_solimp + eq * mjNIMP, mjNIMP, result.solver_params.begin());
+		std::copy_n(model.eq_solref + eq * mjNREF, mjNREF, result.solver_params.begin() + mjNIMP);
+		result.element1 = EqElementName(model, eq, 0, kind);
+		result.element2 = EqElementName(model, eq, 1, kind);
+		if (kind == EqKind::kWeld || kind == EqKind::kConnect) {
+			std::copy_n(values, 3, result.anchor.begin());
+		}
+		if (kind == EqKind::kWeld) {
+			std::copy_n(values + 3, 7, result.relpose.begin());
+			result.torquescale = values[10];
+		}
+		if (kind == EqKind::kJoint || kind == EqKind::kTendon) {
+			std::copy_n(values, 5, result.polycoef.begin());
+		}
+	});
+	return result;
+}
+
 RuntimeOptionsTransactionResult MiddlewareCore::GetRuntimeOptions()
 {
 	auto &backend              = Backend();

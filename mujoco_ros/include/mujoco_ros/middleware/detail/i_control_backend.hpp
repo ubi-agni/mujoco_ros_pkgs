@@ -101,6 +101,9 @@ public:
 	/// Throws std::runtime_error when none is bound or the physics thread does not take it in time (then `apply`
 	/// never runs), and std::logic_error inside a physics callback or when the host cannot do this.
 	virtual void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) = 0;
+	/// Like ControlApplyDataEdits, for an apply that writes model values: they are marked edited so the next recompile
+	/// carries them into the spec instead of reverting them.
+	virtual void ControlApplyModelEdits(std::function<void(mjModel *, mjData *)> apply) = 0;
 	/// Off the physics thread: runs `edit` on a copy of the live spec, compiles the copy and installs it with the
 	/// running dynamics carried over by name, returning once the host decided and the new model is bound. `edit` must
 	/// throw before it modifies the spec when it cannot apply. Throws std::runtime_error when the host refuses (the
