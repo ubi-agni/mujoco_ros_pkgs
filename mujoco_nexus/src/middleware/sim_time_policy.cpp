@@ -1,8 +1,8 @@
-#include <mujoco_ros/middleware/sim_time_policy.hpp>
+#include <mujoco_nexus/middleware/sim_time_policy.hpp>
 
 #include <algorithm>
 
-namespace mujoco_ros::middleware {
+namespace mujoco_nexus::middleware {
 
 SimTimePolicy::SimTimePolicy(bool rewind, ITimePublisher &publisher) : rewind_(rewind), publisher_(publisher) {}
 
@@ -59,4 +59,4 @@ void SimTimePolicy::Publish(mjtNum time)
 	publisher_.PublishSimTime(time);
 }
 
-} // namespace mujoco_ros::middleware
+} // namespace mujoco_nexus::middleware

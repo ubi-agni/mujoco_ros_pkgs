@@ -4,12 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/ros_api_service.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/control_api_service.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -50,7 +50,7 @@ namespace fs = std::filesystem;
 using mujoco::studio::App;
 using mujoco::studio::AppTestPeer;
 using mujoco::studio::ViewerRoleStatus;
-using namespace mujoco_ros::studio;
+using namespace mujoco_nexus::studio;
 
 // "box" is the free body, "arm" hangs on a hinge, "post" is welded to the world (no joint).
 constexpr char kModelXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
@@ -65,7 +65,7 @@ constexpr char kOtherXml[] = R"(<mujoco><worldbody>
 <body name="other_body" pos="0 0 1"><freejoint/><geom type="sphere" size="0.1"/></body>
 </worldbody></mujoco>)";
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -74,14 +74,14 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-struct NoPlugins : mujoco_ros::IPluginAdapterFactory
+struct NoPlugins : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override { return {}; }
 };
 
 constexpr char kAdminHash[] = "secret";
@@ -103,7 +103,7 @@ protected:
 		backend_.ControlSetAdminHash(kAdminHash);
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(factory_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -169,10 +169,10 @@ protected:
 	NoConfig no_config_;
 	NullClock clock_;
 	NoPlugins factory_;
-	mujoco_ros::studio::StudioControlBackend backend_{ kEvalMode };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ kEvalMode };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 

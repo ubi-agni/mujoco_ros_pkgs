@@ -5,12 +5,12 @@
 #include <string>
 #include <vector>
 
-#include <mujoco_ros/core_log.hpp>
-#include <mujoco_ros/extended_params.hpp>
+#include <mujoco_nexus/core_log.hpp>
+#include <mujoco_nexus/extended_params.hpp>
 
 #include "core_logging.hpp"
 
-namespace mju = mujoco_ros;
+namespace mju = mujoco_nexus;
 
 namespace {
 

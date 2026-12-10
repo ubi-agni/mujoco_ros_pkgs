@@ -68,9 +68,9 @@ Text inject before convert
 --------------------------
 
 A linked downstream shared library may register URDF and/or SRDF text-rewrite
-handlers at process load (``mujoco_ros::RegisterUrdfInjectHandler`` /
+handlers at process load (``mujoco_nexus::RegisterUrdfInjectHandler`` /
 ``RegisterSrdfInjectHandler`` in
-``mujoco_ros/include/mujoco_ros/description_text_inject.hpp``). On the Studio
+``mujoco_nexus/include/mujoco_nexus/description_text_inject.hpp``). On the Studio
 host those chains run on the resolved description text **before** convert.
 Handlers run in registration order. An empty registry leaves the text unchanged.
 A throwing handler aborts the load. Topic vs file resolution for each of URDF and
@@ -82,7 +82,7 @@ Resolved description for plugins
 
 A plugin reads the description its model was converted from through
 ``ServerContext::description()``. It returns a
-``std::shared_ptr<const mujoco_ros::DescriptionSnapshot>`` holding the URDF text,
+``std::shared_ptr<const mujoco_nexus::DescriptionSnapshot>`` holding the URDF text,
 the optional SRDF text (both **after** the inject handlers above), and the
 ``attach_prefix`` the conversion applied. It is null when the model is not from a
 description bundle (plain MJCF) at session start.
@@ -110,8 +110,8 @@ Extended Params
 Extended Params is a generic, public SRDF extension carrying per-joint
 physical characterization. See ``docs/GLOSSARY.md``'s "Extended Params"
 glossary entry for the one-paragraph definition; this page describes the
-canonical ``mujoco_ros::ParseSrdfExtensions`` path
-(``mujoco_ros/include/mujoco_ros/extended_params.hpp``,
+canonical ``mujoco_nexus::ParseSrdfExtensions`` path
+(``mujoco_nexus/include/mujoco_nexus/extended_params.hpp``,
 ``mujoco_ros/src/extended_params.cpp``).
 
 Document shape
@@ -143,7 +143,7 @@ Core parses only two built-in child elements:
 
 All other child elements are custom tags. Core preserves their XML and sends
 each tag to a handler registered with
-``mujoco_ros::RegisterExtendedParamsHandler``. A handler receives the joint
+``mujoco_nexus::RegisterExtendedParamsHandler``. A handler receives the joint
 name, tag name, XML element, and a pass-through
 ``ConverterExtensionContext``. Core does not validate custom-tag attributes or
 interpret their values. If no handler is registered, core warns and skips the
@@ -154,7 +154,7 @@ Fields
 ------
 
 Built-in ``mujoco_actuator`` values are stored in
-``mujoco_ros::ExtendedParamsByJoint``. Custom-tag fields are not part of the
+``mujoco_nexus::ExtendedParamsByJoint``. Custom-tag fields are not part of the
 core schema. The package that registers the handler defines, validates, and
 consumes them.
 
@@ -171,9 +171,9 @@ URDF joint friction
 
 A ``<joint>`` element may carry the ROS ``<friction>`` extension (``ds``,
 ``vd``, ``k1``, ``k2``, ``k3``). MuJoCo's URDF importer ignores that tag, so
-the converter parses it itself (``mujoco_ros::ParseUrdfJointFriction``) and
+the converter parses it itself (``mujoco_nexus::ParseUrdfJointFriction``) and
 applies it to the joint's **child link** geoms
-(``mujoco_ros::ApplyUrdfJointFriction``):
+(``mujoco_nexus::ApplyUrdfJointFriction``):
 
 * ``ds`` (dry friction coefficient) scales MuJoCo's conventional
   slide/spin/roll ratio: ``fric = [ds, ds*0.005, ds*0.0001]``.

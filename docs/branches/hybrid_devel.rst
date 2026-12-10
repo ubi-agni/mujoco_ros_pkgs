@@ -33,10 +33,10 @@ The branch generates a ROS-version header from ``ROS_VERSION`` and uses it to se
 
 Public headers are renamed to ``.hpp`` and include ROS-specific APIs through:
 
-* ``mujoco_ros/ros_one/ros_api.hpp``
-* ``mujoco_ros/ros_two/ros_api.hpp``
-* ``mujoco_ros/ros_one/plugin_utils.hpp``
-* ``mujoco_ros/ros_two/plugin_utils.hpp``
+* ``mujoco_nexus/ros/ros_one/ros_api.hpp``
+* ``mujoco_nexus/ros/ros_two/ros_api.hpp``
+* ``mujoco_nexus/ros/ros_one/plugin_utils.hpp``
+* ``mujoco_nexus/ros/ros_two/plugin_utils.hpp``
 
 Source files are split similarly:
 

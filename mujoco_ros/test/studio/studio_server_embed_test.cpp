@@ -2,15 +2,15 @@
 // driven through the lent Core, stopped through quit_requested instead of a signal, twice in one process. Then with
 // the web viewer enabled, against fixture client files and loopback browsers.
 
-#include <mujoco_ros/description_text_inject.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/sensor_hub.hpp>
-#include <mujoco_ros/server_context.hpp>
-#include <mujoco_ros/studio/studio_server.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/server_context.hpp>
+#include <mujoco_nexus/studio/studio_server.hpp>
 #if MJR_ROS_VERSION == ROS_2
-#include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
 #include <mujoco_ros_msgs/action/step.hpp>
 #include <mujoco_ros_msgs/srv/get_sim_info.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -47,12 +47,12 @@
 
 namespace {
 
-using mujoco_ros::ModelLifecyclePhase;
-using mujoco_ros::studio::StudioServerHandle;
-using mujoco_ros::studio::StudioServerOptions;
+using mujoco_nexus::ModelLifecyclePhase;
+using mujoco_nexus::studio::StudioServerHandle;
+using mujoco_nexus::studio::StudioServerOptions;
 using namespace std::chrono_literals;
 
-class AtomicTimePublisher : public mujoco_ros::middleware::ITimePublisher
+class AtomicTimePublisher : public mujoco_nexus::middleware::ITimePublisher
 {
 public:
 	void PublishSimTime(mjtNum sim_time) override { last.store(sim_time); }
@@ -76,13 +76,13 @@ void IgnoreSignal(int) {}
 
 void RunOneEmbeddedServer()
 {
-	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	mujoco_nexus::middleware::test_support::FakeConfigSource config;
 	AtomicTimePublisher clock;
 	std::atomic<bool> quit{ false };
 	std::atomic<StudioServerHandle *> handle{ nullptr };
 	std::atomic<bool> quitting_called{ false };
 
-	mujoco_ros::RuntimeOptionsPatch patch;
+	mujoco_nexus::RuntimeOptionsPatch patch;
 	patch.timestep = 0.003;
 
 	StudioServerOptions options;
@@ -100,7 +100,7 @@ void RunOneEmbeddedServer()
       quitting_called.store(true);
 	};
 
-	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	std::packaged_task<int()> task([&options] { return mujoco_nexus::studio::RunStudioServer(options); });
 	auto exited = task.get_future();
 	std::thread worker(std::move(task));
 
@@ -163,7 +163,7 @@ TEST(StudioServerEmbedding, RunsOnWorkerThreadsSequentiallyAndKeepsProcessSignal
 TEST(StudioServerEmbedding, CoreRequestShutdownEndsTheHost)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
-	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	mujoco_nexus::middleware::test_support::FakeConfigSource config;
 	AtomicTimePublisher clock;
 	std::atomic<bool> shutdown_returned{ false };
 
@@ -178,7 +178,7 @@ TEST(StudioServerEmbedding, CoreRequestShutdownEndsTheHost)
       shutdown_returned.store(h.core().RequestShutdown());
 	};
 
-	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	std::packaged_task<int()> task([&options] { return mujoco_nexus::studio::RunStudioServer(options); });
 	auto exited = task.get_future();
 	std::thread worker(std::move(task));
 	if (exited.wait_for(20s) != std::future_status::ready) {
@@ -195,25 +195,26 @@ struct DescriptionSeen
 {
 	std::mutex mutex;
 	bool loaded = false;
-	std::shared_ptr<const mujoco_ros::DescriptionSnapshot> description;
+	std::shared_ptr<const mujoco_nexus::DescriptionSnapshot> description;
 };
 
-class NoTfContext final : public mujoco_ros::ServerContext
+class NoTfContext final : public mujoco_nexus::ros::ServerContext
 {
 public:
 	using ServerContext::ServerContext;
 
 protected:
-	void PublishStaticTransforms(const std::vector<mujoco_ros::StaticTransform> &,
-	                             const mujoco_ros::StaticTransform &) override
+	void PublishStaticTransforms(const std::vector<mujoco_nexus::ros::StaticTransform> &,
+	                             const mujoco_nexus::ros::StaticTransform &) override
 	{
 	}
 };
 
-class DescriptionProbeAdapter final : public mujoco_ros::IPluginAdapter
+class DescriptionProbeAdapter final : public mujoco_nexus::IPluginAdapter
 {
 public:
-	DescriptionProbeAdapter(mujoco_ros::ServerContext &context, DescriptionSeen &seen) : context_(context), seen_(seen)
+	DescriptionProbeAdapter(mujoco_nexus::ros::ServerContext &context, DescriptionSeen &seen)
+	    : context_(context), seen_(seen)
 	{
 	}
 
@@ -232,32 +233,32 @@ public:
 	void LastStage(const mjModel *, mjData *) override {}
 	void Reset() override {}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
-	mujoco_ros::PluginStat Statistics() const override { return {}; }
+	mujoco_nexus::PluginStat Statistics() const override { return {}; }
 	void *BackendObject() override { return nullptr; }
 
 private:
-	mujoco_ros::ServerContext &context_;
+	mujoco_nexus::ros::ServerContext &context_;
 	DescriptionSeen &seen_;
 	std::string name_ = "description_probe";
 	std::string type_ = "test/DescriptionProbe";
 };
 
-class DescriptionProbeFactory final : public mujoco_ros::IPluginAdapterFactory
+class DescriptionProbeFactory final : public mujoco_nexus::IPluginAdapterFactory
 {
 public:
-	DescriptionProbeFactory(mujoco_ros::middleware::MiddlewareCore &core, DescriptionSeen &seen)
+	DescriptionProbeFactory(mujoco_nexus::middleware::MiddlewareCore &core, DescriptionSeen &seen)
 	    : context_("srv", "/srv", core, sensors_, nullptr), seen_(seen)
 	{
 	}
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override
 	{
-		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> adapters;
 		adapters.push_back(std::make_unique<DescriptionProbeAdapter>(context_, seen_));
 		return adapters;
 	}
 
 private:
-	mujoco_ros::SensorHub sensors_;
+	mujoco_nexus::ros::SensorHub sensors_;
 	NoTfContext context_;
 	DescriptionSeen &seen_;
 };
@@ -266,7 +267,7 @@ private:
 void RunUntilProbeLoaded(StudioServerOptions options, DescriptionSeen &seen)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
-	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	mujoco_nexus::middleware::test_support::FakeConfigSource config;
 	AtomicTimePublisher clock;
 	std::atomic<bool> quit{ false };
 
@@ -276,12 +277,12 @@ void RunUntilProbeLoaded(StudioServerOptions options, DescriptionSeen &seen)
 	options.time_publisher = &clock;
 	options.handle_signals = false;
 	options.quit_requested = [&quit] { return quit.load(); };
-	options.plugin_factory = [&seen](mujoco_ros::middleware::MiddlewareCore &core,
-	                                 mujoco_ros::rendering::OffscreenHost &) {
+	options.plugin_factory = [&seen](mujoco_nexus::middleware::MiddlewareCore &core,
+	                                 mujoco_nexus::rendering::OffscreenHost &) {
 		return std::make_unique<DescriptionProbeFactory>(core, seen);
 	};
 
-	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	std::packaged_task<int()> task([&options] { return mujoco_nexus::studio::RunStudioServer(options); });
 	auto exited = task.get_future();
 	std::thread worker(std::move(task));
 
@@ -304,20 +305,20 @@ void RunUntilProbeLoaded(StudioServerOptions options, DescriptionSeen &seen)
 // A description bundle's post-inject texts reach a plugin's Load through the server, not only through the converter.
 TEST(StudioServerEmbedding, PluginLoadSeesTheDescriptionOfABundleModel)
 {
-	mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
-	mujoco_ros::RegisterUrdfInjectHandler([](std::string text) { return text + "<!-- injected -->"; });
+	mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
+	mujoco_nexus::RegisterUrdfInjectHandler([](std::string text) { return text + "<!-- injected -->"; });
 
 	StudioServerOptions options;
-	mujoco_ros::DescriptionBundle bundle;
-	bundle.urdf.kind     = mujoco_ros::DescriptionSource::Kind::kFile;
+	mujoco_nexus::DescriptionBundle bundle;
+	bundle.urdf.kind     = mujoco_nexus::DescriptionSource::Kind::kFile;
 	bundle.urdf.path     = std::string(TEST_RESOURCES_DIR) + "/two_link_robot.urdf";
-	bundle.base_mode     = mujoco_ros::BaseMode::kFixed;
+	bundle.base_mode     = mujoco_nexus::BaseMode::kFixed;
 	bundle.attach_prefix = "r0_";
 	options.bundle       = bundle;
 
 	DescriptionSeen seen;
 	RunUntilProbeLoaded(options, seen);
-	mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+	mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
 
 	ASSERT_NE(seen.description, nullptr);
 	EXPECT_NE(seen.description->urdf_text.find("<!-- injected -->"), std::string::npos);
@@ -344,10 +345,13 @@ struct RtFactorProbe
 	std::atomic<int> outcome{ 0 }; // 0 = not tried, 1 = logic_error, 2 = no throw, 3 = other exception
 };
 
-class RtFactorProbeAdapter final : public mujoco_ros::IPluginAdapter
+class RtFactorProbeAdapter final : public mujoco_nexus::IPluginAdapter
 {
 public:
-	RtFactorProbeAdapter(mujoco_ros::ServerContext &context, RtFactorProbe &probe) : context_(context), probe_(probe) {}
+	RtFactorProbeAdapter(mujoco_nexus::ros::ServerContext &context, RtFactorProbe &probe)
+	    : context_(context), probe_(probe)
+	{
+	}
 
 	const std::string &Name() const override { return name_; }
 	const std::string &Type() const override { return type_; }
@@ -371,32 +375,32 @@ public:
 	void LastStage(const mjModel *, mjData *) override {}
 	void Reset() override {}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
-	mujoco_ros::PluginStat Statistics() const override { return {}; }
+	mujoco_nexus::PluginStat Statistics() const override { return {}; }
 	void *BackendObject() override { return nullptr; }
 
 private:
-	mujoco_ros::ServerContext &context_;
+	mujoco_nexus::ros::ServerContext &context_;
 	RtFactorProbe &probe_;
 	std::string name_ = "rt_factor_probe";
 	std::string type_ = "test/RtFactorProbe";
 };
 
-class RtFactorProbeFactory final : public mujoco_ros::IPluginAdapterFactory
+class RtFactorProbeFactory final : public mujoco_nexus::IPluginAdapterFactory
 {
 public:
-	RtFactorProbeFactory(mujoco_ros::middleware::MiddlewareCore &core, RtFactorProbe &probe)
+	RtFactorProbeFactory(mujoco_nexus::middleware::MiddlewareCore &core, RtFactorProbe &probe)
 	    : context_("srv", "/srv", core, sensors_, nullptr), probe_(probe)
 	{
 	}
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override
 	{
-		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> adapters;
 		adapters.push_back(std::make_unique<RtFactorProbeAdapter>(context_, probe_));
 		return adapters;
 	}
 
 private:
-	mujoco_ros::SensorHub sensors_;
+	mujoco_nexus::ros::SensorHub sensors_;
 	NoTfContext context_;
 	RtFactorProbe &probe_;
 };
@@ -407,7 +411,7 @@ private:
 TEST(StudioServerEmbedding, PluginControlApiSetRealTimeFactor)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
-	mujoco_ros::middleware::test_support::FakeConfigSource config;
+	mujoco_nexus::middleware::test_support::FakeConfigSource config;
 	AtomicTimePublisher clock;
 	RtFactorProbe probe;
 	std::atomic<bool> quit{ false };
@@ -423,12 +427,12 @@ TEST(StudioServerEmbedding, PluginControlApiSetRealTimeFactor)
 	options.quit_requested = [&quit] { return quit.load(); };
 	options.on_ready       = [&handle](StudioServerHandle &h) { handle.store(&h); };
 	options.on_quitting    = [&handle] { handle.store(nullptr); };
-	options.plugin_factory = [&probe](mujoco_ros::middleware::MiddlewareCore &core,
-	                                  mujoco_ros::rendering::OffscreenHost &) {
+	options.plugin_factory = [&probe](mujoco_nexus::middleware::MiddlewareCore &core,
+	                                  mujoco_nexus::rendering::OffscreenHost &) {
 		return std::make_unique<RtFactorProbeFactory>(core, probe);
 	};
 
-	std::packaged_task<int()> task([&options] { return mujoco_ros::studio::RunStudioServer(options); });
+	std::packaged_task<int()> task([&options] { return mujoco_nexus::studio::RunStudioServer(options); });
 	auto exited = task.get_future();
 	std::thread worker(std::move(task));
 
@@ -437,7 +441,7 @@ TEST(StudioServerEmbedding, PluginControlApiSetRealTimeFactor)
 		auto &core = handle.load()->core();
 		EXPECT_TRUE(WaitUntil(
 		    [&] { return core.GetControlSnapshot().model_lifecycle == ModelLifecyclePhase::kOperational; }, 10s));
-		mujoco_ros::PluginControlApi api(core);
+		mujoco_nexus::PluginControlApi api(core);
 
 		api.SetRealTimeFactor(0.0);
 		EXPECT_EQ(api.RealTimeFactor(), 0.0);
@@ -471,7 +475,7 @@ TEST(StudioServerEmbedding, PluginControlApiSetRealTimeFactor)
 
 // ---- Web viewer: the real listener inside the server, over loopback ----
 
-namespace web_client = mujoco_ros::test::web;
+namespace web_client = mujoco_nexus::test::web;
 using web_client::WsClient;
 
 constexpr char kIndexHtml[] = R"(const assetsToPrefetch = [ "pbr.filamat" ];)";
@@ -553,7 +557,7 @@ protected:
 	void Launch()
 	{
 		options_.web_viewer = web_;
-		std::packaged_task<int()> task([this] { return mujoco_ros::studio::RunStudioServer(options_); });
+		std::packaged_task<int()> task([this] { return mujoco_nexus::studio::RunStudioServer(options_); });
 		exited_ = task.get_future();
 		worker_ = std::thread(std::move(task));
 	}
@@ -593,8 +597,8 @@ protected:
 	}
 
 	std::filesystem::path root_;
-	mujoco_ros::studio::web::WebViewerOptions web_;
-	mujoco_ros::middleware::test_support::FakeConfigSource config_;
+	mujoco_nexus::studio::web::WebViewerOptions web_;
+	mujoco_nexus::middleware::test_support::FakeConfigSource config_;
 	AtomicTimePublisher clock_;
 	StudioServerOptions options_;
 	std::atomic<bool> quit_{ false };
@@ -1062,14 +1066,14 @@ TEST_F(StudioServerWebViewer, RosEntrypointStartsConfiguredViewer)
 	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
 	executor->add_node(node);
 
-	mujoco_ros::studio::RosStudioEmbedding embedding;
+	mujoco_nexus::ros::studio::RosStudioEmbedding embedding;
 	embedding.quit_requested = [this] { return quit_.load(); };
-	embedding.on_ready       = [this](StudioServerHandle &h, mujoco_ros::SensorHub &) {
+	embedding.on_ready       = [this](StudioServerHandle &h, mujoco_nexus::ros::SensorHub &) {
       web_port_.store(h.WebViewerPort());
       ready_.store(true);
 	};
 	std::packaged_task<int()> task(
-	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	    [&] { return mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
 	exited_ = task.get_future();
 	worker_ = std::thread(std::move(task));
 
@@ -1103,11 +1107,11 @@ TEST_F(StudioServerWebViewer, RosEntrypointAdvertisesTheSimulationApi)
 		}
 	} stop_spin{ executor, spin_thread };
 
-	mujoco_ros::studio::RosStudioEmbedding embedding;
+	mujoco_nexus::ros::studio::RosStudioEmbedding embedding;
 	embedding.quit_requested = [this] { return quit_.load(); };
-	embedding.on_ready       = [this](StudioServerHandle &, mujoco_ros::SensorHub &) { ready_.store(true); };
+	embedding.on_ready       = [this](StudioServerHandle &, mujoco_nexus::ros::SensorHub &) { ready_.store(true); };
 	std::packaged_task<int()> task(
-	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	    [&] { return mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
 	exited_ = task.get_future();
 	worker_ = std::thread(std::move(task));
 	ASSERT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
@@ -1196,14 +1200,14 @@ TEST_F(StudioServerWebViewer, RosEntrypointAppliesInitialJointParametersOnServic
 	} stop_spin{ executor, spin_thread };
 
 	std::atomic<StudioServerHandle *> handle{ nullptr };
-	mujoco_ros::studio::RosStudioEmbedding embedding;
+	mujoco_nexus::ros::studio::RosStudioEmbedding embedding;
 	embedding.quit_requested = [this] { return quit_.load(); };
-	embedding.on_ready       = [this, &handle](StudioServerHandle &h, mujoco_ros::SensorHub &) {
+	embedding.on_ready       = [this, &handle](StudioServerHandle &h, mujoco_nexus::ros::SensorHub &) {
       handle.store(&h);
       ready_.store(true);
 	};
 	std::packaged_task<int()> task(
-	    [&] { return mujoco_ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	    [&] { return mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
 	exited_ = task.get_future();
 	worker_ = std::thread(std::move(task));
 	ASSERT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s))

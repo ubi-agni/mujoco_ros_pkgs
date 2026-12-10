@@ -1,4 +1,4 @@
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -14,7 +14,7 @@
 #include <studio/io/resources.h>
 #include <studio/render/model_scene.h>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 namespace {
 
 RenderStatus FromFrameStatus(const FrameStatus &status)
@@ -451,4 +451,4 @@ const char *CompiledRenderBackendDisplayName(RenderBackendDisplayStyle style) no
 	return name;
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

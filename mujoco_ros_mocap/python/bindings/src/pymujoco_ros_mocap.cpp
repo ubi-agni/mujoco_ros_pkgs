@@ -39,32 +39,32 @@
 
 #include <memory>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_ros_mocap/mocap_plugin.hpp>
 
 namespace py = pybind11;
 
-namespace mujoco_ros::python::mocap {
+namespace mujoco_nexus::ros::python::mocap {
 namespace {
 
 struct MocapPluginHandle
 {
-	explicit MocapPluginHandle(mujoco_ros::PluginHandle handle) : handle(std::move(handle)) {}
-	mujoco_ros::PluginHandle handle;
+	explicit MocapPluginHandle(mujoco_nexus::PluginHandle handle) : handle(std::move(handle)) {}
+	mujoco_nexus::PluginHandle handle;
 };
 
 std::shared_ptr<MocapPluginHandle> Bind(const py::object &plugin)
 {
-	auto handle = py::cast<mujoco_ros::PluginHandle>(plugin);
+	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
 	if (handle.Type() != "mujoco_ros_mocap/MocapPlugin") {
 		throw py::type_error("plugin is not a MocapPlugin");
 	}
 	return std::make_shared<MocapPluginHandle>(std::move(handle));
 }
 
-void SetLastMocapState(MocapPluginHandle &handle, const mujoco_ros::mocap::MocapState &state)
+void SetLastMocapState(MocapPluginHandle &handle, const mujoco_nexus::ros::mocap::MocapState &state)
 {
-	handle.handle.WithBackend<mujoco_ros::mocap::MocapPlugin>([&state](auto &plugin) {
+	handle.handle.WithBackend<mujoco_nexus::ros::mocap::MocapPlugin>([&state](auto &plugin) {
 		if (!plugin.SetLastMocapState(state)) {
 			throw py::value_error("invalid MocapState");
 		}
@@ -80,13 +80,13 @@ PYBIND11_MODULE(pymujoco_ros_mocap, module)
 	py::class_<MocapPluginHandle, std::shared_ptr<MocapPluginHandle>>(module, "MocapPlugin")
 	    .def("get_current_mocaps_as_msg",
 	         [](const MocapPluginHandle &handle) {
-		         return handle.handle.WithBackend<mujoco_ros::mocap::MocapPlugin>(
+		         return handle.handle.WithBackend<mujoco_nexus::ros::mocap::MocapPlugin>(
 		             [](const auto &plugin) { return plugin.GetCurrentMocapsAsMsg(); });
 	         })
 	    .def_property(
 	        "mocap_state",
 	        [](const MocapPluginHandle &handle) {
-		        return handle.handle.WithBackend<mujoco_ros::mocap::MocapPlugin>(
+		        return handle.handle.WithBackend<mujoco_nexus::ros::mocap::MocapPlugin>(
 		            [](const auto &plugin) { return plugin.GetLastMocapState(); });
 	        },
 	        &SetLastMocapState)
@@ -97,4 +97,4 @@ PYBIND11_MODULE(pymujoco_ros_mocap, module)
 	module.def("bind", &Bind, py::arg("plugin"));
 }
 
-} // namespace mujoco_ros::python::mocap
+} // namespace mujoco_nexus::ros::python::mocap

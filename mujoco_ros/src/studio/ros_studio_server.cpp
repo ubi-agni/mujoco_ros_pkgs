@@ -1,23 +1,23 @@
-#include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
 
-#include <mujoco_ros/core_log.hpp>
-#include <mujoco_ros/description_bundle.hpp>
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/offscreen_camera_publisher.hpp>
-#include <mujoco_ros/studio/attach_detach_service.hpp>
-#include <mujoco_ros/studio/description_prepare.hpp>
-#include <mujoco_ros/studio/description_source_resolve.hpp>
-#include <mujoco_ros/studio/ros_api_service.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/core_log.hpp>
+#include <mujoco_nexus/description_bundle.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/offscreen_camera_publisher.hpp>
+#include <mujoco_nexus/studio/attach_detach_service.hpp>
+#include <mujoco_nexus/studio/description_prepare.hpp>
+#include <mujoco_nexus/ros/studio/description_source_resolve.hpp>
+#include <mujoco_nexus/studio/control_api_service.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include "web_viewer_params.hpp"
 
 #if MJR_ROS_VERSION == ROS_1
-#include <mujoco_ros/ros_one/camera_stream_sink.hpp>
-#include <mujoco_ros/ros_one/middleware_ports.hpp>
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
-#include <mujoco_ros/ros_one/server_context.hpp>
+#include <mujoco_nexus/ros/ros_one/camera_stream_sink.hpp>
+#include <mujoco_nexus/ros/ros_one/middleware_ports.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/server_context.hpp>
 #include <mujoco_ros_msgs/AttachModel.h>
 #include <mujoco_ros_msgs/DetachBody.h>
 #include <actionlib/server/simple_action_server.h>
@@ -40,10 +40,10 @@
 #include <std_srvs/Empty.h>
 #include <rosgraph_msgs/Clock.h>
 #else
-#include <mujoco_ros/ros_two/camera_stream_sink.hpp>
-#include <mujoco_ros/ros_two/middleware_ports.hpp>
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
-#include <mujoco_ros/ros_two/server_context.hpp>
+#include <mujoco_nexus/ros/ros_two/camera_stream_sink.hpp>
+#include <mujoco_nexus/ros/ros_two/middleware_ports.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/server_context.hpp>
 #include <mujoco_ros_msgs/srv/attach_model.hpp>
 #include <mujoco_ros_msgs/srv/detach_body.hpp>
 #include <mujoco_ros_msgs/action/step.hpp>
@@ -90,7 +90,9 @@
 #include <thread>
 #include <vector>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::ros::studio {
+
+using namespace mujoco_nexus::studio;
 
 namespace {
 
@@ -219,9 +221,9 @@ public:
 };
 
 #if MJR_ROS_VERSION == ROS_1
-namespace flavor = mujoco_ros::ros_one;
+namespace flavor = mujoco_nexus::ros::ros_one;
 #else
-namespace flavor = mujoco_ros::ros_two;
+namespace flavor = mujoco_nexus::ros::ros_two;
 #endif
 
 // Owns the plugins' ServerContext and sensor registry, so it must outlive every adapter it creates.
@@ -754,11 +756,11 @@ private:
 
 #if MJR_ROS_VERSION == ROS_1
 
-class ClockPublisher final : public middleware::ITimePublisher
+class ClockPublisher final : public mujoco_nexus::middleware::ITimePublisher
 {
 public:
 	// Latched so consumers that connect while the simulation is paused still get the current time.
-	explicit ClockPublisher(ros::NodeHandle &nh) : pub_(nh.advertise<rosgraph_msgs::Clock>("/clock", 1, true)) {}
+	explicit ClockPublisher(::ros::NodeHandle &nh) : pub_(nh.advertise<rosgraph_msgs::Clock>("/clock", 1, true)) {}
 	void PublishSimTime(mjtNum sim_time) override
 	{
 		rosgraph_msgs::Clock msg;
@@ -767,13 +769,13 @@ public:
 	}
 
 private:
-	ros::Publisher pub_;
+	::ros::Publisher pub_;
 };
 
 class AttachDetachServices
 {
 public:
-	AttachDetachServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	AttachDetachServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
 	    : gate_(std::make_shared<AttachDetachGate>(core))
 	    , attach_(nh.advertiseService("attach_model", &AttachDetachServices::Attach, this))
 	    , detach_(nh.advertiseService("detach_body", &AttachDetachServices::Detach, this))
@@ -801,11 +803,11 @@ private:
 	}
 
 	std::shared_ptr<AttachDetachGate> gate_;
-	ros::ServiceServer attach_;
-	ros::ServiceServer detach_;
+	::ros::ServiceServer attach_;
+	::ros::ServiceServer detach_;
 };
 
-std::map<std::string, std::vector<double>> ReadJointMap(const ros::NodeHandle &nh, const std::string &key)
+std::map<std::string, std::vector<double>> ReadJointMap(const ::ros::NodeHandle &nh, const std::string &key)
 {
 	std::map<std::string, std::vector<double>> joints;
 	if (!nh.hasParam(key)) {
@@ -831,7 +833,7 @@ std::map<std::string, std::vector<double>> ReadJointMap(const ros::NodeHandle &n
 	return joints;
 }
 
-InitialJointStates ReadInitialJointStates(const ros::NodeHandle &nh)
+InitialJointStates ReadInitialJointStates(const ::ros::NodeHandle &nh)
 {
 	InitialJointStates states;
 	states.positions  = ReadJointMap(nh, "initial_joint_positions/joint_map");
@@ -847,7 +849,7 @@ InitialJointStates ReadInitialJointStates(const ros::NodeHandle &nh)
 class SimulationServices
 {
 public:
-	SimulationServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	SimulationServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
 	    : bodies_(std::make_shared<ServiceBodies>(core, [nh] { return ReadInitialJointStates(nh); }))
 	{
 		MJR_SERVE(mujoco_ros_msgs::SetPause, "set_pause", SetPause);
@@ -881,7 +883,7 @@ private:
 	{
 		const auto out = bodies_->gate().Run([&](middleware::MiddlewareCore &core) {
 			return HandleStep(
-			    core, goal.num_steps, [this] { return step_->isPreemptRequested() || !ros::ok(); },
+			    core, goal.num_steps, [this] { return step_->isPreemptRequested() || !::ros::ok(); },
 			    [this](unsigned left) {
 				    mujoco_ros_msgs::StepFeedback feedback;
 				    feedback.steps_left = static_cast<std::uint16_t>(left);
@@ -905,7 +907,7 @@ private:
 	}
 
 	std::shared_ptr<ServiceBodies> bodies_;
-	std::vector<ros::ServiceServer> servers_;
+	std::vector<::ros::ServiceServer> servers_;
 	// Last, so its execute thread stops before anything that thread uses goes away.
 	std::unique_ptr<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>> step_;
 };
@@ -914,7 +916,7 @@ private:
 class StudioServices
 {
 public:
-	StudioServices(ros::NodeHandle &nh, middleware::MiddlewareCore &core) : attach_(nh, core), simulation_(nh, core) {}
+	StudioServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core) : attach_(nh, core), simulation_(nh, core) {}
 
 	bool Drain(std::chrono::milliseconds timeout)
 	{
@@ -930,7 +932,7 @@ private:
 
 // nh.param would keep the default for a mistyped value and hide the configured listener.
 template <typename T>
-void ReadStrict(const ros::NodeHandle &nh, const std::string &key, T &value)
+void ReadStrict(const ::ros::NodeHandle &nh, const std::string &key, T &value)
 {
 	if (nh.hasParam(key) && !nh.getParam(key, value)) {
 		throw std::runtime_error(key + " has the wrong type");
@@ -938,7 +940,7 @@ void ReadStrict(const ros::NodeHandle &nh, const std::string &key, T &value)
 }
 
 // getParam(int&) rounds a double (8080.7 becomes 8081) and reports success, so the XmlRpc type is checked.
-void ReadStrict(const ros::NodeHandle &nh, const std::string &key, int &value)
+void ReadStrict(const ::ros::NodeHandle &nh, const std::string &key, int &value)
 {
 	if (!nh.hasParam(key)) {
 		return;
@@ -952,7 +954,7 @@ void ReadStrict(const ros::NodeHandle &nh, const std::string &key, int &value)
 
 } // namespace
 
-web::WebViewerOptions ReadWebViewerOptions(const ros::NodeHandle &nh)
+web::WebViewerOptions ReadWebViewerOptions(const ::ros::NodeHandle &nh)
 {
 	web::WebViewerOptions web;
 	ReadStrict(nh, "web_viewer/enable", web.enable);
@@ -964,7 +966,7 @@ web::WebViewerOptions ReadWebViewerOptions(const ros::NodeHandle &nh)
 	return web;
 }
 
-bool ReadAllowWebActive(const ros::NodeHandle &nh)
+bool ReadAllowWebActive(const ::ros::NodeHandle &nh)
 {
 	bool allow = true;
 	ReadStrict(nh, "web_viewer/allow_active", allow);
@@ -973,7 +975,7 @@ bool ReadAllowWebActive(const ros::NodeHandle &nh)
 
 namespace {
 
-ServerParams ReadParams(const ros::NodeHandle &nh)
+ServerParams ReadParams(const ::ros::NodeHandle &nh)
 {
 	ServerParams p;
 	nh.param("eval_mode", p.eval_mode, p.eval_mode);
@@ -1010,12 +1012,12 @@ ServerParams ReadParams(const ros::NodeHandle &nh)
 
 } // namespace
 
-StudioServerOptions ReadStudioServerOptions(const ros::NodeHandle &nh, const std::string &admin_hash)
+StudioServerOptions ReadStudioServerOptions(const ::ros::NodeHandle &nh, const std::string &admin_hash)
 {
 	return ToServerOptions(ReadParams(nh), admin_hash);
 }
 
-int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const RosStudioEmbedding *embedding)
+int RunRosStudioServer(::ros::NodeHandle &nh, const std::string &admin_hash, const RosStudioEmbedding *embedding)
 {
 	const CoreLogToRos core_log;
 	const ServerParams params = ReadParams(nh);
@@ -1044,7 +1046,7 @@ int RunRosStudioServer(ros::NodeHandle &nh, const std::string &admin_hash, const
 
 #else // MJR_ROS_VERSION == ROS_2
 
-class ClockPublisher final : public middleware::ITimePublisher
+class ClockPublisher final : public mujoco_nexus::middleware::ITimePublisher
 {
 public:
 	// transient_local so consumers that connect while the simulation is paused still get the current time.
@@ -1367,4 +1369,4 @@ std::string WebViewerUrl(const std::string &bind_address, int port)
 	return "http://" + host + ":" + std::to_string(port) + "/";
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::ros::studio

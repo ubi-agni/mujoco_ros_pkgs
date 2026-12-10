@@ -177,13 +177,13 @@ endif()
 message(STATUS "configured visible GUI backend: ${_MUJOCO_VISIBLE_RENDER_BACKEND}")
 message(STATUS "configured offscreen RenderCore backend: ${_MUJOCO_RESOLVED_OFFSCREEN_BACKEND}")
 
-# The header keeps the mujoco_ros/ include prefix of the RenderCore headers.
-file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/mujoco_ros)
+# The header keeps the mujoco_nexus/ include prefix of the RenderCore headers.
+file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/mujoco_nexus)
 set(_render_backend_header_value ${_MUJOCO_VISIBLE_RENDER_BACKEND})
 set(_offscreen_render_backend_header_value ${_MUJOCO_RESOLVED_OFFSCREEN_BACKEND})
 configure_file(
   ${CMAKE_CURRENT_LIST_DIR}/header_templates/render_backend.hpp.in
-  ${GENERATED_HEADERS_DIR}/mujoco_ros/render_backend.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/render_backend.hpp
 )
 
 list(APPEND ${PROJECT_NAME}_INCLUDE_DIRS
@@ -192,6 +192,6 @@ list(APPEND ${PROJECT_NAME}_INCLUDE_DIRS
 
 # Install header file
 # catkin_lint: ignore_once external_file
-install(FILES ${GENERATED_HEADERS_DIR}/mujoco_ros/render_backend.hpp
+install(FILES ${GENERATED_HEADERS_DIR}/mujoco_nexus/render_backend.hpp
   DESTINATION ${GENERATED_HEADERS_INSTALL_DIR}
 )

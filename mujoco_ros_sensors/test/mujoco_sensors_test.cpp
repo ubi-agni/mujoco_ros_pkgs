@@ -36,9 +36,9 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
@@ -72,9 +72,10 @@
 #include <utility>
 #include <vector>
 
-using namespace mujoco_ros;
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
 
@@ -245,10 +246,10 @@ protected:
 		return step;
 	}
 
-	mujoco_ros::sensors::ISensorStream *NativeStream(const std::string &name)
+	mujoco_nexus::ros::sensors::ISensorStream *NativeStream(const std::string &name)
 	{
-		return const_cast<mujoco_ros::sensors::ISensorStream *>(
-		    static_cast<const mujoco_ros::sensors::ISensorStream *>(harness_.sensors().Native().Get(name)));
+		return const_cast<mujoco_nexus::ros::sensors::ISensorStream *>(
+		    static_cast<const mujoco_nexus::ros::sensors::ISensorStream *>(harness_.sensors().Native().Get(name)));
 	}
 
 	template <typename MessageT, typename CallbackT>

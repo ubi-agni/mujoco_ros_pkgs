@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/description_source_resolve.hpp>
+#include <mujoco_nexus/ros/studio/description_source_resolve.hpp>
 
 #include <ros/callback_queue.h>
 #include <ros/ros.h>
@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::ros::studio {
 
 namespace {
 
@@ -31,13 +31,13 @@ std::string ReadFile(const std::string &path)
 // spinner of the caller's.
 std::string ReadTopic(const std::string &topic)
 {
-	ros::CallbackQueue queue;
-	ros::NodeHandle nh;
+	::ros::CallbackQueue queue;
+	::ros::NodeHandle nh;
 	nh.setCallbackQueue(&queue);
 
 	std::string content;
 	bool received = false;
-	ros::Subscriber sub =
+	::ros::Subscriber sub =
 	    nh.subscribe<std_msgs::String>(topic, 1,
 	                                   boost::function<void(const std_msgs::String::ConstPtr &)>(
 	                                       [&content, &received](const std_msgs::String::ConstPtr &msg) {
@@ -47,14 +47,14 @@ std::string ReadTopic(const std::string &topic)
 		                                       }
 	                                       }));
 
-	const ros::WallTime deadline = ros::WallTime::now() + ros::WallDuration(5.0);
-	while (!received && ros::ok() && ros::WallTime::now() < deadline) {
-		queue.callAvailable(ros::WallDuration(0.05));
+	const ::ros::WallTime deadline = ::ros::WallTime::now() + ::ros::WallDuration(5.0);
+	while (!received && ::ros::ok() && ::ros::WallTime::now() < deadline) {
+		queue.callAvailable(::ros::WallDuration(0.05));
 	}
 	if (received) {
 		return content;
 	}
-	if (!ros::ok()) {
+	if (!::ros::ok()) {
 		throw std::runtime_error("Description source: interrupted while waiting for a message on topic '" + topic + "'");
 	}
 	throw std::runtime_error("Description source: timed out waiting for a message on topic '" + topic +
@@ -71,4 +71,4 @@ std::string ResolveDescriptionSourceToText(const DescriptionSource &source)
 	return ReadTopic(source.topic);
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::ros::studio

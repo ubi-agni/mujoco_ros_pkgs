@@ -5,8 +5,8 @@
 
 #include <imgui.h>
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/studio/web/model_store.hpp>
-#include <mujoco_ros/studio/web/web_frame.hpp>
+#include <mujoco_nexus/studio/web/model_store.hpp>
+#include <mujoco_nexus/studio/web/web_frame.hpp>
 #include <state_payload.h>
 #include <studio/launcher.h>
 #include <studio/ux/viewer_role.h>
@@ -73,16 +73,16 @@ namespace {
 
 using mujoco::studio::Bytes;
 using mujoco::studio::WebUiPort;
-using mujoco_ros::studio::web::ActiveViewState;
-using mujoco_ros::studio::web::BuildStatePayload;
-using mujoco_ros::studio::web::CaptureState;
-using mujoco_ros::studio::web::ClientCameraSync;
-using mujoco_ros::studio::web::Clock;
-using mujoco_ros::studio::web::ControllerView;
-using mujoco_ros::studio::web::ModelStore;
-using mujoco_ros::studio::web::PublishGate;
-using mujoco_ros::studio::web::WebStatePublisher;
-using mujoco_ros::studio::web::WebStateSlot;
+using mujoco_nexus::studio::web::ActiveViewState;
+using mujoco_nexus::studio::web::BuildStatePayload;
+using mujoco_nexus::studio::web::CaptureState;
+using mujoco_nexus::studio::web::ClientCameraSync;
+using mujoco_nexus::studio::web::Clock;
+using mujoco_nexus::studio::web::ControllerView;
+using mujoco_nexus::studio::web::ModelStore;
+using mujoco_nexus::studio::web::PublishGate;
+using mujoco_nexus::studio::web::WebStatePublisher;
+using mujoco_nexus::studio::web::WebStateSlot;
 using namespace std::chrono_literals;
 
 constexpr char kOneBody[] = R"(
@@ -626,7 +626,7 @@ TEST(WebFrame, PublisherStreamsTheControllersViewUntilItLeaves)
 }
 
 using mujoco::studio::ViewerUiContext;
-using mujoco_ros::studio::web::SnapshotActiveView;
+using mujoco_nexus::studio::web::SnapshotActiveView;
 
 ViewerUiContext MakeContext(ViewerUiContext::Host host)
 {

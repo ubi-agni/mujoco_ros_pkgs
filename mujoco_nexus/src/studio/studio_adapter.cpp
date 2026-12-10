@@ -1,6 +1,6 @@
-#include <mujoco_ros/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
 
-#include <mujoco_ros/studio/web/web_frame.hpp>
+#include <mujoco_nexus/studio/web/web_frame.hpp>
 #include <studio/ux/plugin.h>
 
 #include <atomic>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -455,4 +455,4 @@ void StudioAdapter::ControlInStep(const mjModel *model, mjData *data)
 	}
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

@@ -34,13 +34,13 @@
 
 /* Authors: David P. Leins*/
 
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 
 #include <utility>
 
-namespace mujoco_ros::plugin_utils {
+namespace mujoco_nexus::ros::plugin_utils {
 
 namespace {
 
@@ -158,8 +158,8 @@ void InitPluginLoader()
 	// destroying the old) must not replace/destroy the ClassLoader while plugins of another factory still use it.
 	if (plugin_loader_refcount_ == 0) {
 		// NOLINTBEGIN(clang-analyzer-optin.cplusplus.VirtualCall)
-		plugin_loader_ptr_ =
-		    std::make_unique<pluginlib::ClassLoader<mujoco_ros::MujocoPlugin>>("mujoco_ros", "mujoco_ros::MujocoPlugin");
+		plugin_loader_ptr_ = std::make_unique<pluginlib::ClassLoader<mujoco_nexus::ros::MujocoPlugin>>(
+		    "mujoco_ros", "mujoco_nexus::ros::MujocoPlugin");
 		// NOLINTEND(clang-analyzer-optin.cplusplus.VirtualCall)
 	}
 	++plugin_loader_refcount_;
@@ -175,4 +175,4 @@ void UnloadPluginloader()
 	}
 }
 
-} // namespace mujoco_ros::plugin_utils
+} // namespace mujoco_nexus::ros::plugin_utils

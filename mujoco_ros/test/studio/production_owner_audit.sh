@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The Studio App is the only production physics owner. The removed C++ MujocoEnv, its GLFW viewer, its camera
 # transport and its RosAPI must not come back: nothing a release install ships may define or declare them.
-# usage: production_owner_audit.sh <include/mujoco_ros source dir (installed as a whole)> <production binary>...
+# usage: production_owner_audit.sh <production header dir (installed as a whole)> <production binary>...
 set -u
 INCLUDE_DIR=$1
 shift 1
 
 OWNER_TYPES='MujocoEnv|Viewer|RosAPI|OffscreenCamera|CameraPublicationTransport|EnvControlBackend'
-# Owner types sit at any depth below mujoco_ros (rendering::OffscreenCamera, detail::EnvControlBackend).
-OWNER_SYMBOL="mujoco_ros::([A-Za-z_][A-Za-z0-9_]*::)*(${OWNER_TYPES})::"
+# Owner types sit at any depth below mujoco_nexus, including the ROS flavor (ros::rendering::OffscreenCamera,
+# detail::EnvControlBackend).
+OWNER_SYMBOL="mujoco_nexus::([A-Za-z_][A-Za-z0-9_]*::)*(${OWNER_TYPES})::"
 FAIL=0
 
 if [ ! -d "$INCLUDE_DIR" ]; then

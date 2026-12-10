@@ -219,7 +219,7 @@ function(_configure_case NAME)
 endfunction()
 
 function(_assert_header_macros CASE_NAME BINARY_DIR EXPECTED_VISIBLE EXPECTED_OFFSCREEN)
-  set(_header_path "${BINARY_DIR}/generated/mujoco_ros/render_backend.hpp")
+  set(_header_path "${BINARY_DIR}/generated/mujoco_nexus/render_backend.hpp")
   if(NOT EXISTS "${_header_path}")
     message(FATAL_ERROR
       "Case '${CASE_NAME}' did not generate render_backend.hpp at '${_header_path}'.")

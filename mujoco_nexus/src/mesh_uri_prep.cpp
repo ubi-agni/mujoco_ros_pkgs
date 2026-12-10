@@ -34,10 +34,10 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/mesh_uri_prep.hpp>
+#include <mujoco_nexus/mesh_uri_prep.hpp>
 
-#include <mujoco_ros/ascii_stl_convert.hpp>
-#include <mujoco_ros/glb_visual_prep.hpp>
+#include <mujoco_nexus/ascii_stl_convert.hpp>
+#include <mujoco_nexus/glb_visual_prep.hpp>
 #include <tinyxml2.h>
 
 #include <cctype>
@@ -53,7 +53,7 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #endif
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -432,4 +432,4 @@ MeshPrepResult PrepareUrdfMeshes(const std::string &urdf_text,
 	return result;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

@@ -12,9 +12,9 @@
 #include <stdexcept>
 #include <vector>
 
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
 
-namespace mujoco_ros::rendering::test_support {
+namespace mujoco_nexus::rendering::test_support {
 
 inline constexpr auto kWakeBound = std::chrono::seconds(2);
 
@@ -171,4 +171,4 @@ struct ModelAndData
 	mjData *data   = nullptr;
 };
 
-} // namespace mujoco_ros::rendering::test_support
+} // namespace mujoco_nexus::rendering::test_support

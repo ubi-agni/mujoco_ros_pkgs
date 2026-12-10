@@ -5,7 +5,7 @@
 
 #include "web_viewer_params.hpp"
 
-#include <mujoco_ros/studio/viewer_registry.hpp>
+#include <mujoco_nexus/studio/viewer_registry.hpp>
 
 #include <gtest/gtest.h>
 
@@ -26,7 +26,7 @@
 
 namespace {
 
-using mujoco_ros::studio::web::WebViewerOptions;
+using mujoco_nexus::studio::web::WebViewerOptions;
 using Value = std::variant<bool, int, double, std::string>;
 #if MJR_ROS_VERSION == ROS_1
 using WrongTypeError = std::runtime_error;
@@ -44,14 +44,14 @@ public:
 		char executable[] = "web_params_test";
 		char *argv[]      = { executable, nullptr };
 		int argc          = 1;
-		ros::init(argc, argv, executable, ros::init_options::NoSigintHandler);
+		::ros::init(argc, argv, executable, ::ros::init_options::NoSigintHandler);
 	}
-	static void TearDownTestSuite() { ros::shutdown(); }
-	void TearDown() override { ros::NodeHandle("~").deleteParam("web_viewer"); }
+	static void TearDownTestSuite() { ::ros::shutdown(); }
+	void TearDown() override { ::ros::NodeHandle("~").deleteParam("web_viewer"); }
 
-	static ros::NodeHandle Configure(std::initializer_list<Param> params)
+	static ::ros::NodeHandle Configure(std::initializer_list<Param> params)
 	{
-		ros::NodeHandle nh("~");
+		::ros::NodeHandle nh("~");
 		// Parameters outlive a call, so each read starts from a clean server.
 		nh.deleteParam("web_viewer");
 		for (const auto &[key, value] : params) {
@@ -61,15 +61,15 @@ public:
 	}
 	static WebViewerOptions Read(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadWebViewerOptions(Configure(params));
+		return mujoco_nexus::ros::studio::ReadWebViewerOptions(Configure(params));
 	}
 	static bool ReadAllowActive(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadAllowWebActive(Configure(params));
+		return mujoco_nexus::ros::studio::ReadAllowWebActive(Configure(params));
 	}
-	static mujoco_ros::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
+	static mujoco_nexus::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadStudioServerOptions(Configure(params), "");
+		return mujoco_nexus::ros::studio::ReadStudioServerOptions(Configure(params), "");
 	}
 #else
 	static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
@@ -86,15 +86,15 @@ public:
 	}
 	static WebViewerOptions Read(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadWebViewerOptions(*Configure(params));
+		return mujoco_nexus::ros::studio::ReadWebViewerOptions(*Configure(params));
 	}
 	static bool ReadAllowActive(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadAllowWebActive(*Configure(params));
+		return mujoco_nexus::ros::studio::ReadAllowWebActive(*Configure(params));
 	}
-	static mujoco_ros::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
+	static mujoco_nexus::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
 	{
-		return mujoco_ros::studio::ReadStudioServerOptions(*Configure(params), "");
+		return mujoco_nexus::ros::studio::ReadStudioServerOptions(*Configure(params), "");
 	}
 #endif
 };
@@ -171,14 +171,14 @@ TEST_F(WebParams, PortOutOfRangeThrows)
 // The opt-out key feeds ViewerRegistry: a Web viewer holds Active unless the key is false.
 TEST_F(WebParams, AllowWebActiveDefaultsOn)
 {
-	using namespace mujoco_ros::studio;
+	using namespace mujoco_nexus::studio;
 	ViewerRegistry registry(ReadAllowActive({}));
 	EXPECT_EQ(registry.Register(1, ViewerKind::Web), ViewerRole::Active);
 }
 
 TEST_F(WebParams, AllowWebActiveOptOutKeepsWebPassive)
 {
-	using namespace mujoco_ros::studio;
+	using namespace mujoco_nexus::studio;
 	ViewerRegistry registry(ReadAllowActive({ { "allow_active", false } }));
 	EXPECT_EQ(registry.Register(1, ViewerKind::Web), ViewerRole::Passive);
 	EXPECT_FALSE(registry.TryTakeControl(1));
@@ -197,8 +197,8 @@ TEST_F(WebParams, ServerOptionsOptOutKeepsWebPassive)
 	EXPECT_FALSE(options.allow_web_active);
 	ASSERT_TRUE(options.web_viewer.has_value());
 	EXPECT_TRUE(options.web_viewer->enable);
-	mujoco_ros::studio::ViewerRegistry registry(options.allow_web_active);
-	EXPECT_EQ(registry.Register(1, mujoco_ros::studio::ViewerKind::Web), mujoco_ros::studio::ViewerRole::Passive);
+	mujoco_nexus::studio::ViewerRegistry registry(options.allow_web_active);
+	EXPECT_EQ(registry.Register(1, mujoco_nexus::studio::ViewerKind::Web), mujoco_nexus::studio::ViewerRole::Passive);
 }
 
 TEST_F(WebParams, AllowWebActiveWrongTypeThrows)
@@ -215,18 +215,18 @@ std::string LocalHostname()
 
 TEST(WebViewerUrl, UrlUsesLoopbackAsGiven)
 {
-	EXPECT_EQ(mujoco_ros::studio::WebViewerUrl("127.0.0.1", 8080), "http://127.0.0.1:8080/");
-	EXPECT_EQ(mujoco_ros::studio::WebViewerUrl("192.0.2.7", 4321), "http://192.0.2.7:4321/");
+	EXPECT_EQ(mujoco_nexus::ros::studio::WebViewerUrl("127.0.0.1", 8080), "http://127.0.0.1:8080/");
+	EXPECT_EQ(mujoco_nexus::ros::studio::WebViewerUrl("192.0.2.7", 4321), "http://192.0.2.7:4321/");
 }
 
 TEST(WebViewerUrl, UrlBracketsIpv6)
 {
-	EXPECT_EQ(mujoco_ros::studio::WebViewerUrl("::1", 8080), "http://[::1]:8080/");
+	EXPECT_EQ(mujoco_nexus::ros::studio::WebViewerUrl("::1", 8080), "http://[::1]:8080/");
 }
 
 TEST(WebViewerUrl, UrlReplacesWildcardWithHostname)
 {
 	const std::string host = LocalHostname();
-	EXPECT_EQ(mujoco_ros::studio::WebViewerUrl("0.0.0.0", 8080), "http://" + host + ":8080/");
-	EXPECT_EQ(mujoco_ros::studio::WebViewerUrl("::", 9000), "http://" + host + ":9000/");
+	EXPECT_EQ(mujoco_nexus::ros::studio::WebViewerUrl("0.0.0.0", 8080), "http://" + host + ":8080/");
+	EXPECT_EQ(mujoco_nexus::ros::studio::WebViewerUrl("::", 9000), "http://" + host + ":9000/");
 }

@@ -1,13 +1,13 @@
-#include <mujoco_ros/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
 #include <stdexcept>
 
-#include <mujoco_ros/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 namespace {
 
@@ -325,4 +325,4 @@ void OffscreenHost::TurnLoop()
 	}
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

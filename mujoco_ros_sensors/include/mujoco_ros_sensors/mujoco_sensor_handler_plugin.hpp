@@ -7,24 +7,24 @@
 
 #pragma once
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
 
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 #include <mujoco_ros_msgs/RegisterSensorNoiseModels.h>
 #else
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
-#include <mujoco_ros/ros_two/parameter_helpers.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/parameter_helpers.hpp>
 #include <mujoco_ros_msgs/msg/scalar_stamped.hpp>
 #include <mujoco_ros_msgs/srv/register_sensor_noise_models.hpp>
 #endif
 
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 #include <mujoco_ros_sensors/compound_sensors.hpp>
 
 #include <any>
@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 struct SensorConfig
 {
@@ -46,8 +46,8 @@ public:
 	void SetFrameId(const std::string &frame_id) { this->frame_id = frame_id; }
 
 #if MJR_ROS_VERSION == ROS_1
-	void RegisterPub(const ros::Publisher &pub) { value_pub = pub; }
-	void RegisterGTPub(const ros::Publisher &pub) { gt_pub = pub; }
+	void RegisterPub(const ::ros::Publisher &pub) { value_pub = pub; }
+	void RegisterGTPub(const ::ros::Publisher &pub) { gt_pub = pub; }
 #else
 	template <typename MessageT, typename AllocatorT>
 	void RegisterPub(const std::shared_ptr<rclcpp::Publisher<MessageT, AllocatorT>> &pub)
@@ -64,8 +64,8 @@ public:
 	std::string frame_id;
 
 #if MJR_ROS_VERSION == ROS_1
-	ros::Publisher gt_pub;
-	ros::Publisher value_pub;
+	::ros::Publisher gt_pub;
+	::ros::Publisher value_pub;
 #else
 	std::any gt_pub;
 	std::any value_pub;
@@ -93,7 +93,7 @@ struct NoiseSource
 	std::normal_distribution<double> dist{ 0.0, 1.0 };
 };
 
-class MujocoRosSensorsPlugin : public mujoco_ros::MujocoPlugin, public mujoco_ros::ISensorStreamProvider
+class MujocoRosSensorsPlugin : public mujoco_nexus::ros::MujocoPlugin, public mujoco_nexus::ros::ISensorStreamProvider
 {
 public:
 	MujocoRosSensorsPlugin();
@@ -116,8 +116,11 @@ public:
 		return compound != compound_configs_.end() ? compound->second.get() : nullptr;
 	}
 
-	mujoco_ros::SensorProviderKind kind() const override { return mujoco_ros::SensorProviderKind::kNative; }
-	mujoco_ros::SensorStreamBase *Find(const std::string &name) const override;
+	mujoco_nexus::ros::SensorProviderKind kind() const override
+	{
+		return mujoco_nexus::ros::SensorProviderKind::kNative;
+	}
+	mujoco_nexus::ros::SensorStreamBase *Find(const std::string &name) const override;
 	std::vector<std::string> PublicNames() const override;
 
 	/**
@@ -133,21 +136,21 @@ public:
 	void PinSensorToStep(const std::string &name);
 
 #if MJR_ROS_VERSION == ROS_2
-	mujoco_ros::CallbackReturn on_configure(const rclcpp_lifecycle::State & /*previous_state*/) override
+	mujoco_nexus::ros::CallbackReturn on_configure(const rclcpp_lifecycle::State & /*previous_state*/) override
 	{
 		declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(), "test_name",
 		                                  rclcpp::ParameterValue("parallel_node_name"));
-		return mujoco_ros::CallbackReturn::SUCCESS;
+		return mujoco_nexus::ros::CallbackReturn::SUCCESS;
 	}
 #endif
 
 protected:
 #if MJR_ROS_VERSION == ROS_1
-	ros::NodeHandle sensors_nh_;
+	::ros::NodeHandle sensors_nh_;
 	void InitSensors(const mjModel *model, mjData *data);
 	/// Creates the config for a gap-closing sensor type whose frame_id is already resolved.
 	void InitGapSensor(const std::string &sensor_name, const std::string &frame_id);
-	ros::ServiceServer register_noise_model_server_;
+	::ros::ServiceServer register_noise_model_server_;
 	bool RegisterNoiseModelsCB(mujoco_ros_msgs::RegisterSensorNoiseModels::Request &req,
 	                           mujoco_ros_msgs::RegisterSensorNoiseModels::Response &rep);
 #else
@@ -188,4 +191,4 @@ protected:
 
 inline const char *SENSOR_STRING[49] = {};
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

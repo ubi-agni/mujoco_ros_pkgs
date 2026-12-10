@@ -1,10 +1,10 @@
-#include <mujoco_ros/studio/viewer_registry.hpp>
+#include <mujoco_nexus/studio/viewer_registry.hpp>
 
 #include <algorithm>
 #include <stdexcept>
 #include <string>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 ViewerRole ViewerRegistry::Register(ViewerConnectionId id, ViewerKind kind)
 {
@@ -118,4 +118,4 @@ ActiveOperation ViewerRegistry::TryAcquireActiveOperation(ViewerConnectionId id)
 	return ActiveOperation(active_ == id);
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

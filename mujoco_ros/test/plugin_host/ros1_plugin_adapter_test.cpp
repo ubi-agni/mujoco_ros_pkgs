@@ -40,16 +40,16 @@
 #include <ros/ros.h>
 #include <XmlRpcValue.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
-#include <mujoco_ros/ros_one/server_context.hpp>
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/server_context.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 
 #include "middleware_fakes.hpp"
 
 namespace {
 
-class LifetimeTestPlugin final : public mujoco_ros::MujocoPlugin
+class LifetimeTestPlugin final : public mujoco_nexus::ros::MujocoPlugin
 {
 public:
 	bool Load(const mjModel *, mjData *) override
@@ -60,15 +60,15 @@ public:
 	void Reset() override {}
 };
 
-class PairTestPlugin final : public mujoco_ros::MujocoPlugin, public mujoco_ros::IGeomPairConsumer
+class PairTestPlugin final : public mujoco_nexus::ros::MujocoPlugin, public mujoco_nexus::IGeomPairConsumer
 {
 public:
 	bool Load(const mjModel *, mjData *) override { return true; }
 	void Reset() override {}
 	bool CanSuppress() const noexcept override { return false; }
-	mujoco_ros::PairDisposition OnGeomPair(const mjModel *, mjData *, int, int, mjtNum) override
+	mujoco_nexus::PairDisposition OnGeomPair(const mjModel *, mjData *, int, int, mjtNum) override
 	{
-		return mujoco_ros::PairDisposition::Native;
+		return mujoco_nexus::PairDisposition::Native;
 	}
 };
 
@@ -80,13 +80,13 @@ public:
 		int argc          = 1;
 		char executable[] = "ros1_plugin_adapter_test";
 		char *argv[]      = { executable, nullptr };
-		ros::init(argc, argv, executable, ros::init_options::NoSigintHandler);
+		::ros::init(argc, argv, executable, ::ros::init_options::NoSigintHandler);
 	}
 
 	void TearDown() override
 	{
-		if (ros::isStarted()) {
-			ros::shutdown();
+		if (::ros::isStarted()) {
+			::ros::shutdown();
 		}
 	}
 };
@@ -103,14 +103,14 @@ TEST(RosPluginAdapter, TypeRemainsStableAcrossPluginLoad)
 
 	XmlRpc::XmlRpcValue config;
 	config["type"] = kConfiguredType;
-	mujoco_ros::middleware::test_support::FakeControlBackend backend;
-	mujoco_ros::middleware::MiddlewareCore core(backend);
-	mujoco_ros::SensorHub sensors;
-	ros::NodeHandle node_handle("~");
-	mujoco_ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
+	mujoco_nexus::middleware::test_support::FakeControlBackend backend;
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::ros::SensorHub sensors;
+	::ros::NodeHandle node_handle("~");
+	mujoco_nexus::ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
 	auto plugin = std::make_unique<LifetimeTestPlugin>();
 	plugin->Init(config, "~", context);
-	mujoco_ros::plugin_utils::RosPluginAdapter adapter(std::move(plugin));
+	mujoco_nexus::ros::plugin_utils::RosPluginAdapter adapter(std::move(plugin));
 
 	std::string error;
 	ASSERT_TRUE(adapter.Load(nullptr, nullptr, error));
@@ -125,19 +125,19 @@ TEST(RosPluginAdapter, DiscoversOptionalGeomPairConsumer)
 {
 	XmlRpc::XmlRpcValue config;
 	config["type"] = "mujoco_ros/PairTestPlugin";
-	mujoco_ros::middleware::test_support::FakeControlBackend backend;
-	mujoco_ros::middleware::MiddlewareCore core(backend);
-	mujoco_ros::SensorHub sensors;
-	ros::NodeHandle node_handle("~");
-	mujoco_ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
+	mujoco_nexus::middleware::test_support::FakeControlBackend backend;
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::ros::SensorHub sensors;
+	::ros::NodeHandle node_handle("~");
+	mujoco_nexus::ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
 	auto plugin = std::make_unique<PairTestPlugin>();
 	plugin->Init(config, "~", context);
-	auto *consumer = static_cast<mujoco_ros::IGeomPairConsumer *>(plugin.get());
-	mujoco_ros::plugin_utils::RosPluginAdapter adapter(std::move(plugin));
+	auto *consumer = static_cast<mujoco_nexus::IGeomPairConsumer *>(plugin.get());
+	mujoco_nexus::ros::plugin_utils::RosPluginAdapter adapter(std::move(plugin));
 
 	std::string error;
 	ASSERT_TRUE(adapter.Load(nullptr, nullptr, error)) << error;
 	ASSERT_EQ(adapter.GeomPairConsumer(), consumer);
 	EXPECT_FALSE(consumer->CanSuppress());
-	EXPECT_EQ(consumer->OnGeomPair(nullptr, nullptr, 0, 1, 0), mujoco_ros::PairDisposition::Native);
+	EXPECT_EQ(consumer->OnGeomPair(nullptr, nullptr, 0, 1, 0), mujoco_nexus::PairDisposition::Native);
 }

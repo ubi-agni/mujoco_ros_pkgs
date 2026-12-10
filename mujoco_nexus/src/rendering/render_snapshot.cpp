@@ -1,9 +1,9 @@
-#include <mujoco_ros/rendering/render_snapshot.hpp>
+#include <mujoco_nexus/rendering/render_snapshot.hpp>
 
 #include <stdexcept>
 #include <utility>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 namespace {
 std::atomic<std::size_t> make_data_operations_counter{ 0 };
@@ -168,4 +168,4 @@ void SnapshotPool::ThrowAfterDataAllocationForTest()
 }
 #endif
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

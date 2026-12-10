@@ -5,11 +5,11 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -71,7 +71,7 @@ constexpr char kLoadedModel[] = R"(<mujoco model="loaded">
 // Parses as XML but names a geom type MuJoCo does not know.
 constexpr char kBrokenModel[] = R"(<mujoco><worldbody><geom type="no_such_type" size="1"/></worldbody></mujoco>)";
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -80,14 +80,14 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-struct NoPlugins final : mujoco_ros::IPluginAdapterFactory
+struct NoPlugins final : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override { return {}; }
 };
 
 class StudioStringLoad : public ::testing::Test
@@ -105,7 +105,7 @@ protected:
 
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(plugins_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -187,10 +187,10 @@ protected:
 	NoConfig no_config_;
 	NullClock clock_;
 	NoPlugins plugins_;
-	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 
@@ -289,7 +289,7 @@ TEST_F(StudioStringLoad, PathLoadOfCompiledMjbFileSucceeds)
 	const std::string xml_path = (dir_ / "compiled.xml").string();
 	const std::string mjb_path = (dir_ / "compiled.mjb").string();
 	WriteFile(xml_path, kLoadedModel);
-	char error[1000] = "";
+	char error[1000]  = "";
 	mjModel *compiled = mj_loadXML(xml_path.c_str(), nullptr, error, sizeof(error));
 	ASSERT_NE(compiled, nullptr) << error;
 	mj_saveModel(compiled, mjb_path.c_str(), nullptr, 0);

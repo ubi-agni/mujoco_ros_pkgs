@@ -10,13 +10,13 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/studio/web/asset_probe.hpp>
+#include <mujoco_nexus/studio/web/asset_probe.hpp>
 
 namespace {
 
 namespace fs = std::filesystem;
-using mujoco_ros::studio::web::ParseAssetsToPrefetch;
-using mujoco_ros::studio::web::ResolveClientAssets;
+using mujoco_nexus::studio::web::ParseAssetsToPrefetch;
+using mujoco_nexus::studio::web::ResolveClientAssets;
 
 constexpr char kHint[] = "pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1";
 

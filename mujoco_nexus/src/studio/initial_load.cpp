@@ -1,13 +1,13 @@
-#include <mujoco_ros/studio/initial_load.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
 
-#include <mujoco_ros/studio/description_prepare.hpp>
+#include <mujoco_nexus/studio/description_prepare.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -52,4 +52,4 @@ InitialLoad ResolveInitialLoad(const std::string &modelfile, const std::optional
 	return ConvertResolvedDescription(modelfile, texts, *bundle);
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/web/web_frame.hpp>
+#include <mujoco_nexus/studio/web/web_frame.hpp>
 
 #include <state_payload.h>
 #include <studio/ux/interaction.h>
@@ -17,7 +17,7 @@
 #include <thread>
 #include <utility>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 namespace {
 
@@ -397,4 +397,4 @@ void WebStatePublisher::Stop()
 	core.worker.join();
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

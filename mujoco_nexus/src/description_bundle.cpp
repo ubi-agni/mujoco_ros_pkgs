@@ -34,11 +34,11 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/description_bundle.hpp>
+#include <mujoco_nexus/description_bundle.hpp>
 
 #include <stdexcept>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 BaseMode ParseBaseMode(const std::string &value)
 {
@@ -123,4 +123,4 @@ DescriptionBundle ParseDescriptionBundleFromMap(const std::map<std::string, std:
 	return bundle;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

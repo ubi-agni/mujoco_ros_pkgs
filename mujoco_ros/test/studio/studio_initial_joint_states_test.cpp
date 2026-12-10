@@ -5,11 +5,11 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -48,7 +48,7 @@ namespace fs = std::filesystem;
 using mujoco::studio::App;
 using mujoco::studio::AppTestPeer;
 using mujoco::studio::ViewerRoleStatus;
-using mujoco_ros::EqConstraintEdit;
+using mujoco_nexus::EqConstraintEdit;
 
 // "slide" and "hinge" take one value, "ball" four (quaternion) or three (velocity), "box_free" seven or six.
 constexpr char kModelXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
@@ -62,7 +62,7 @@ constexpr char kModelXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
   <geom type="capsule" size="0.05 0.2" mass="1"/></body>
 </worldbody></mujoco>)";
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -71,14 +71,14 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-struct NoPlugins : mujoco_ros::IPluginAdapterFactory
+struct NoPlugins : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override { return {}; }
 };
 
 class StudioInitialJointStates : public ::testing::Test
@@ -95,7 +95,7 @@ protected:
 
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(factory_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -141,7 +141,7 @@ protected:
 		return pending.get();
 	}
 
-	void Load(const mujoco_ros::InitialJointStates &states)
+	void Load(const mujoco_nexus::InitialJointStates &states)
 	{
 		Run([&] { core_.LoadInitialJointStates(states); });
 	}
@@ -156,10 +156,10 @@ protected:
 	NoConfig no_config_;
 	NullClock clock_;
 	NoPlugins factory_;
-	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 
@@ -169,7 +169,7 @@ TEST_F(StudioInitialJointStates, LoadInitialJointStatesAppliesParamMaps)
 	data()->qfrc_applied[DofAdr("hinge")] = 4.0;
 	data()->qfrc_applied[DofAdr("slide")] = 5.0;
 
-	mujoco_ros::InitialJointStates states;
+	mujoco_nexus::InitialJointStates states;
 	states.positions["hinge"]     = { 0.25 };
 	states.positions["slide"]     = { -0.4 };
 	states.positions["ball"]      = { 0.0, 1.0, 0.0, 0.0 };
@@ -206,21 +206,21 @@ TEST_F(StudioInitialJointStates, InvalidRequestChangesNothing)
 	const std::vector<double> qpos(data()->qpos, data()->qpos + model()->nq);
 	const std::vector<double> qvel(data()->qvel, data()->qvel + model()->nv);
 
-	mujoco_ros::InitialJointStates unknown;
+	mujoco_nexus::InitialJointStates unknown;
 	unknown.positions["hinge"]   = { 0.5 };
 	unknown.positions["nothing"] = { 0.5 };
 	EXPECT_THROW(Load(unknown), std::invalid_argument);
 
-	mujoco_ros::InitialJointStates wrong_count;
+	mujoco_nexus::InitialJointStates wrong_count;
 	wrong_count.positions["hinge"] = { 0.5 };
 	wrong_count.velocities["ball"] = { 0.1, 0.2 };
 	EXPECT_THROW(Load(wrong_count), std::invalid_argument);
 
-	mujoco_ros::InitialJointStates not_finite;
+	mujoco_nexus::InitialJointStates not_finite;
 	not_finite.positions["hinge"] = { std::nan("") };
 	EXPECT_THROW(Load(not_finite), std::invalid_argument);
 
-	mujoco_ros::InitialJointStates unknown_velocity;
+	mujoco_nexus::InitialJointStates unknown_velocity;
 	unknown_velocity.velocities["nothing"] = { 1.0 };
 	EXPECT_THROW(Load(unknown_velocity), std::invalid_argument);
 

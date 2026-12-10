@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/web/model_store.hpp>
+#include <mujoco_nexus/studio/web/model_store.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -9,7 +9,7 @@
 
 #include <zlib.h>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 namespace {
 
@@ -191,4 +191,4 @@ HttpReply ModelStore::Handle(std::string_view query) const
 	return reply;
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

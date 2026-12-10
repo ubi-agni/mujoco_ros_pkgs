@@ -38,7 +38,7 @@
 
 #include <pybind11/pybind11.h>
 
-namespace mujoco_ros::python {
+namespace mujoco_nexus::ros::python {
 
 namespace py = pybind11;
 
@@ -46,4 +46,4 @@ void InitStudioHost(py::module_ &module);
 void InitEnvStructs(py::module_ &module);
 void InitPlugins(py::module_ &module);
 
-} // namespace mujoco_ros::python
+} // namespace mujoco_nexus::ros::python

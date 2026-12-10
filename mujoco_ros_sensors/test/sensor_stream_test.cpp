@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 #if MJR_ROS_VERSION == ROS_2
 #include <mujoco_ros_msgs/msg/scalar_stamped.hpp>
 #endif
@@ -20,7 +20,7 @@
 #include <mujoco_ros_sensors/native_sensor_streams.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
 
-using namespace mujoco_ros::sensors;
+using namespace mujoco_nexus::ros::sensors;
 
 namespace {
 
@@ -40,12 +40,15 @@ public:
 	bool ObservesOnly() const override { return false; }
 };
 
-class StreamProvider : public mujoco_ros::ISensorStreamProvider
+class StreamProvider : public mujoco_nexus::ros::ISensorStreamProvider
 {
 public:
 	explicit StreamProvider(ISensorStream &stream) : stream_(stream) {}
-	mujoco_ros::SensorProviderKind kind() const override { return mujoco_ros::SensorProviderKind::kNative; }
-	mujoco_ros::SensorStreamBase *Find(const std::string &name) const override
+	mujoco_nexus::ros::SensorProviderKind kind() const override
+	{
+		return mujoco_nexus::ros::SensorProviderKind::kNative;
+	}
+	mujoco_nexus::ros::SensorStreamBase *Find(const std::string &name) const override
 	{
 		return (stream_.is_public() && stream_.name() == name) ? &stream_ : nullptr;
 	}
@@ -93,7 +96,7 @@ TEST(SensorHubTest, HubReturnsStreamFromProviderAndHidesNonPublic)
 	StreamProvider visible_provider(visible);
 	StreamProvider hidden_provider(hidden);
 
-	mujoco_ros::SensorHub hub;
+	mujoco_nexus::ros::SensorHub hub;
 	hub.RegisterProvider(visible_provider);
 	hub.RegisterProvider(hidden_provider);
 

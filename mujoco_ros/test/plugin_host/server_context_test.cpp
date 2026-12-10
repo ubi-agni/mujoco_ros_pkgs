@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/offscreen_camera_publisher.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/offscreen_host.hpp>
-#include <mujoco_ros/sensor_hub.hpp>
-#include <mujoco_ros/server_context.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/offscreen_camera_publisher.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/server_context.hpp>
 
 #include "middleware_fakes.hpp"
 #include "offscreen_probe_backend.hpp"
@@ -23,11 +23,11 @@
 #include <utility>
 #include <vector>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace {
 
 using middleware::MiddlewareCore;
-using middleware::test_support::FakeControlBackend;
+using mujoco_nexus::middleware::test_support::FakeControlBackend;
 using rendering::OffscreenHost;
 using rendering::PlaneKind;
 using rendering::PlaneMask;
@@ -736,7 +736,8 @@ TEST(ServerContext, PluginClaimsDofParamInLoadAndBatchOnItIsRejected)
 
 	PluginLoadReport report;
 	{
-		middleware::ScopedDofWriteWindow window(core, *model, ModelGeneration(1), middleware::DofWriteWindowKind::kLoad);
+		mujoco_nexus::middleware::ScopedDofWriteWindow window(core, *model, ModelGeneration(1),
+		                                                      mujoco_nexus::middleware::DofWriteWindowKind::kLoad);
 		report = core.RebindPlugins(model, data, ModelGeneration(1));
 	}
 	EXPECT_TRUE(report.failures.empty());
@@ -802,4 +803,4 @@ TEST(ServerContext, ModelEditBatchSubmitPendingThenCompleted)
 }
 
 } // namespace
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

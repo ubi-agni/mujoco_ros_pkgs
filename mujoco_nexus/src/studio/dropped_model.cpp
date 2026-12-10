@@ -1,6 +1,6 @@
-#include <mujoco_ros/studio/dropped_model.hpp>
+#include <mujoco_nexus/studio/dropped_model.hpp>
 
-#include <mujoco_ros/studio/description_prepare.hpp>
+#include <mujoco_nexus/studio/description_prepare.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -74,4 +74,4 @@ DroppedModelLoad PrepareDroppedModel(const std::string &model_file, const Descri
 	return { load.model_file, load.temp_file };
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

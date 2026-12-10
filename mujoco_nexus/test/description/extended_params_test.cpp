@@ -38,9 +38,9 @@
 
 #include <filesystem>
 #include <fstream>
-#include <mujoco_ros/extended_params.hpp>
+#include <mujoco_nexus/extended_params.hpp>
 
-namespace mju = mujoco_ros;
+namespace mju = mujoco_nexus;
 
 namespace {
 

@@ -1,11 +1,11 @@
-#include <mujoco_ros/studio/attach_detach_service.hpp>
+#include <mujoco_nexus/studio/attach_detach_service.hpp>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #include <exception>
 #include <utility>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 // Core and the host report every refusal (bad admin hash, unknown parent, compile failure) as a std::exception.
 // Anything else is not a refusal and is left to propagate.
@@ -102,4 +102,4 @@ bool AttachDetachGate::Close(std::chrono::milliseconds timeout)
 	return drained_.wait_for(lock, timeout, [this] { return in_flight_ == 0; });
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

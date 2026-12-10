@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/render_backend.hpp>
+#include <mujoco_nexus/render_backend.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,11 +18,11 @@
 #include <thread>
 #include <vector>
 
-#include <mujoco_ros/rendering/render_core.hpp>
-#include <mujoco_ros/rendering/frame_capacity.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/rendering/render_core.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 namespace {
 
 RenderStatus PreserveFrameStatus(const FrameStatus &status)
@@ -2146,4 +2146,4 @@ TEST(RenderCore, InvalidCameraReconfigureDoesNotMutateGeneration)
 	core.Shutdown();
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

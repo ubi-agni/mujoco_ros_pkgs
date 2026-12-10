@@ -178,10 +178,10 @@ if (ROS_VERSION EQUAL "1")
   endif()
 
   set(GENERATED_HEADERS_DIR "${CATKIN_DEVEL_PREFIX}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_PACKAGE_INCLUDE_DESTINATION}")
+  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus/ros")
 else()
   set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "include/${PROJECT_NAME}")
+  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_nexus/ros")
 endif()
 
 # Provides mujoco::studio for the Studio test suites; mujoco_nexus stages the library.
@@ -240,10 +240,10 @@ if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
 endif()
 
 ### Generate configured headers
-file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/${PROJECT_NAME})
+file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros)
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/header_templates/ros_version.hpp.in
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
 )
 
 find_package(Git QUIET)
@@ -291,7 +291,7 @@ if(Git_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
 endif()
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/header_templates/version.hpp.in
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
 )
 
 if(BUILD_PYTHON_BINDINGS)
@@ -303,14 +303,14 @@ endif()
 #############
 
 install(FILES
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
   DESTINATION ${GENERATED_HEADERS_INSTALL_DIR}
 )
 
 if (ROS_VERSION EQUAL "1")
-  install(DIRECTORY include/${PROJECT_NAME}/
-    DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+  install(DIRECTORY include/mujoco_nexus/
+    DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus
   )
 
   install(TARGETS ${PROJECT_NAME}
@@ -415,15 +415,15 @@ else()
     ament_export_dependencies(py_binding_tools pybind11_vendor)
   endif()
 
-  install(DIRECTORY include/${PROJECT_NAME}
+  install(DIRECTORY include/mujoco_nexus
     DESTINATION include
   )
 
   # Explicitly copy the generated header files
   install(FILES
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
-    DESTINATION include/${PROJECT_NAME}
+    ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
+    ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
+    DESTINATION include/mujoco_nexus/ros
   )
 
   install(DIRECTORY launch/ros2/launch config assets examples desktop

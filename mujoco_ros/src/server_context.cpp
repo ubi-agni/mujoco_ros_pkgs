@@ -1,11 +1,11 @@
-#include <mujoco_ros/server_context.hpp>
+#include <mujoco_nexus/ros/server_context.hpp>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #include <algorithm>
 #include <stdexcept>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 
 OffscreenCameraHandle::OffscreenCameraHandle(rendering::OffscreenHost &host, std::string camera_name,
                                              std::chrono::nanoseconds cadence, rendering::PlaneMask planes)
@@ -127,4 +127,4 @@ void ServerContext::register_static_tf(const StaticTransform &transform)
 	PublishStaticTransforms(static_tfs_, transform);
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

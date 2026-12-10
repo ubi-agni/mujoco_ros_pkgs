@@ -34,7 +34,7 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/description_converter.hpp>
+#include <mujoco_nexus/description_converter.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -52,8 +52,8 @@
 #include <map>
 #include <stdexcept>
 
-#include <mujoco_ros/extended_params.hpp>
-#include <mujoco_ros/mesh_uri_prep.hpp>
+#include <mujoco_nexus/extended_params.hpp>
+#include <mujoco_nexus/mesh_uri_prep.hpp>
 #include <tinyxml2.h>
 #include "core_logging.hpp"
 #include <unistd.h>
@@ -63,7 +63,7 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #endif
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -1755,4 +1755,4 @@ std::pair<mjModel *, mjData *> load_model_from_description(const std::string &ur
 	return { reloaded, data };
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

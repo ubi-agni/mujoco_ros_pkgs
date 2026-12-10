@@ -1,13 +1,13 @@
-#include <mujoco_ros/offscreen_camera_publisher.hpp>
+#include <mujoco_nexus/ros/offscreen_camera_publisher.hpp>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 
 #include <exception>
 #include <optional>
 #include <stdexcept>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 
 namespace {
 
@@ -168,4 +168,4 @@ void OffscreenCameraPublisher::Refresh(Published &published, std::size_t index)
 	}
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

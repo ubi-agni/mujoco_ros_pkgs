@@ -10,12 +10,12 @@
 #include <gtest/gtest.h>
 #include <zlib.h>
 
-#include <mujoco_ros/studio/web/model_store.hpp>
+#include <mujoco_nexus/studio/web/model_store.hpp>
 
 namespace {
 
-using mujoco_ros::studio::web::HttpReply;
-using mujoco_ros::studio::web::ModelStore;
+using mujoco_nexus::studio::web::HttpReply;
+using mujoco_nexus::studio::web::ModelStore;
 
 std::vector<std::byte> Bundle(std::size_t size, unsigned seed)
 {

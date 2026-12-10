@@ -40,11 +40,11 @@
 #include "pymujoco_ros.hpp"
 #include "live_views.hpp"
 
-#include <mujoco_ros/description_converter.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/runtime_options.hpp>
-#include <mujoco_ros/sensor_hub.hpp>
-#include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/description_converter.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/runtime_options.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
 
 #include <pybind11/stl.h>
 
@@ -74,7 +74,7 @@
 #include <rclcpp/rclcpp.hpp>
 #endif
 
-namespace mujoco_ros::python {
+namespace mujoco_nexus::ros::python {
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -127,37 +127,37 @@ private:
 #if MJR_ROS_VERSION == ROS_1
 void EnsureRosInitialized()
 {
-	if (!ros::isInitialized()) {
-		ros::M_string remappings;
+	if (!::ros::isInitialized()) {
+		::ros::M_string remappings;
 		// The server reads its parameters from its private namespace, /mujoco_server.
-		ros::init(remappings, kNodeName, ros::init_options::NoSigintHandler);
+		::ros::init(remappings, kNodeName, ::ros::init_options::NoSigintHandler);
 	}
 }
 
-ros::console::levels::Level ParseRosOneLogLevel(const std::string &level)
+::ros::console::levels::Level ParseRosOneLogLevel(const std::string &level)
 {
 	if (level == "debug")
-		return ros::console::levels::Debug;
+		return ::ros::console::levels::Debug;
 	if (level == "info")
-		return ros::console::levels::Info;
+		return ::ros::console::levels::Info;
 	if (level == "warn" || level == "warning")
-		return ros::console::levels::Warn;
+		return ::ros::console::levels::Warn;
 	if (level == "error")
-		return ros::console::levels::Error;
+		return ::ros::console::levels::Error;
 	if (level == "fatal")
-		return ros::console::levels::Fatal;
+		return ::ros::console::levels::Fatal;
 	throw std::invalid_argument("Unknown log level '" + level + "' (expected one of debug, info, warn, error, fatal)");
 }
 
-// roscpp has no argv-based --log-level, so loggers are reconfigured in place after ros::init().
+// roscpp has no argv-based --log-level, so loggers are reconfigured in place after ::ros::init().
 void SetRosOneLoggerLevel(const std::string &logger_name, const std::string &level)
 {
 	EnsureRosInitialized();
 	const std::string resolved_name = logger_name.empty() ? ROSCONSOLE_DEFAULT_NAME : logger_name;
-	if (!ros::console::set_logger_level(resolved_name, ParseRosOneLogLevel(level))) {
+	if (!::ros::console::set_logger_level(resolved_name, ParseRosOneLogLevel(level))) {
 		throw std::runtime_error("Failed to set log level for logger '" + resolved_name + "'");
 	}
-	ros::console::notifyLoggerLevelsChanged();
+	::ros::console::notifyLoggerLevelsChanged();
 }
 #else
 std::vector<std::string> GetPythonArgv()
@@ -197,8 +197,8 @@ struct HostState
 
 	// Exclusive while the Studio thread invalidates the handle, shared around every call through it.
 	std::shared_mutex lease_mutex;
-	studio::StudioServerHandle *handle = nullptr;
-	SensorHub *sensors                 = nullptr;
+	mujoco_nexus::studio::StudioServerHandle *handle = nullptr;
+	SensorHub *sensors                               = nullptr;
 
 	// The one active env.lock(); guarded by hold_mutex.
 	std::mutex hold_mutex;
@@ -217,13 +217,13 @@ public:
 			throw std::runtime_error("the Studio host of this MujocoEnv is not running (shut down or quit)");
 		}
 	}
-	studio::StudioServerHandle &handle() const { return *handle_; }
+	mujoco_nexus::studio::StudioServerHandle &handle() const { return *handle_; }
 	middleware::MiddlewareCore &core() const { return handle_->core(); }
 	SensorHub &sensors() const { return *sensors_; }
 
 private:
 	std::shared_lock<std::shared_mutex> lock_;
-	studio::StudioServerHandle *handle_;
+	mujoco_nexus::studio::StudioServerHandle *handle_;
 	SensorHub *sensors_;
 };
 
@@ -892,9 +892,9 @@ private:
 			throw std::invalid_argument("ROS 1 parameters go to the parameter server, not a parameters file");
 		}
 		EnsureRosInitialized();
-		nh_               = std::make_unique<ros::NodeHandle>("~");
+		nh_               = std::make_unique<::ros::NodeHandle>("~");
 		handle_namespace_ = nh_->getNamespace();
-		spinner_          = std::make_unique<ros::AsyncSpinner>(1);
+		spinner_          = std::make_unique<::ros::AsyncSpinner>(1);
 		spinner_->start();
 	}
 
@@ -998,7 +998,7 @@ private:
 		state_                   = std::make_shared<HostState>();
 		auto state               = state_;
 		embedding.quit_requested = [state] { return state->quit.load(); };
-		embedding.on_ready       = [state](studio::StudioServerHandle &handle, SensorHub &sensors) {
+		embedding.on_ready       = [state](mujoco_nexus::studio::StudioServerHandle &handle, SensorHub &sensors) {
          {
             std::unique_lock<std::shared_mutex> lease(state->lease_mutex);
             state->handle  = &handle;
@@ -1130,8 +1130,8 @@ private:
 	std::thread worker_;
 	bool shut_down_ = false;
 #if MJR_ROS_VERSION == ROS_1
-	std::unique_ptr<ros::NodeHandle> nh_;
-	std::unique_ptr<ros::AsyncSpinner> spinner_;
+	std::unique_ptr<::ros::NodeHandle> nh_;
+	std::unique_ptr<::ros::AsyncSpinner> spinner_;
 #else
 	bool owns_context_ = false;
 	rclcpp::Node::SharedPtr node_;
@@ -1149,8 +1149,8 @@ void InitStudioHost(py::module_ &module)
 	    "load_model_from_description",
 	    [](const std::string &urdf_path, const std::string &srdf_path, bool generate_actuators,
 	       const std::string &attach_prefix) {
-		    std::string tmp_path = mujoco_ros::SaveDescriptionToTempMjb(urdf_path, srdf_path, nullptr, {},
-		                                                                generate_actuators, attach_prefix);
+		    std::string tmp_path = mujoco_nexus::SaveDescriptionToTempMjb(urdf_path, srdf_path, nullptr, {},
+		                                                                  generate_actuators, attach_prefix);
 		    TempMjbFileGuard tmp_file_guard(tmp_path);
 		    py::object mujoco_module = py::module_::import("mujoco");
 		    py::object model         = mujoco_module.attr("MjModel").attr("from_binary_path")(tmp_path);
@@ -1259,4 +1259,4 @@ void InitStudioHost(py::module_ &module)
 	    .def_property_readonly("handle_namespace", &StudioHost::HandleNamespace);
 }
 
-} // namespace mujoco_ros::python
+} // namespace mujoco_nexus::ros::python

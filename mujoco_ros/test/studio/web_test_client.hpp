@@ -20,7 +20,7 @@
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
 
-namespace mujoco_ros::test::web {
+namespace mujoco_nexus::test::web {
 
 namespace fs        = std::filesystem;
 namespace net       = boost::asio;
@@ -286,4 +286,4 @@ private:
 	websocket::stream<beast::tcp_stream> ws_;
 };
 
-} // namespace mujoco_ros::test::web
+} // namespace mujoco_nexus::test::web

@@ -34,11 +34,11 @@
 
 /* Authors: David P. Leins*/
 
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 
 #include <utility>
 
-namespace mujoco_ros::plugin_utils {
+namespace mujoco_nexus::ros::plugin_utils {
 
 namespace {
 
@@ -76,11 +76,11 @@ private:
 
 } // namespace
 
-bool ParsePlugins(const ros::NodeHandle *nh, XmlRpc::XmlRpcValue &plugin_config_rpc)
+bool ParsePlugins(const ::ros::NodeHandle *nh, XmlRpc::XmlRpcValue &plugin_config_rpc)
 {
 	std::string param_path;
 	if (nh->searchParam(MUJOCO_PLUGIN_PARAM_NAME, param_path) ||
-	    ros::param::search(MUJOCO_PLUGIN_PARAM_NAME, param_path)) {
+	    ::ros::param::search(MUJOCO_PLUGIN_PARAM_NAME, param_path)) {
 		ROS_DEBUG_STREAM_NAMED("mujoco_ros_pluginloader", "Found MujocoPlugins param under " << param_path);
 	} else {
 		ROS_INFO_NAMED("mujoco_ros_pluginloader", "No plugins to load listed in parameter server!");
@@ -145,8 +145,8 @@ void InitPluginLoader()
 	// destroying the old) must not replace/destroy the ClassLoader while plugins of another factory still use it.
 	if (plugin_loader_refcount_ == 0) {
 		// NOLINTBEGIN(clang-analyzer-optin.cplusplus.VirtualCall)
-		plugin_loader_ptr_ =
-		    std::make_unique<pluginlib::ClassLoader<mujoco_ros::MujocoPlugin>>("mujoco_ros", "mujoco_ros::MujocoPlugin");
+		plugin_loader_ptr_ = std::make_unique<pluginlib::ClassLoader<mujoco_nexus::ros::MujocoPlugin>>(
+		    "mujoco_ros", "mujoco_nexus::ros::MujocoPlugin");
 		// NOLINTEND(clang-analyzer-optin.cplusplus.VirtualCall)
 	}
 	++plugin_loader_refcount_;
@@ -162,4 +162,4 @@ void UnloadPluginloader()
 	}
 }
 
-} // namespace mujoco_ros::plugin_utils
+} // namespace mujoco_nexus::ros::plugin_utils

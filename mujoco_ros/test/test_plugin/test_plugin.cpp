@@ -36,8 +36,8 @@
 
 #include "test_plugin.hpp"
 
-#include <mujoco_ros/rendering/frame_boundary.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/rendering/frame_boundary.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <chrono>
 #include <stdexcept>
@@ -48,8 +48,9 @@
 #include <pluginlib/class_list_macros.hpp>
 #endif
 
-using namespace mujoco_ros;
-namespace mujoco_ros {
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+namespace mujoco_nexus::ros {
 
 std::atomic_int TestPlugin::load_count{ 0 };
 std::atomic_int TestPlugin::destruction_count{ 0 };
@@ -236,6 +237,6 @@ void TestPlugin::OnGeomChanged(const mjModel * /*model*/, mjData * /*data*/, con
 {
 	ran_on_geom_changed_cb.store(true);
 }
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::TestPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::TestPlugin, mujoco_nexus::ros::MujocoPlugin)

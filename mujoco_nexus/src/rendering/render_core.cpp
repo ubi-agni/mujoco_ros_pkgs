@@ -1,10 +1,10 @@
-#include <mujoco_ros/rendering/render_core.hpp>
+#include <mujoco_nexus/rendering/render_core.hpp>
 
 #include <chrono>
 #include <limits>
 #include <stdexcept>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 namespace {
 
@@ -608,4 +608,4 @@ void RenderCore::RenderLoop()
 	}
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

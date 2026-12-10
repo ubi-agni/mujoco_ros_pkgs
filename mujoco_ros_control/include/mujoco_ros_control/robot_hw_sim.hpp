@@ -43,10 +43,10 @@
 #include <transmission_interface/transmission_info.h>
 #include <urdf/model.h>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/server_context.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/server_context.hpp>
 
-namespace mujoco_ros::control {
+namespace mujoco_nexus::ros::control {
 
 // Struct for passing loaded joint data
 struct JointData
@@ -77,8 +77,8 @@ public:
 	 * @return \c true if the simulated robot hardware is initialized successfully, \c false if not.
 	 */
 	virtual bool
-	InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::ServerContext *server_context,
-	        const std::string &robot_namespace, ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
+	InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_nexus::ros::ServerContext *server_context,
+	        const std::string &robot_namespace, ::ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
 	        std::vector<transmission_interface::TransmissionInfo> transmissions, bool ignore_actuators = false) = 0;
 
 	/**
@@ -89,7 +89,7 @@ public:
 	 * @param time Simulation time.
 	 * @param period Time since last simulation step.
 	 */
-	virtual void ReadSim(ros::Time time, ros::Duration period) = 0;
+	virtual void ReadSim(::ros::Time time, ::ros::Duration period) = 0;
 
 	/**
 	 * @brief Write commands to the simulated robot hardware
@@ -99,7 +99,7 @@ public:
 	 * @param time Simulation time.
 	 * @param period Time since the last simulation step.
 	 */
-	virtual void WriteSim(ros::Time time, ros::Duration period) = 0;
+	virtual void WriteSim(::ros::Time time, ::ros::Duration period) = 0;
 
 	/**
 	 * @brief Set the emergency stop state
@@ -113,6 +113,6 @@ public:
 protected:
 	const mjModel *m_ptr_;
 	mjData *d_ptr_;
-	mujoco_ros::ServerContext *server_context_;
+	mujoco_nexus::ros::ServerContext *server_context_;
 };
-} // namespace mujoco_ros::control
+} // namespace mujoco_nexus::ros::control

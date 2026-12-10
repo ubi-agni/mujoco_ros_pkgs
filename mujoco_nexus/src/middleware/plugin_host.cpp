@@ -1,11 +1,11 @@
-#include <mujoco_ros/plugin_host.hpp>
+#include <mujoco_nexus/plugin_host.hpp>
 
 #include <algorithm>
 #include <exception>
 #include <string>
 #include <utility>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -428,4 +428,4 @@ std::vector<PluginStat> ScopedPluginAccess::Statistics() const
 	return statistics;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

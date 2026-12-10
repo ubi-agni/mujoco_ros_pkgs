@@ -1,9 +1,9 @@
-#include <mujoco_ros/rendering/render_demand.hpp>
+#include <mujoco_nexus/rendering/render_demand.hpp>
 
 #include <algorithm>
 #include <stdexcept>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 ConsumerId DemandScheduler::RegisterCadencedConsumer(const std::string &name, std::chrono::nanoseconds cadence)
 {
@@ -189,4 +189,4 @@ void DemandScheduler::MarkDelivered(const RenderPlan &plan, ConsumerId consumer)
 	}
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 
 #include <mujoco/mujoco.h>
@@ -19,7 +19,7 @@
 #include <string>
 #include <utility>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 /**
  * Runtime side of a sensor: owns publish/read behaviour for one SensorConfig.
@@ -29,10 +29,10 @@ namespace mujoco_ros::sensors {
 static constexpr std::size_t SENSOR_PUBLISHER_QUEUE_SIZE = 1000;
 
 #if MJR_ROS_VERSION == ROS_1
-using AdvertiseNode = ros::NodeHandle;
+using AdvertiseNode = ::ros::NodeHandle;
 
 template <typename MessageT>
-ros::Publisher CreatePublisher(AdvertiseNode &node, const std::string &topic)
+::ros::Publisher CreatePublisher(AdvertiseNode &node, const std::string &topic)
 {
 	return node.advertise<MessageT>(topic, SENSOR_PUBLISHER_QUEUE_SIZE, true);
 }
@@ -46,7 +46,7 @@ typename rclcpp::Publisher<MessageT>::SharedPtr CreatePublisher(AdvertiseNode &n
 }
 #endif
 
-class ISensorStream : public mujoco_ros::SensorStreamBase
+class ISensorStream : public mujoco_nexus::ros::SensorStreamBase
 {
 public:
 	ISensorStream(std::string name, const SensorConfig &config, bool is_public)
@@ -154,13 +154,13 @@ private:
 
 #if MJR_ROS_VERSION == ROS_1
 template <typename MessageT>
-void Publish(const ros::Publisher &publisher, const MessageT &message)
+void Publish(const ::ros::Publisher &publisher, const MessageT &message)
 {
 	publisher.publish(message);
 }
 
 template <typename MessageT>
-bool HasSubscribers(const ros::Publisher &publisher)
+bool HasSubscribers(const ::ros::Publisher &publisher)
 {
 	return publisher.getNumSubscribers() > 0;
 }
@@ -267,4 +267,4 @@ private:
 	bool gt_has_last_    = false;
 };
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

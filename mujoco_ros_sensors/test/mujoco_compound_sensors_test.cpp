@@ -7,8 +7,8 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
 #include <mujoco_ros_testing_utils/spinning_client_node.hpp>
@@ -36,9 +36,10 @@
 #include <utility>
 #include <vector>
 
-using namespace mujoco_ros;
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
 
@@ -667,7 +668,7 @@ TEST_F(CompoundStreamFixture, InProcessReadDoesNotLeaveStalePartValuesForNextSte
 	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	core().Step(1);
 
-	auto *stream = static_cast<mujoco_ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("a_wrench"));
+	auto *stream = static_cast<mujoco_nexus::ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("a_wrench"));
 	ASSERT_NE(stream, nullptr);
 	geometry_msgs::msg::WrenchStamped read;
 	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
@@ -837,7 +838,8 @@ TEST_F(CompoundStreamFixture, EvalModeCompoundHasNoGroundTruth)
 	EXPECT_TRUE(testing::has_topic(topics, TopicOf("ee_wrench")));
 	EXPECT_FALSE(testing::has_topic(topics, TopicOf("ee_wrench_GT"))) << "GT topic must not exist in eval mode";
 
-	auto *stream = static_cast<mujoco_ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("ee_wrench"));
+	auto *stream =
+	    static_cast<mujoco_nexus::ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("ee_wrench"));
 	ASSERT_NE(stream, nullptr);
 	// Python gt_data reads through this call
 	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {

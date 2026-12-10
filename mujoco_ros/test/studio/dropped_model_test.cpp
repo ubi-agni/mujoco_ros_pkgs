@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_text_inject.hpp>
-#include <mujoco_ros/studio/dropped_model.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
+#include <mujoco_nexus/studio/dropped_model.hpp>
 
 #include <unistd.h>
 
@@ -16,9 +16,9 @@
 namespace {
 
 namespace fs = std::filesystem;
-using mujoco_ros::DescriptionBundle;
-using mujoco_ros::studio::DroppedModelLoad;
-using mujoco_ros::studio::PrepareDroppedModel;
+using mujoco_nexus::DescriptionBundle;
+using mujoco_nexus::studio::DroppedModelLoad;
+using mujoco_nexus::studio::PrepareDroppedModel;
 
 struct ModelDeleter
 {
@@ -38,7 +38,7 @@ class DroppedModel : public ::testing::Test
 protected:
 	void SetUp() override
 	{
-		mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+		mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
 		dir_ = fs::temp_directory_path() / ("dropped_model_test_" + std::to_string(::getpid()));
 		fs::remove_all(dir_);
 		fs::create_directories(dir_);
@@ -47,14 +47,14 @@ protected:
 	}
 	void TearDown() override
 	{
-		mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+		mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
 		fs::remove_all(dir_);
 	}
 
 	DescriptionBundle Options() const
 	{
 		DescriptionBundle options;
-		options.base_mode = mujoco_ros::BaseMode::kFixed;
+		options.base_mode = mujoco_nexus::BaseMode::kFixed;
 		return options;
 	}
 

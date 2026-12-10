@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/offscreen_camera_publisher.hpp>
-#include <mujoco_ros/rendering/offscreen_host.hpp>
-#include <mujoco_ros/ros_two/camera_stream_sink.hpp>
-#include <mujoco_ros/ros_two/server_context.hpp>
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/offscreen_camera_publisher.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/ros/ros_two/camera_stream_sink.hpp>
+#include <mujoco_nexus/ros/ros_two/server_context.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 
 #include "middleware_fakes.hpp"
 #include "offscreen_probe_backend.hpp"
@@ -23,11 +23,11 @@
 #include <string>
 #include <thread>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace {
 
 using middleware::MiddlewareCore;
-using middleware::test_support::FakeControlBackend;
+using mujoco_nexus::middleware::test_support::FakeControlBackend;
 using rendering::OffscreenHost;
 using rendering::test_support::BackendProbe;
 using rendering::test_support::ModelAndData;
@@ -150,4 +150,4 @@ TEST_F(CameraStreamSinkTest, HostCameraPublishesImageInfoAndStaticFrames)
 }
 
 } // namespace
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

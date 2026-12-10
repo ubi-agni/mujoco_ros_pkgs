@@ -1,8 +1,8 @@
-#include <mujoco_ros/rendering/glfw_library.hpp>
+#include <mujoco_nexus/rendering/glfw_library.hpp>
 
 #include <cstddef>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 namespace {
 std::mutex glfw_library_mutex;
 std::size_t glfw_library_users                      = 0;
@@ -58,4 +58,4 @@ void SetGlfwLibraryTerminateOnLastRelease(bool enabled)
 	glfw_library_terminate_on_last_release = enabled;
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

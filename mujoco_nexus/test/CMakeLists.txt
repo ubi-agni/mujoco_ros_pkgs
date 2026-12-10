@@ -44,8 +44,8 @@ add_mujoco_nexus_test(middleware_core_test SOURCES middleware/middleware_core_te
 add_mujoco_nexus_test(model_edit_batch_test SOURCES middleware/model_edit_batch_test.cpp)
 add_mujoco_nexus_test(sim_time_policy_test SOURCES middleware/sim_time_policy_test.cpp)
 
-# The ROS API Handle* bodies and the attach/detach gate run without a middleware.
-add_mujoco_nexus_test(ros_api_service_test SOURCES studio/ros_api_service_test.cpp)
+# The Control API Handle* bodies and the attach/detach gate run without a middleware.
+add_mujoco_nexus_test(control_api_service_test SOURCES studio/control_api_service_test.cpp)
 add_mujoco_nexus_test(attach_detach_service_test SOURCES studio/attach_detach_service_test.cpp)
 target_link_libraries(attach_detach_service_test mujoco_nexus_studio)
 
@@ -63,6 +63,12 @@ target_link_libraries(studio_host_harness_test mujoco_nexus_studio_test_support)
 add_mujoco_nexus_test(offscreen_host_test SOURCES render/offscreen_host_test.cpp)
 target_include_directories(offscreen_host_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/render)
 target_link_libraries(offscreen_host_test mujoco_ros_render_core)
+
+# Old mujoco_ros namespace and include root across this package, mujoco_ros and its plugin packages.
+add_test(NAME cpp_namespace_audit
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/namespace_audit.sh ${PROJECT_SOURCE_DIR}/..
+)
+set_tests_properties(cpp_namespace_audit PROPERTIES TIMEOUT 60)
 
 add_test(NAME render_backend_config_contract
   COMMAND ${CMAKE_COMMAND}

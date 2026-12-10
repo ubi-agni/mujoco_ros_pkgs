@@ -1,4 +1,4 @@
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <thread>
 
-namespace mujoco_ros::middleware {
+namespace mujoco_nexus::middleware {
 
 namespace {
 
@@ -1678,13 +1678,13 @@ std::vector<PluginHandle> MiddlewareCore::GetPluginHandles() const
 	});
 }
 
-} // namespace mujoco_ros::middleware
+} // namespace mujoco_nexus::middleware
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 void DofParamWriter::set(DofParamHandle handle, double value)
 {
 	core_.SetDofParam(handle, value);
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

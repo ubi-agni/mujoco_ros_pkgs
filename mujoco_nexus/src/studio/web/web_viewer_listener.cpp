@@ -1,8 +1,8 @@
-#include <mujoco_ros/studio/web/web_viewer_listener.hpp>
+#include <mujoco_nexus/studio/web/web_viewer_listener.hpp>
 
-#include <mujoco_ros/studio/web/asset_probe.hpp>
-#include <mujoco_ros/studio/web/drop_store.hpp>
-#include <mujoco_ros/studio/web/model_store.hpp>
+#include <mujoco_nexus/studio/web/asset_probe.hpp>
+#include <mujoco_nexus/studio/web/drop_store.hpp>
+#include <mujoco_nexus/studio/web/model_store.hpp>
 
 #include <mujoco/mujoco.h>
 #include <studio/web/web_ui_port.h>
@@ -29,7 +29,7 @@
 #include <thread>
 #include <utility>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 namespace {
 
@@ -1774,4 +1774,4 @@ int WebViewerListener::ClientCount() const
 	return impl_->sessions.Count();
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

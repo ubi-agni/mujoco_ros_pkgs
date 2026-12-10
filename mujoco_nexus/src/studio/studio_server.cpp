@@ -1,15 +1,15 @@
-#include <mujoco_ros/studio/studio_server.hpp>
+#include <mujoco_nexus/studio/studio_server.hpp>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/offscreen_host.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/dropped_model.hpp>
-#include <mujoco_ros/studio/initial_load.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
-#include <mujoco_ros/studio/web/web_frame.hpp>
-#include <mujoco_ros/studio/web/web_viewer_listener.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/dropped_model.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/studio/web/web_frame.hpp>
+#include <mujoco_nexus/studio/web/web_viewer_listener.hpp>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
 
@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -392,4 +392,4 @@ int RunStudioServer(const StudioServerOptions &options)
 	return rc;
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

@@ -4,9 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_text_inject.hpp>
-#include <mujoco_ros/studio/description_prepare.hpp>
-#include <mujoco_ros/studio/description_source_resolve.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
+#include <mujoco_nexus/studio/description_prepare.hpp>
+#include <mujoco_nexus/ros/studio/description_source_resolve.hpp>
 
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -21,12 +21,12 @@
 
 namespace {
 
-using mujoco_ros::DescriptionBundle;
-using mujoco_ros::DescriptionSource;
-using mujoco_ros::studio::ConvertResolvedDescription;
-using mujoco_ros::studio::InitialLoad;
-using mujoco_ros::studio::ResolvedDescriptionTexts;
-using mujoco_ros::studio::ResolveDescriptionSourceToText;
+using mujoco_nexus::DescriptionBundle;
+using mujoco_nexus::DescriptionSource;
+using mujoco_nexus::ros::studio::ResolveDescriptionSourceToText;
+using mujoco_nexus::studio::ConvertResolvedDescription;
+using mujoco_nexus::studio::InitialLoad;
+using mujoco_nexus::studio::ResolvedDescriptionTexts;
 
 std::string Resource(const std::string &name)
 {
@@ -67,8 +67,8 @@ class DescriptionSourceResolve : public ::testing::Test
 protected:
 	static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
 	static void TearDownTestSuite() { rclcpp::shutdown(); }
-	void SetUp() override { mujoco_ros::ClearDescriptionTextInjectHandlersForTest(); }
-	void TearDown() override { mujoco_ros::ClearDescriptionTextInjectHandlersForTest(); }
+	void SetUp() override { mujoco_nexus::ClearDescriptionTextInjectHandlersForTest(); }
+	void TearDown() override { mujoco_nexus::ClearDescriptionTextInjectHandlersForTest(); }
 
 	// Latched like a robot_description publisher: a late subscriber still gets the message.
 	void PublishLatched(const std::string &topic, const std::string &text)
@@ -127,7 +127,7 @@ TEST_F(DescriptionSourceResolve, MixedFileUrdfTopicSrdfConvertSucceeds)
 	PublishLatched("/description_source_resolve_test/srdf", srdf);
 
 	std::string srdf_seen;
-	mujoco_ros::RegisterSrdfInjectHandler([&srdf_seen](std::string text) {
+	mujoco_nexus::RegisterSrdfInjectHandler([&srdf_seen](std::string text) {
 		srdf_seen = text;
 		return text;
 	});
@@ -138,7 +138,7 @@ TEST_F(DescriptionSourceResolve, MixedFileUrdfTopicSrdfConvertSucceeds)
 	texts.base_dir  = TEST_RESOURCES_DIR;
 
 	DescriptionBundle options;
-	options.base_mode      = mujoco_ros::BaseMode::kFixed;
+	options.base_mode      = mujoco_nexus::BaseMode::kFixed;
 	const InitialLoad load = ConvertResolvedDescription("", texts, options);
 	std::unique_ptr<mjModel, ModelDeleter> model(mj_loadModel(load.model_file.c_str(), nullptr));
 	std::remove(load.temp_file.c_str());

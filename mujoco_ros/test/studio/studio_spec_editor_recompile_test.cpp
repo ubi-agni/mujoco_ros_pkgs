@@ -6,11 +6,11 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -63,7 +63,7 @@ constexpr char kArmXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
 
 std::atomic<int> plugin_loads{ 0 };
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -72,12 +72,12 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-class LoadCountingPlugin : public mujoco_ros::IPluginAdapter
+class LoadCountingPlugin : public mujoco_nexus::IPluginAdapter
 {
 public:
 	const std::string &Name() const override { return name_; }
@@ -93,17 +93,17 @@ public:
 	void Render(const mjModel *, mjData *, mjvScene *) override {}
 	void Reset() override {}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
-	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
+	mujoco_nexus::PluginStat Statistics() const override { return { name_, name_ }; }
 
 private:
 	std::string name_ = "studio_spec_editor_recompile_test.load_counter";
 };
 
-struct Factory : mujoco_ros::IPluginAdapterFactory
+struct Factory : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override
 	{
-		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> adapters;
 		adapters.push_back(std::make_unique<LoadCountingPlugin>());
 		return adapters;
 	}
@@ -123,7 +123,7 @@ protected:
 
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(factory_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -193,10 +193,10 @@ protected:
 	NoConfig no_config_;
 	NullClock clock_;
 	Factory factory_;
-	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 
@@ -216,7 +216,7 @@ TEST_F(SpecEditorCompile, SpecEditorCompilePreservesQposQvelTimeCtrl)
 TEST_F(SpecEditorCompile, SpecEditorCompileReappliesLastRuntimeOptions)
 {
 	auto applied = std::async(std::launch::async, [&] {
-		return core_.ApplyRuntimeOptions({ { "timestep", mujoco_ros::RuntimeOptionValue(0.004) } });
+		return core_.ApplyRuntimeOptions({ { "timestep", mujoco_nexus::RuntimeOptionValue(0.004) } });
 	});
 	while (applied.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
 		Frames(1);
@@ -243,8 +243,8 @@ TEST_F(SpecEditorCompile, SpecEditorCompileKeepsStructuralEdit)
 // SpecEditor edit to another field. (Same field and entity: the live model edit wins, a documented limit.)
 TEST_F(SpecEditorCompile, SpecEditorCompileKeepsStructuralEditAfterModelEdit)
 {
-	mujoco_ros::ModelEditBatch batch;
-	batch.joint_edits.push_back({ "hinge", mujoco_ros::ModelEditField::kDofArmature, 0.9 });
+	mujoco_nexus::ModelEditBatch batch;
+	batch.joint_edits.push_back({ "hinge", mujoco_nexus::ModelEditField::kDofArmature, 0.9 });
 	const auto id = core_.SubmitModelEditBatch(batch);
 	for (int i = 0; i < 20 && model()->dof_armature[0] != 0.9; ++i) {
 		Frames(1);

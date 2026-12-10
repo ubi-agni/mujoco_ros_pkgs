@@ -34,7 +34,7 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/ascii_stl_convert.hpp>
+#include <mujoco_nexus/ascii_stl_convert.hpp>
 
 #include <array>
 #include <cstdint>
@@ -48,7 +48,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -275,4 +275,4 @@ std::filesystem::path ConvertBinaryStlToCachedObj(const std::filesystem::path &s
 	return cache_path;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

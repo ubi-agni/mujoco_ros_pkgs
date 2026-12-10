@@ -37,12 +37,12 @@
 
 #include "pymujoco_ros.hpp"
 
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/runtime_options.hpp>
 
 #include <string>
 
-namespace mujoco_ros::python {
+namespace mujoco_nexus::ros::python {
 void InitEnvStructs(py::module_ &module)
 {
 	py::class_<RuntimeOptionsSnapshot>(module, "RuntimeOptionsSnapshot")
@@ -111,4 +111,4 @@ void InitEnvStructs(py::module_ &module)
 	         [](const PluginStat &stat) { return "<PluginStat name='" + stat.name + "' type='" + stat.type + "'>"; });
 }
 
-} // namespace mujoco_ros::python
+} // namespace mujoco_nexus::ros::python

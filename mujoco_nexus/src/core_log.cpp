@@ -1,11 +1,11 @@
-#include <mujoco_ros/core_log.hpp>
+#include <mujoco_nexus/core_log.hpp>
 
 #include <atomic>
 #include <cstdio>
 #include <mutex>
 #include <utility>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 namespace {
 
 std::mutex g_sink_mutex;
@@ -57,4 +57,4 @@ void CoreLog(CoreLogLevel level, const std::string &message)
 	std::fprintf(stderr, "[mujoco_nexus] %s: %s\n", LevelName(level), message.c_str());
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

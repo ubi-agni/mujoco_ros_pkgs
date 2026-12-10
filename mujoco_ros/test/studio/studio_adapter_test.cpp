@@ -1,12 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/model_edit_batch.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/model_edit_batch.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/launcher.h>
 #include <studio/sim/model_holder.h>
 #include <studio/sim/sim_control.h>
@@ -93,7 +93,7 @@ struct PluginCounters
 PluginCounters plugin_counters;
 
 // Records the sim time pushed through the Core's time port (/clock in the ROS flavors).
-struct RecordingClock final : mujoco_ros::middleware::ITimePublisher
+struct RecordingClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum sim_time) override
 	{
@@ -112,7 +112,7 @@ struct RecordingClock final : mujoco_ros::middleware::ITimePublisher
 };
 RecordingClock sim_clock;
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -159,18 +159,18 @@ struct StudioProbe
 	std::atomic<bool> dropped_submitted{ false };
 	std::atomic<std::uint64_t> reload_dropped_id{ 0 };
 	std::atomic<bool> reload_dropped_submitted{ false };
-	mujoco_ros::middleware::MiddlewareCore *core = nullptr;
-	mujoco_ros::studio::StudioAdapter *adapter   = nullptr;
+	mujoco_nexus::middleware::MiddlewareCore *core = nullptr;
+	mujoco_nexus::studio::StudioAdapter *adapter   = nullptr;
 };
 StudioProbe studio;
 
 constexpr char kEditJoint[]          = "joint1";
 constexpr double kPausedEditArmature = 0.7;
 
-mujoco_ros::ModelEditBatch ArmatureBatch(double value, const char *joint = kEditJoint)
+mujoco_nexus::ModelEditBatch ArmatureBatch(double value, const char *joint = kEditJoint)
 {
-	mujoco_ros::ModelEditBatch batch;
-	batch.joint_edits.push_back({ joint, mujoco_ros::ModelEditField::kDofArmature, value });
+	mujoco_nexus::ModelEditBatch batch;
+	batch.joint_edits.push_back({ joint, mujoco_nexus::ModelEditField::kDofArmature, value });
 	return batch;
 }
 
@@ -181,7 +181,7 @@ int EditDof(const mjModel *m)
 	return jnt < 0 ? -1 : m->jnt_dofadr[jnt];
 }
 
-class CountingPlugin : public mujoco_ros::IPluginAdapter
+class CountingPlugin : public mujoco_nexus::IPluginAdapter
 {
 public:
 	const std::string &Name() const override { return name_; }
@@ -192,16 +192,17 @@ public:
 			return true;
 		}
 		auto &core = *studio.core;
-		core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLoad ? ++plugin_counters.load_window_ok :
-		                                                                               ++plugin_counters.load_window_bad;
+		core.dof_write_window() == mujoco_nexus::middleware::DofWriteWindowKind::kLoad ?
+		    ++plugin_counters.load_window_ok :
+		    ++plugin_counters.load_window_bad;
 		// The empty fallback model Studio starts with has no joint to claim.
 		if (EditDof(model) < 0) {
 			return true;
 		}
 		try {
-			claimed_ = core.ClaimDofParam(kEditJoint, mujoco_ros::ModelEditField::kDofDamping);
+			claimed_ = core.ClaimDofParam(kEditJoint, mujoco_nexus::ModelEditField::kDofDamping);
 			++plugin_counters.claim_ok;
-			mujoco_ros::DofParamWriter(core).set(claimed_, kLoadDamping);
+			mujoco_nexus::DofParamWriter(core).set(claimed_, kLoadDamping);
 			++plugin_counters.load_set_ok;
 			first_step_pending_ = true;
 		} catch (const std::exception &) {
@@ -245,12 +246,12 @@ public:
 	{
 		if (studio.core != nullptr) {
 			auto &core = *studio.core;
-			core.dof_write_window() == mujoco_ros::middleware::DofWriteWindowKind::kLastStage ?
+			core.dof_write_window() == mujoco_nexus::middleware::DofWriteWindowKind::kLastStage ?
 			    ++plugin_counters.last_stage_window_ok :
 			    ++plugin_counters.last_stage_window_bad;
 			if (claimed_.valid()) {
 				try {
-					mujoco_ros::DofParamWriter(core).set(claimed_, kLastStageDamping);
+					mujoco_nexus::DofParamWriter(core).set(claimed_, kLastStageDamping);
 					++plugin_counters.last_stage_set_ok;
 				} catch (const std::exception &) {
 					++plugin_counters.last_stage_set_failed;
@@ -279,7 +280,7 @@ public:
 		++plugin_counters.resets;
 	}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
-	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
+	mujoco_nexus::PluginStat Statistics() const override { return { name_, name_ }; }
 
 private:
 	void CheckWindowClosedInStep()
@@ -288,14 +289,14 @@ private:
 			return;
 		}
 		auto &core = *studio.core;
-		if (core.dof_write_window() != mujoco_ros::middleware::DofWriteWindowKind::kClosed) {
+		if (core.dof_write_window() != mujoco_nexus::middleware::DofWriteWindowKind::kClosed) {
 			++plugin_counters.in_step_window_open;
 		}
 		if (!claimed_.valid()) {
 			return;
 		}
 		try {
-			mujoco_ros::DofParamWriter(core).set(claimed_, 0.1);
+			mujoco_nexus::DofParamWriter(core).set(claimed_, 0.1);
 			++plugin_counters.in_step_set_allowed;
 		} catch (const std::logic_error &) {
 			++plugin_counters.in_step_set_blocked;
@@ -329,16 +330,16 @@ private:
 	static constexpr double kLoadDamping      = 0.37;
 	static constexpr double kLastStageDamping = 0.11;
 	std::string name_                         = "studio_adapter_test.counting";
-	mujoco_ros::DofParamHandle claimed_;
+	mujoco_nexus::DofParamHandle claimed_;
 	bool first_step_pending_ = false;
 };
 
-class CountingFactory : public mujoco_ros::IPluginAdapterFactory
+class CountingFactory : public mujoco_nexus::IPluginAdapterFactory
 {
 public:
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override
 	{
-		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> adapters;
 		adapters.push_back(std::make_unique<CountingPlugin>());
 		return adapters;
 	}
@@ -466,8 +467,8 @@ double SecondsSince(Clock::time_point start)
 }
 
 // Plays a middleware thread: only talks to the Core (and, for the abandoned-work check, its backend).
-DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::studio::StudioControlBackend &backend,
-                  mujoco_ros::studio::StudioAdapter &adapter)
+DriveResult Drive(mujoco_nexus::middleware::MiddlewareCore &core, mujoco_nexus::studio::StudioControlBackend &backend,
+                  mujoco_nexus::studio::StudioAdapter &adapter)
 {
 	DriveResult r;
 	if (!WaitFor([] { return studio.port.load() != nullptr && plugin_counters.control >= kStepsBeforeDriving; })) {
@@ -554,8 +555,8 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 
 	// Plugin model edits: a worker's submit never blocks on stepping; the batch lands between steps.
 	{
-		const auto poll = [&](mujoco_ros::ModelEditBatchId id) {
-			std::optional<mujoco_ros::ModelEditBatchResult> out;
+		const auto poll = [&](mujoco_nexus::ModelEditBatchId id) {
+			std::optional<mujoco_nexus::ModelEditBatchResult> out;
 			WaitFor(
 			    [&] {
 				    out = core.PollModelEditBatch(id);
@@ -628,7 +629,7 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	studio.submit_then_recompile = true;
 	WaitFor([&] { return studio.dropped_submitted.load(); }, 2s);
 	if (studio.dropped_submitted) {
-		std::optional<mujoco_ros::ModelEditBatchResult> dropped;
+		std::optional<mujoco_nexus::ModelEditBatchResult> dropped;
 		r.dropped_polled = WaitFor(
 		    [&] {
 			    dropped = core.PollModelEditBatch(studio.dropped_id);
@@ -685,7 +686,7 @@ DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, mujoco_ros::stud
 	studio.load_missing_model    = true;
 	r.failed_load_replaced_model = WaitFor([&] { return studio.models_loaded > models_mark; });
 	if (r.failed_load_replaced_model && studio.reload_dropped_submitted) {
-		std::optional<mujoco_ros::ModelEditBatchResult> dropped;
+		std::optional<mujoco_nexus::ModelEditBatchResult> dropped;
 		r.reload_dropped_polled = WaitFor(
 		    [&] {
 			    dropped = core.PollModelEditBatch(studio.reload_dropped_id);
@@ -720,13 +721,13 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
 
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
 	studio.core = &core;
 	// `core` is a stack local; later tests must see no core rather than a dangling one.
 	struct ClearCore
@@ -753,7 +754,7 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 		return false;
 	};
 	mujoco::studio::RegisterPlugin(spec_probe);
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 	studio.adapter = &adapter;
 
 	ModelPlugin probe;
@@ -995,8 +996,8 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 // get a refusal, not an exception.
 TEST(StudioAdapter, PluginResetAndReloadRequestsAreRefusedWithoutThrowing)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 
 	bool accepted = true;
 	EXPECT_NO_THROW(accepted = core.RequestReset());
@@ -1132,14 +1133,14 @@ TEST(ViewerMutationGate, SpecEditorCommitIsDroppedWithoutGrantedGuard)
 
 TEST(ViewerMutationGate, HostGuardDeniesAsSoonAsNativeViewerIsNotActive)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 	auto guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 
 	EXPECT_TRUE(guard()) << "the in-process viewer starts Active";
@@ -1148,10 +1149,11 @@ TEST(ViewerMutationGate, HostGuardDeniesAsSoonAsNativeViewerIsNotActive)
 	auto &viewers = adapter.Viewers();
 	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
 	EXPECT_FALSE(guard()) << "missing lease fails closed";
-	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
-	ASSERT_EQ(viewers.Register(kOther, mujoco_ros::studio::ViewerKind::Native), mujoco_ros::studio::ViewerRole::Active);
-	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	constexpr mujoco_nexus::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(viewers.Register(kOther, mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	EXPECT_FALSE(guard()) << "Passive cannot mutate";
 }
 
@@ -1240,14 +1242,14 @@ TEST(ViewerRoleUi, AttemptRechecksStatusAndRecordsLoudRejection)
 
 TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 	auto &viewers = adapter.Viewers();
 
 	auto status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
@@ -1262,10 +1264,11 @@ TEST(ViewerRoleUi, HostReflectsRoleAndTakeControlOnlyWhenVacant)
 	EXPECT_TRUE(status.slot_vacant);
 
 	// Another native viewer registers while the slot is occupied: this one is Passive and cannot take control.
-	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
-	ASSERT_EQ(viewers.Register(kOther, mujoco_ros::studio::ViewerKind::Native), mujoco_ros::studio::ViewerRole::Active);
-	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	constexpr mujoco_nexus::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(viewers.Register(kOther, mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Active);
+	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	status = adapter.ViewerRoleStatus(adapter.NativeViewerId());
 	EXPECT_FALSE(status.active);
 	EXPECT_FALSE(status.slot_vacant);
@@ -1298,14 +1301,14 @@ TEST(ViewerRoleUi, TakeControlIsAlsoOfferedWhereTheHostLetsTheViewerStealIt)
 // The production adapter: Web Active allowed (the default), no Web viewers registered by the test itself.
 struct DefaultAdapterFixture
 {
-	static constexpr mujoco_ros::studio::ViewerConnectionId kUi = 7;
+	static constexpr mujoco_nexus::studio::ViewerConnectionId kUi = 7;
 
-	mujoco_ros::studio::StudioControlBackend backend{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core{ backend };
+	mujoco_nexus::studio::StudioControlBackend backend{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core{ backend };
 	NoConfig no_config;
 	CountingFactory factory;
-	mujoco_ros::rendering::OffscreenHost offscreen{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::optional<mujoco_ros::studio::StudioAdapter> adapter;
+	mujoco_nexus::rendering::OffscreenHost offscreen{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::optional<mujoco_nexus::studio::StudioAdapter> adapter;
 
 	DefaultAdapterFixture()
 	{
@@ -1319,9 +1322,9 @@ struct DefaultAdapterFixture
 // not hold Active forever: the first browser UI claim becomes Active.
 TEST(ViewerRegistryPolicy, HeadlessHostLeavesTheSlotToTheFirstWebUi)
 {
-	using mujoco_ros::studio::ActiveSlotState;
-	using mujoco_ros::studio::ViewerKind;
-	using mujoco_ros::studio::ViewerRole;
+	using mujoco_nexus::studio::ActiveSlotState;
+	using mujoco_nexus::studio::ViewerKind;
+	using mujoco_nexus::studio::ViewerRole;
 	DefaultAdapterFixture f;
 	auto &adapter = *f.adapter;
 	ASSERT_TRUE(adapter.ViewerRoleStatus(adapter.NativeViewerId()).active) << "Active until the launcher says otherwise";
@@ -1340,8 +1343,8 @@ TEST(ViewerRegistryPolicy, HeadlessHostLeavesTheSlotToTheFirstWebUi)
 
 TEST(ViewerRegistryPolicy, VisibleNativeKeepsActiveAndFirstWebUiStaysPassive)
 {
-	using mujoco_ros::studio::ViewerKind;
-	using mujoco_ros::studio::ViewerRole;
+	using mujoco_nexus::studio::ViewerKind;
+	using mujoco_nexus::studio::ViewerRole;
 	DefaultAdapterFixture f;
 	auto &adapter = *f.adapter;
 	adapter.NativeUiSettled(/*visible=*/true);
@@ -1355,8 +1358,8 @@ TEST(ViewerRegistryPolicy, VisibleNativeKeepsActiveAndFirstWebUiStaysPassive)
 
 TEST(ViewerRegistryPolicy, NativeTakeControlStealsFromActiveWebButNotFromNative)
 {
-	using mujoco_ros::studio::ViewerKind;
-	using mujoco_ros::studio::ViewerRole;
+	using mujoco_nexus::studio::ViewerKind;
+	using mujoco_nexus::studio::ViewerRole;
 	DefaultAdapterFixture f;
 	auto &adapter = *f.adapter;
 	auto &viewers = adapter.Viewers();
@@ -1384,13 +1387,13 @@ TEST(ViewerRegistryPolicy, NativeTakeControlStealsFromActiveWebButNotFromNative)
 
 TEST(ViewerRegistryPolicy, NativeCannotStealFromAnotherNative)
 {
-	using mujoco_ros::studio::ViewerKind;
-	using mujoco_ros::studio::ViewerRole;
+	using mujoco_nexus::studio::ViewerKind;
+	using mujoco_nexus::studio::ViewerRole;
 	DefaultAdapterFixture f;
 	auto &adapter = *f.adapter;
 	auto &viewers = adapter.Viewers();
 	ASSERT_TRUE(viewers.Unregister(adapter.NativeViewerId()));
-	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
+	constexpr mujoco_nexus::studio::ViewerConnectionId kOther = 2;
 	ASSERT_EQ(viewers.Register(kOther, ViewerKind::Native), ViewerRole::Active);
 	ASSERT_EQ(viewers.Register(adapter.NativeViewerId(), ViewerKind::Native), ViewerRole::Passive);
 
@@ -1401,14 +1404,14 @@ TEST(ViewerRegistryPolicy, NativeCannotStealFromAnotherNative)
 
 struct WebViewerAdapterFixture
 {
-	static constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
+	static constexpr mujoco_nexus::studio::ViewerConnectionId kWeb = 7;
 
-	mujoco_ros::studio::StudioControlBackend backend{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core{ backend };
+	mujoco_nexus::studio::StudioControlBackend backend{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core{ backend };
 	NoConfig no_config;
 	CountingFactory factory;
-	mujoco_ros::rendering::OffscreenHost offscreen{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::optional<mujoco_ros::studio::StudioAdapter> adapter;
+	mujoco_nexus::rendering::OffscreenHost offscreen{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::optional<mujoco_nexus::studio::StudioAdapter> adapter;
 
 	WebViewerAdapterFixture()
 	{
@@ -1423,8 +1426,8 @@ TEST(ViewerMutationGate, WebGuardDeniesWhileNativeActive)
 {
 	WebViewerAdapterFixture f;
 	auto &adapter = *f.adapter;
-	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_nexus::studio::ViewerKind::Web),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	auto web_guard = adapter.ViewerMutationGuard(f.kWeb);
 	EXPECT_TRUE(adapter.ViewerMutationGuard(adapter.NativeViewerId())()) << "the native viewer holds Active";
 	EXPECT_FALSE(web_guard()) << "the Web viewer's own lease decides, not the native one";
@@ -1435,8 +1438,8 @@ TEST(ViewerMutationGate, WebGuardDeniesWhileSlotVacant)
 {
 	WebViewerAdapterFixture f;
 	auto &adapter = *f.adapter;
-	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_nexus::studio::ViewerKind::Web),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	ASSERT_TRUE(adapter.Viewers().Unregister(adapter.NativeViewerId()));
 	auto web_guard = adapter.ViewerMutationGuard(f.kWeb);
 	EXPECT_FALSE(web_guard());
@@ -1446,17 +1449,17 @@ TEST(ViewerMutationGate, WebGuardDeniesWhileSlotVacant)
 
 TEST(ViewerMutationGate, DefaultAdapterLetsWebHoldActive)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
-	constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
-	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_ros::studio::ViewerKind::Web),
-	          mujoco_ros::studio::ViewerRole::Passive)
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	constexpr mujoco_nexus::studio::ViewerConnectionId kWeb = 7;
+	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_nexus::studio::ViewerKind::Web),
+	          mujoco_nexus::studio::ViewerRole::Passive)
 	    << "joining never displaces the native Active viewer";
 	EXPECT_FALSE(adapter.Viewers().TryStealControl(kWeb)) << "Web never steals Native";
 
@@ -1470,8 +1473,8 @@ TEST(ViewerRoleUi, WebRoleIsPassive)
 {
 	WebViewerAdapterFixture f;
 	auto &adapter = *f.adapter;
-	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_ros::studio::ViewerKind::Web),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	ASSERT_EQ(adapter.Viewers().Register(f.kWeb, mujoco_nexus::studio::ViewerKind::Web),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	auto status = adapter.ViewerRoleStatus(f.kWeb);
 	EXPECT_FALSE(status.active);
 	EXPECT_FALSE(status.slot_vacant);
@@ -1487,19 +1490,19 @@ TEST(ViewerRoleUi, WebRoleIsPassive)
 TEST(ViewerMutationGate, NativeGuardUnchanged)
 {
 	std::vector<std::string> logs;
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false,
-	                                                 [&](const std::string &msg) { logs.push_back(msg); });
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false,
+	                                                   [&](const std::string &msg) { logs.push_back(msg); });
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false,
-	                                          /*allow_web_active=*/false);
-	constexpr mujoco_ros::studio::ViewerConnectionId kWeb = 7;
-	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_ros::studio::ViewerKind::Web),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false,
+	                                            /*allow_web_active=*/false);
+	constexpr mujoco_nexus::studio::ViewerConnectionId kWeb = 7;
+	ASSERT_EQ(adapter.Viewers().Register(kWeb, mujoco_nexus::studio::ViewerKind::Web),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 
 	auto native_guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 	auto web_guard    = adapter.ViewerMutationGuard(kWeb);
@@ -1512,8 +1515,8 @@ TEST(ViewerMutationGate, NativeGuardUnchanged)
 	EXPECT_FALSE(native_guard());
 	EXPECT_FALSE(native_guard());
 	EXPECT_EQ(std::count(logs.begin(), logs.end(), "Active lease denied for native viewer"), 1);
-	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
-	          mujoco_ros::studio::ViewerRole::Active);
+	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Active);
 	EXPECT_TRUE(native_guard());
 }
 
@@ -1757,12 +1760,12 @@ TEST(ViewerMutationGate, DeniedDataWritesAreRevertedOnRealMjData)
 
 TEST(StudioBreadcrumbs, ControlLogDebugForwardsWhenSetAndStaysSilentWhenUnset)
 {
-	mujoco_ros::studio::StudioControlBackend silent(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend silent(/*eval_mode=*/false);
 	EXPECT_NO_THROW(silent.ControlLogDebug("ignored"));
 
 	std::vector<std::string> logs;
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false,
-	                                                 [&](const std::string &msg) { logs.push_back(msg); });
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false,
+	                                                   [&](const std::string &msg) { logs.push_back(msg); });
 	backend.ControlLogDebug("hello");
 	backend.ControlLogDebug("world");
 	ASSERT_EQ(logs.size(), 2u);
@@ -1773,15 +1776,15 @@ TEST(StudioBreadcrumbs, ControlLogDebugForwardsWhenSetAndStaysSilentWhenUnset)
 TEST(StudioBreadcrumbs, ActiveLeaseAndLoadRebindAreEdgeTriggered)
 {
 	std::vector<std::string> logs;
-	mujoco_ros::studio::StudioControlBackend backend(
+	mujoco_nexus::studio::StudioControlBackend backend(
 	    /*eval_mode=*/false, [&](const std::string &msg) { logs.push_back(msg); });
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_ros::rendering::OffscreenHost offscreen(mujoco_ros::rendering::CreateDisabledRenderBackend());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
+	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
 
 	auto guard = adapter.ViewerMutationGuard(adapter.NativeViewerId());
 	EXPECT_TRUE(guard());
@@ -1792,11 +1795,11 @@ TEST(StudioBreadcrumbs, ActiveLeaseAndLoadRebindAreEdgeTriggered)
 	ASSERT_EQ(std::count(logs.begin(), logs.end(), "Active lease denied for native viewer"), 1);
 
 	// Occupied Active slot: Passive re-registration cannot steal; take-control is denied.
-	constexpr mujoco_ros::studio::ViewerConnectionId kOther = 2;
-	ASSERT_EQ(adapter.Viewers().Register(kOther, mujoco_ros::studio::ViewerKind::Native),
-	          mujoco_ros::studio::ViewerRole::Active);
-	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_ros::studio::ViewerKind::Native),
-	          mujoco_ros::studio::ViewerRole::Passive);
+	constexpr mujoco_nexus::studio::ViewerConnectionId kOther = 2;
+	ASSERT_EQ(adapter.Viewers().Register(kOther, mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Active);
+	ASSERT_EQ(adapter.Viewers().Register(adapter.NativeViewerId(), mujoco_nexus::studio::ViewerKind::Native),
+	          mujoco_nexus::studio::ViewerRole::Passive);
 	logs.clear();
 	EXPECT_FALSE(adapter.NativeViewerTakeControl());
 	EXPECT_EQ(logs.size(), 1u);
@@ -1866,7 +1869,7 @@ TEST(StudioControlBackend, CopyBackCarriesEditedModelIntoSpecOnlyAfterAnEdit)
 	const mjtNum edited_spec_mass = 7.0;
 	body->mass                    = edited_spec_mass;
 
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	backend.OnModelBound(model);
 	backend.SetRecompileSpec(spec);
 
@@ -1885,7 +1888,7 @@ TEST(StudioControlBackend, CopyBackCarriesEditedModelIntoSpecOnlyAfterAnEdit)
 
 TEST(StudioControlBackend, CopyBackWithEditedModelAndNoSpecThrows)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	mjSpec *spec = mj_parseXMLString(kCopyBackXml, nullptr, nullptr, 0);
 	ASSERT_NE(spec, nullptr);
 	mjModel *model = mj_compile(spec, nullptr);

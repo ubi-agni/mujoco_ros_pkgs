@@ -45,14 +45,14 @@
 #include <string>
 #include <unistd.h>
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
 #include <controller_interface/controller.h>
 #include <controller_manager/controller_loader_interface.h>
 #include <hardware_interface/joint_state_interface.h>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 #include <mujoco_ros_control/default_robot_hw_sim.hpp>
 #include <mujoco_ros_control/mujoco_ros_control_plugin.hpp>
 #else
@@ -66,7 +66,8 @@
 
 TEST(MujocoRosControlTypes, PluginDerivesFromMujocoPlugin)
 {
-	EXPECT_TRUE((std::is_base_of<mujoco_ros::MujocoPlugin, mujoco_ros::control::MujocoRosControlPlugin>::value));
+	EXPECT_TRUE(
+	    (std::is_base_of<mujoco_nexus::ros::MujocoPlugin, mujoco_nexus::ros::control::MujocoRosControlPlugin>::value));
 }
 
 namespace {
@@ -74,12 +75,12 @@ int run_all_tests(int argc, char **argv)
 {
 	testing::InitGoogleTest(&argc, argv);
 #if MJR_ROS_VERSION == ROS_1
-	if (!ros::isInitialized()) {
-		ros::init(argc, argv, "mujoco_ros_control_test",
-		          ros::init_options::AnonymousName | ros::init_options::NoSigintHandler);
+	if (!::ros::isInitialized()) {
+		::ros::init(argc, argv, "mujoco_ros_control_test",
+		            ::ros::init_options::AnonymousName | ::ros::init_options::NoSigintHandler);
 	}
 	const int ret = RUN_ALL_TESTS();
-	ros::shutdown();
+	::ros::shutdown();
 	return ret;
 #else
 	if (!rclcpp::ok()) {
@@ -95,7 +96,8 @@ int run_all_tests(int argc, char **argv)
 #if MJR_ROS_VERSION == ROS_1
 TEST(MujocoRosControlTypes, DefaultHardwareDerivesFromRobotHWSim)
 {
-	EXPECT_TRUE((std::is_base_of<mujoco_ros::control::RobotHWSim, mujoco_ros::control::DefaultRobotHWSim>::value));
+	EXPECT_TRUE(
+	    (std::is_base_of<mujoco_nexus::ros::control::RobotHWSim, mujoco_nexus::ros::control::DefaultRobotHWSim>::value));
 }
 
 namespace {
@@ -135,11 +137,11 @@ ModelData load_model(const std::string &xml)
 
 void init_ros()
 {
-	if (!ros::isInitialized()) {
+	if (!::ros::isInitialized()) {
 		int argc         = 1;
 		char node_name[] = "mujoco_ros_control_test";
 		char *argv[]     = { node_name };
-		ros::init(argc, argv, "mujoco_ros_control_test", ros::init_options::AnonymousName);
+		::ros::init(argc, argv, "mujoco_ros_control_test", ::ros::init_options::AnonymousName);
 	}
 }
 
@@ -154,7 +156,7 @@ std::vector<transmission_interface::TransmissionInfo> transmissions_for(const st
 	return { transmission };
 }
 
-class ExposedDefaultRobotHWSim : public mujoco_ros::control::DefaultRobotHWSim
+class ExposedDefaultRobotHWSim : public mujoco_nexus::ros::control::DefaultRobotHWSim
 {
 public:
 	void SetTestPidGains(double p, double i = 0.0, double d = 0.0)
@@ -174,7 +176,7 @@ public:
 	void SetVelocityCommand(double command) { joint_velocity_command_[0] = command; }
 
 protected:
-	bool InitPidController(unsigned int joint_index, const ros::NodeHandle &pid_nh) override
+	bool InitPidController(unsigned int joint_index, const ::ros::NodeHandle &pid_nh) override
 	{
 		if (force_pid_failure_) {
 			return false;
@@ -188,7 +190,7 @@ protected:
 
 	void RegisterJointLimits(const std::string & /*joint_name*/,
 	                         const hardware_interface::JointHandle & /*joint_handle*/,
-	                         const ControlMethod /*ctrl_method*/, const ros::NodeHandle & /*joint_limit_nh*/,
+	                         const ControlMethod /*ctrl_method*/, const ::ros::NodeHandle & /*joint_limit_nh*/,
 	                         const urdf::Model *const /*urdf_model*/, int *const joint_type, double *const lower_limit,
 	                         double *const upper_limit, double *const effort_limit) override
 	{
@@ -265,12 +267,12 @@ TEST(DefaultRobotHWSim, EffortCommandUsesMotorWhenPresent)
 	init_ros();
 	auto model_data = load_model(kModelWithMotor);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("EffortJointInterface")));
 	hardware.SetEffortCommand(1.25);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_eff");
 	const int joint_id    = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
@@ -283,12 +285,12 @@ TEST(DefaultRobotHWSim, EffortCommandFallsBackToAppliedForce)
 	init_ros();
 	auto model_data = load_model(kModelWithoutActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("EffortJointInterface")));
 	hardware.SetEffortCommand(1.5);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int joint_id = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
 	EXPECT_NEAR(model_data.data->qfrc_applied[model_data.model->jnt_dofadr[joint_id]], 1.5, 1e-9);
@@ -299,12 +301,12 @@ TEST(DefaultRobotHWSim, PositionCommandUsesActuatorTarget)
 	init_ros();
 	auto model_data = load_model(kModelWithPositionActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("PositionJointInterface")));
 	hardware.SetPositionCommand(0.7);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_pos");
 	EXPECT_NEAR(model_data.data->ctrl[actuator_id], 0.7, 1e-9);
@@ -315,12 +317,12 @@ TEST(DefaultRobotHWSim, VelocityCommandUsesActuatorTarget)
 	init_ros();
 	auto model_data = load_model(kModelWithVelocityActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("VelocityJointInterface")));
 	hardware.SetVelocityCommand(0.4);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_vel");
 	EXPECT_NEAR(model_data.data->ctrl[actuator_id], 0.4, 1e-9);
@@ -331,14 +333,14 @@ TEST(DefaultRobotHWSim, PositionCommandWithoutActuatorUsesFallbackEffort)
 	init_ros();
 	auto model_data = load_model(kModelWithoutActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.SetTestPidGains(3.0);
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("PositionJointInterface")));
-	hardware.ReadSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.ReadSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 	hardware.SetPositionCommand(0.5);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int joint_id = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
 	EXPECT_NEAR(model_data.data->qfrc_applied[model_data.model->jnt_dofadr[joint_id]], 1.5, 1e-9);
@@ -349,14 +351,14 @@ TEST(DefaultRobotHWSim, VelocityCommandWithoutActuatorUsesFallbackEffort)
 	init_ros();
 	auto model_data = load_model(kModelWithoutActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.SetTestPidGains(2.0);
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("VelocityJointInterface")));
-	hardware.ReadSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.ReadSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 	hardware.SetVelocityCommand(0.75);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int joint_id = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
 	EXPECT_NEAR(model_data.data->qfrc_applied[model_data.model->jnt_dofadr[joint_id]], 1.5, 1e-9);
@@ -367,7 +369,7 @@ TEST(DefaultRobotHWSim, PositionFallbackRequiresPidGains)
 	init_ros();
 	auto model_data = load_model(kModelWithoutActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.ForcePidInitFailure();
 
 	EXPECT_FALSE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
@@ -379,7 +381,7 @@ TEST(DefaultRobotHWSim, VelocityFallbackRequiresPidGains)
 	init_ros();
 	auto model_data = load_model(kModelWithoutActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.ForcePidInitFailure();
 
 	EXPECT_FALSE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
@@ -391,12 +393,12 @@ TEST(DefaultRobotHWSim, IgnoreActuatorsForcesFallback)
 	init_ros();
 	auto model_data = load_model(kModelWithMotor);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("EffortJointInterface"), true));
 	hardware.SetEffortCommand(2.0);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_eff");
 	const int joint_id    = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
@@ -409,14 +411,14 @@ TEST(DefaultRobotHWSim, IgnoreActuatorsForcesPositionFallback)
 	init_ros();
 	auto model_data = load_model(kModelWithPositionActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.SetTestPidGains(3.0);
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("PositionJointInterface"), true));
-	hardware.ReadSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.ReadSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 	hardware.SetPositionCommand(0.5);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_pos");
 	const int joint_id    = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
@@ -429,14 +431,14 @@ TEST(DefaultRobotHWSim, IgnoreActuatorsForcesVelocityFallback)
 	init_ros();
 	auto model_data = load_model(kModelWithVelocityActuator);
 	ExposedDefaultRobotHWSim hardware;
-	ros::NodeHandle node_handle;
+	::ros::NodeHandle node_handle;
 	hardware.SetTestPidGains(2.0);
 
 	ASSERT_TRUE(hardware.InitSim(model_data.model.get(), model_data.data.get(), nullptr, "", node_handle, nullptr,
 	                             transmissions_for("VelocityJointInterface"), true));
-	hardware.ReadSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.ReadSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 	hardware.SetVelocityCommand(0.75);
-	hardware.WriteSim(ros::Time(1, 0), ros::Duration(0.02));
+	hardware.WriteSim(::ros::Time(1, 0), ::ros::Duration(0.02));
 
 	const int actuator_id = mj_name2id(model_data.model.get(), mjOBJ_ACTUATOR, "hinge_act_vel");
 	const int joint_id    = mj_name2id(model_data.model.get(), mjOBJ_JOINT, "hinge");
@@ -446,7 +448,7 @@ TEST(DefaultRobotHWSim, IgnoreActuatorsForcesVelocityFallback)
 
 namespace {
 // Records what ControlCallback hands to the hardware and how often controllers (re)start.
-class RecordingRobotHWSim : public mujoco_ros::control::RobotHWSim
+class RecordingRobotHWSim : public mujoco_nexus::ros::control::RobotHWSim
 {
 public:
 	RecordingRobotHWSim()
@@ -455,15 +457,15 @@ public:
 		registerInterface(&js_);
 	}
 
-	bool InitSim(const mjModel *, mjData *, mujoco_ros::ServerContext *, const std::string &, ros::NodeHandle,
+	bool InitSim(const mjModel *, mjData *, mujoco_nexus::ros::ServerContext *, const std::string &, ::ros::NodeHandle,
 	             const urdf::Model *const, std::vector<transmission_interface::TransmissionInfo>, bool) override
 	{
 		return true;
 	}
-	void ReadSim(ros::Time, ros::Duration period) override { read_periods.push_back(period); }
-	void WriteSim(ros::Time, ros::Duration) override {}
+	void ReadSim(::ros::Time, ::ros::Duration period) override { read_periods.push_back(period); }
+	void WriteSim(::ros::Time, ::ros::Duration) override {}
 
-	std::vector<ros::Duration> read_periods;
+	std::vector<::ros::Duration> read_periods;
 
 private:
 	hardware_interface::JointStateInterface js_;
@@ -475,8 +477,8 @@ std::atomic<int> g_controller_starts{ 0 };
 class StartCountingController : public controller_interface::Controller<hardware_interface::JointStateInterface>
 {
 public:
-	void starting(const ros::Time &) override { ++g_controller_starts; }
-	void update(const ros::Time &, const ros::Duration &) override {}
+	void starting(const ::ros::Time &) override { ++g_controller_starts; }
+	void update(const ::ros::Time &, const ::ros::Duration &) override {}
 };
 
 class StartCountingLoader : public controller_manager::ControllerLoaderInterface
@@ -491,18 +493,18 @@ public:
 	void reload() override {}
 };
 
-class ControlCallbackHarness : public mujoco_ros::control::MujocoRosControlPlugin
+class ControlCallbackHarness : public mujoco_nexus::ros::control::MujocoRosControlPlugin
 {
 public:
-	ControlCallbackHarness(const ros::NodeHandle &nh, double control_period_s)
+	ControlCallbackHarness(const ::ros::NodeHandle &nh, double control_period_s)
 	{
 		auto hw             = std::make_unique<RecordingRobotHWSim>();
 		hw_                 = hw.get();
 		robot_hw_sim_       = std::move(hw);
 		controller_manager_ = std::make_unique<controller_manager::ControllerManager>(hw_, nh);
 		controller_manager_->registerControllerLoader(std::make_shared<StartCountingLoader>());
-		ros::NodeHandle(nh, "counter").setParam("type", "test/StartCounting");
-		control_period_     = ros::Duration(control_period_s);
+		::ros::NodeHandle(nh, "counter").setParam("type", "test/StartCounting");
+		control_period_     = ::ros::Duration(control_period_s);
 		e_stop_active_      = false;
 		last_e_stop_active_ = false;
 		EXPECT_TRUE(controller_manager_->loadController("counter"));
@@ -521,12 +523,12 @@ public:
 };
 } // namespace
 
-// ControlCallback must derive its clock from mjData, not from ros::Time::now().
+// ControlCallback must derive its clock from mjData, not from ::ros::Time::now().
 TEST(MujocoRosControlCallback, SimTimeDrivesPeriodResetAndIgnoresRosClockGlitch)
 {
 	init_ros();
 	g_controller_starts = 0;
-	ros::NodeHandle nh("control_callback_test");
+	::ros::NodeHandle nh("control_callback_test");
 	ControlCallbackHarness plugin(nh, 0.001);
 	ModelData model_data = load_model(kModelWithoutActuator);
 	mjData *data         = model_data.data.get();
@@ -557,11 +559,11 @@ TEST(MujocoRosControlCallback, SimTimeDrivesPeriodResetAndIgnoresRosClockGlitch)
 
 	// A stale / jumping ROS clock must neither skew the period nor look like a sim reset.
 	const std::size_t reads_before_glitch = plugin.hw_->read_periods.size();
-	ros::Time::setNow(ros::Time(0, 1));
+	::ros::Time::setNow(::ros::Time(0, 1));
 	for (int i = 0; i < 5; ++i) {
 		step();
 	}
-	ros::Time::setNow(ros::Time(1000, 0));
+	::ros::Time::setNow(::ros::Time(1000, 0));
 	for (int i = 0; i < 5; ++i) {
 		step();
 	}
@@ -583,7 +585,8 @@ TEST(MujocoRosControlCallback, SimTimeDrivesPeriodResetAndIgnoresRosClockGlitch)
 #else
 TEST(MujocoRosControlTypes, DefaultSystemDerivesFromSystemInterface)
 {
-	EXPECT_TRUE((std::is_base_of<hardware_interface::SystemInterface, mujoco_ros::control::MujocoRosSystem>::value));
+	EXPECT_TRUE(
+	    (std::is_base_of<hardware_interface::SystemInterface, mujoco_nexus::ros::control::MujocoRosSystem>::value));
 }
 
 namespace {
@@ -721,7 +724,7 @@ TEST(MujocoRosControlSystem, EffortCommandUsesMotorWhenPresent)
 	auto model_data          = load_model(kModelWithMotor);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(
 	    system.initSim(node, hardware_info("effort"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -745,7 +748,7 @@ TEST(MujocoRosControlSystem, EffortCommandFallsBackToAppliedForce)
 	auto model_data          = load_model(kModelWithoutActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_fallback");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(
 	    system.initSim(node, hardware_info("effort"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -767,7 +770,7 @@ TEST(MujocoRosControlSystem, PositionCommandUsesActuatorTarget)
 	auto model_data          = load_model(kModelWithPositionActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_position");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(
 	    system.initSim(node, hardware_info("position"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -789,7 +792,7 @@ TEST(MujocoRosControlSystem, VelocityCommandUsesActuatorTarget)
 	auto model_data          = load_model(kModelWithVelocityActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_velocity");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(
 	    system.initSim(node, hardware_info("velocity"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -811,7 +814,7 @@ TEST(MujocoRosControlSystem, PositionCommandWithoutActuatorUsesFallbackEffort)
 	auto model_data          = load_model(kModelWithoutActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_position_fallback");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(system.initSim(node, hardware_info("position", false, 3.0), model_data.model.get(),
 	                           model_data.data.get(), update_rate));
@@ -833,7 +836,7 @@ TEST(MujocoRosControlSystem, VelocityCommandWithoutActuatorUsesFallbackEffort)
 	auto model_data          = load_model(kModelWithoutActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_velocity_fallback");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(system.initSim(node, hardware_info("velocity", false, 2.0), model_data.model.get(),
 	                           model_data.data.get(), update_rate));
@@ -855,7 +858,7 @@ TEST(MujocoRosControlSystem, PositionFallbackRequiresGain)
 	auto model_data = load_model(kModelWithoutActuator);
 	auto node       = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_position_missing_gain");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	EXPECT_FALSE(
 	    system.initSim(node, hardware_info("position"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -867,7 +870,7 @@ TEST(MujocoRosControlSystem, VelocityFallbackRequiresGain)
 	auto model_data = load_model(kModelWithoutActuator);
 	auto node       = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_velocity_missing_gain");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	EXPECT_FALSE(
 	    system.initSim(node, hardware_info("velocity"), model_data.model.get(), model_data.data.get(), update_rate));
@@ -879,7 +882,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesFallback)
 	auto model_data          = load_model(kModelWithMotor);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_ignore");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(
 	    system.initSim(node, hardware_info("effort", true), model_data.model.get(), model_data.data.get(), update_rate));
@@ -903,7 +906,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesPositionFallback)
 	auto model_data          = load_model(kModelWithPositionActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_ignore_position");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(system.initSim(node, hardware_info("position", true, 3.0), model_data.model.get(), model_data.data.get(),
 	                           update_rate));
@@ -927,7 +930,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesVelocityFallback)
 	auto model_data          = load_model(kModelWithVelocityActuator);
 	auto node                = std::make_shared<rclcpp_lifecycle::LifecycleNode>("control_test_node_ignore_velocity");
 	unsigned int update_rate = 50;
-	mujoco_ros::control::MujocoRosSystem system;
+	mujoco_nexus::ros::control::MujocoRosSystem system;
 
 	ASSERT_TRUE(system.initSim(node, hardware_info("velocity", true, 2.0), model_data.model.get(), model_data.data.get(),
 	                           update_rate));

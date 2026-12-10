@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/description_source_resolve.hpp>
+#include <mujoco_nexus/ros/studio/description_source_resolve.hpp>
 
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::ros::studio {
 
 namespace {
 
@@ -73,4 +73,4 @@ std::string ResolveDescriptionSourceToText(const DescriptionSource &source)
 	return ReadTopic(source.topic);
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::ros::studio

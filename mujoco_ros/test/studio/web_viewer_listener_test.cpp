@@ -24,29 +24,29 @@
 #include <gtest/gtest.h>
 #include <zlib.h>
 
-#include <mujoco_ros/studio/viewer_registry.hpp>
-#include <mujoco_ros/studio/web/session_table.hpp>
-#include <mujoco_ros/studio/web/web_viewer_listener.hpp>
+#include <mujoco_nexus/studio/viewer_registry.hpp>
+#include <mujoco_nexus/studio/web/session_table.hpp>
+#include <mujoco_nexus/studio/web/web_viewer_listener.hpp>
 #include <studio/web/web_ui_port.h>
 
 #include "web_test_client.hpp"
 
 namespace {
 
-using namespace mujoco_ros::test::web;
+using namespace mujoco_nexus::test::web;
 using namespace std::chrono_literals;
 
 using mujoco::studio::UiFrameBatch;
 using mujoco::studio::WebUiPort;
-using mujoco_ros::studio::ActiveSlotState;
-using mujoco_ros::studio::ViewerKind;
-using mujoco_ros::studio::ViewerRegistry;
-using mujoco_ros::studio::ViewerRole;
-using mujoco_ros::studio::web::Clock;
-using mujoco_ros::studio::web::SessionTable;
-using mujoco_ros::studio::web::UiFrameWindow;
-using mujoco_ros::studio::web::WebViewerListener;
-using mujoco_ros::studio::web::WebViewerOptions;
+using mujoco_nexus::studio::ActiveSlotState;
+using mujoco_nexus::studio::ViewerKind;
+using mujoco_nexus::studio::ViewerRegistry;
+using mujoco_nexus::studio::ViewerRole;
+using mujoco_nexus::studio::web::Clock;
+using mujoco_nexus::studio::web::SessionTable;
+using mujoco_nexus::studio::web::UiFrameWindow;
+using mujoco_nexus::studio::web::WebViewerListener;
+using mujoco_nexus::studio::web::WebViewerOptions;
 
 /// A WebSocket upgrade request as a browser sends it; returns the listener's answer (101 or a refusal).
 http::response<http::string_body> Upgrade(int port, const std::string &target, const std::string &host,

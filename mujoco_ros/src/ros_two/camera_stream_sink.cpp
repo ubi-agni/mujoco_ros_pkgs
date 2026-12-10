@@ -1,8 +1,8 @@
-#include <mujoco_ros/ros_two/camera_stream_sink.hpp>
+#include <mujoco_nexus/ros/ros_two/camera_stream_sink.hpp>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <sensor_msgs/image_encodings.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace mujoco_ros::ros_two {
+namespace mujoco_nexus::ros::ros_two {
 
 namespace {
 
@@ -150,4 +150,4 @@ void CameraStreamSink::Publish(std::size_t index, rendering::PlaneKind plane, co
 	channel.info->publish(info);
 }
 
-} // namespace mujoco_ros::ros_two
+} // namespace mujoco_nexus::ros::ros_two

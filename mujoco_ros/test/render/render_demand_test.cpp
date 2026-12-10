@@ -4,10 +4,10 @@
 #include <chrono>
 #include <stdexcept>
 
-#include <mujoco_ros/rendering/render_demand.hpp>
-#include <mujoco_ros/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/render_demand.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 TEST(RenderDemand, PythonOneShotDoesNotAdvanceRosCadence)
 {
@@ -156,4 +156,4 @@ TEST(RenderDemand, MixedConsumersUnionExplicitPlanesUnlessOneWantsAll)
 	EXPECT_EQ(scheduler.ResolvePlanes(narrowed, camera_planes), PlaneMask::kRgb | PlaneMask::kDepth);
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

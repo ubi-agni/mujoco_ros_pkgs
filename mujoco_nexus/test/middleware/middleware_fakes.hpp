@@ -1,8 +1,8 @@
 #pragma once
 
-#include <mujoco_ros/middleware/detail/i_control_backend.hpp>
-#include <mujoco_ros/middleware/i_config_source.hpp>
-#include <mujoco_ros/middleware/i_time_publisher.hpp>
+#include <mujoco_nexus/middleware/detail/i_control_backend.hpp>
+#include <mujoco_nexus/middleware/i_config_source.hpp>
+#include <mujoco_nexus/middleware/i_time_publisher.hpp>
 
 #include <cstdio>
 #include <functional>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros::middleware::test_support {
+namespace mujoco_nexus::middleware::test_support {
 
 class FakeConfigSource : public IConfigSource
 {
@@ -186,7 +186,7 @@ public:
 	int reload_requests           = 0;
 	int reload_world_requests     = 0;
 	std::string reload_world_path;
-	std::optional<mujoco_ros::WorldPlacement> reload_world_pose;
+	std::optional<mujoco_nexus::WorldPlacement> reload_world_pose;
 	int shutdown_calls  = 0;
 	int copy_back_calls = 0;
 	// Manual steps: what the snapshot reports, and how often a client cancelled or collected it.
@@ -237,4 +237,4 @@ private:
 	}
 };
 
-} // namespace mujoco_ros::middleware::test_support
+} // namespace mujoco_nexus::middleware::test_support

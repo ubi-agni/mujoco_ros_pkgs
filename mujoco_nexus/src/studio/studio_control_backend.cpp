@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 
 #include <mujoco/mujoco.h>
 #include <studio/sim/model_holder.h>
@@ -18,7 +18,7 @@
 #include <thread>
 #include <utility>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -1286,4 +1286,4 @@ void StudioControlBackend::ControlLogError(const std::string &message)
 	std::fprintf(stderr, "%s ERROR: %s\n", kLogPrefix, message.c_str());
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

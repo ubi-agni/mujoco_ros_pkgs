@@ -37,8 +37,8 @@
 #include <gtest/gtest.h>
 #include <cstdint>
 #include <fstream>
-#include <mujoco_ros/ascii_stl_convert.hpp>
-#include <mujoco_ros/mesh_uri_prep.hpp>
+#include <mujoco_nexus/ascii_stl_convert.hpp>
+#include <mujoco_nexus/mesh_uri_prep.hpp>
 
 namespace fs = std::filesystem;
 
@@ -71,40 +71,40 @@ void WriteMinimalBinaryStl(const fs::path &path)
 
 TEST(MeshUriPrep, AbsolutePathUnchanged)
 {
-	auto p = mujoco_ros::NormalizeMeshUri("/tmp/foo.obj", std::nullopt);
+	auto p = mujoco_nexus::NormalizeMeshUri("/tmp/foo.obj", std::nullopt);
 	EXPECT_EQ(p, fs::path("/tmp/foo.obj"));
 }
 
 TEST(MeshUriPrep, StripsFileScheme)
 {
-	auto p = mujoco_ros::NormalizeMeshUri("file:///tmp/foo.obj", std::nullopt);
+	auto p = mujoco_nexus::NormalizeMeshUri("file:///tmp/foo.obj", std::nullopt);
 	EXPECT_EQ(p, fs::path("/tmp/foo.obj"));
 }
 
 TEST(MeshUriPrep, RelativeRequiresParent)
 {
-	EXPECT_THROW(mujoco_ros::NormalizeMeshUri("meshes/a.obj", std::nullopt), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::NormalizeMeshUri("meshes/a.obj", std::nullopt), std::runtime_error);
 }
 
 TEST(MeshUriPrep, RelativeJoinsParent)
 {
-	auto p = mujoco_ros::NormalizeMeshUri("meshes/a.obj", fs::path("/robot/dir"));
+	auto p = mujoco_nexus::NormalizeMeshUri("meshes/a.obj", fs::path("/robot/dir"));
 	EXPECT_EQ(p, fs::path("/robot/dir/meshes/a.obj"));
 }
 
 TEST(MeshUriPrep, PackageShareResolvesMujocoNexus)
 {
-	const std::string share = mujoco_ros::ResolvePackageShare("mujoco_nexus");
+	const std::string share = mujoco_nexus::ResolvePackageShare("mujoco_nexus");
 	ASSERT_FALSE(share.empty());
 	EXPECT_TRUE(fs::exists(fs::path(share) / "assets" / "default_world.xml"))
 	    << "expected installed/share assets; build+install overlay first";
-	auto p = mujoco_ros::NormalizeMeshUri("package://mujoco_nexus/assets/default_world.xml", std::nullopt);
+	auto p = mujoco_nexus::NormalizeMeshUri("package://mujoco_nexus/assets/default_world.xml", std::nullopt);
 	EXPECT_TRUE(fs::exists(p));
 }
 
 TEST(MeshUriPrep, UnknownSchemeThrows)
 {
-	EXPECT_THROW(mujoco_ros::NormalizeMeshUri("http://x/a.obj", std::nullopt), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::NormalizeMeshUri("http://x/a.obj", std::nullopt), std::runtime_error);
 }
 
 TEST(MeshUriPrep, GlbRewritesToSiblingStl)
@@ -115,7 +115,7 @@ TEST(MeshUriPrep, GlbRewritesToSiblingStl)
 	WriteMinimalBinaryStl(root / "meshes" / "visual" / "Link0_body.STL");
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/Link0_body.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_EQ(prep.working_urdf.find(".glb"), std::string::npos);
 	EXPECT_NE(prep.working_urdf.find("filename=\"Link0_body.STL\""), std::string::npos);
 	EXPECT_EQ(prep.working_urdf.find("meshes/visual"), std::string::npos);
@@ -130,7 +130,7 @@ TEST(MeshUriPrep, BasenameMapForObj)
 	std::ofstream(root / "meshes" / "collision" / "hull.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><collision><geometry><mesh filename="meshes/collision/hull.obj"/></geometry></collision></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_NE(prep.working_urdf.find("filename=\"hull.obj\""), std::string::npos);
 	EXPECT_EQ(prep.working_urdf.find("meshes/collision"), std::string::npos);
 	ASSERT_EQ(prep.basename_to_dir.count("hull.obj"), 1u);
@@ -149,7 +149,7 @@ TEST(MeshUriPrep, DuplicateBasenameDifferentDirsUniquifies)
          <visual><geometry><mesh filename="a/same.obj"/></geometry></visual>
          <collision><geometry><mesh filename="b/same.obj"/></geometry></collision>
        </link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_NE(prep.working_urdf.find("filename=\"same.obj\""), std::string::npos);
 	// Second mesh gets a unique basename so mjVFS can load both.
 	EXPECT_EQ(prep.basename_to_dir.size(), 2u);
@@ -170,7 +170,7 @@ TEST(MeshUriPrep, GlbMissingGeometryAndStlThrows)
 	std::ofstream(root / "meshes" / "visual" / "only.glb") << "glb";
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/only.glb"/></geometry></visual></link></robot>)";
-	EXPECT_THROW(mujoco_ros::PrepareUrdfMeshes(urdf, root), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::PrepareUrdfMeshes(urdf, root), std::runtime_error);
 }
 
 TEST(MeshUriPrep, CollisionGlbThrows)
@@ -180,7 +180,7 @@ TEST(MeshUriPrep, CollisionGlbThrows)
 	std::ofstream(root / "meshes" / "collision" / "c.glb") << "glb";
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><collision><geometry><mesh filename="meshes/collision/c.glb"/></geometry></collision></link></robot>)";
-	EXPECT_THROW(mujoco_ros::PrepareUrdfMeshes(urdf, root), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::PrepareUrdfMeshes(urdf, root), std::runtime_error);
 }
 
 TEST(MeshUriPrep, AsciiStlFallsBackToConvexHullObj)
@@ -192,7 +192,7 @@ TEST(MeshUriPrep, AsciiStlFallsBackToConvexHullObj)
 	std::ofstream(root / "meshes" / "collision" / "Link0_body_convex_hull.OBJ") << kMinimalObj;
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/Link0_body.stl"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_NE(prep.working_urdf.find("filename=\"Link0_body_convex_hull.OBJ\""), std::string::npos);
 	ASSERT_EQ(prep.basename_to_dir.count("Link0_body_convex_hull.OBJ"), 1u);
 	EXPECT_EQ(prep.basename_to_dir.at("Link0_body_convex_hull.OBJ"), (root / "meshes" / "collision").string() + "/");
@@ -208,7 +208,7 @@ TEST(MeshUriPrep, AsciiStlPrefersDirectCollisionObj)
 	std::ofstream(root / "meshes" / "collision" / "part_convex_hull.obj") << kMinimalObj;
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/part.stl"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_NE(prep.working_urdf.find("filename=\"part.obj\""), std::string::npos);
 	EXPECT_EQ(prep.working_urdf.find("convex_hull"), std::string::npos);
 }
@@ -221,13 +221,13 @@ TEST(MeshUriPrep, AsciiStlConvertOptionUsesCachedBinary)
 	std::ofstream(ascii) << kAsciiStl;
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><collision><geometry><mesh filename="meshes/collision/part.stl"/></geometry></collision></link></robot>)";
-	mujoco_ros::MeshPrepOptions opts;
+	mujoco_nexus::MeshPrepOptions opts;
 	opts.convert_ascii_stl = true;
-	auto prep              = mujoco_ros::PrepareUrdfMeshes(urdf, root, opts);
-	const auto cached      = mujoco_ros::ConvertAsciiStlToCachedBinary(ascii);
+	auto prep              = mujoco_nexus::PrepareUrdfMeshes(urdf, root, opts);
+	const auto cached      = mujoco_nexus::ConvertAsciiStlToCachedBinary(ascii);
 	ASSERT_EQ(prep.basename_to_dir.count(cached.filename().string()), 1u);
 	EXPECT_EQ(prep.basename_to_dir.at(cached.filename().string()), cached.parent_path().string() + "/");
-	EXPECT_FALSE(mujoco_ros::IsAsciiStlFile(cached));
+	EXPECT_FALSE(mujoco_nexus::IsAsciiStlFile(cached));
 }
 
 TEST(MeshUriPrep, AsciiStlNoFallbackThrowsConvertHint)
@@ -238,7 +238,7 @@ TEST(MeshUriPrep, AsciiStlNoFallbackThrowsConvertHint)
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/only.stl"/></geometry></visual></link></robot>)";
 	try {
-		mujoco_ros::PrepareUrdfMeshes(urdf, root);
+		mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 		FAIL() << "expected throw";
 	} catch (const std::runtime_error &e) {
 		EXPECT_NE(std::string(e.what()).find("description.convert_ascii_stl:=true"), std::string::npos);
@@ -254,7 +254,7 @@ TEST(MeshUriPrep, TexturedGlbRewritesToCachedObj)
 	fs::copy_file(fixture, root / "meshes" / "visual" / "textured_tri.glb", fs::copy_options::overwrite_existing);
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/textured_tri.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_EQ(prep.working_urdf.find(".glb"), std::string::npos);
 	EXPECT_EQ(prep.working_urdf.find("meshes/visual"), std::string::npos);
 	ASSERT_FALSE(prep.glb_visual_bindings.empty());
@@ -282,7 +282,7 @@ TEST(MeshUriPrep, MultipleTexturedGlbsGetUniqueBasenames)
 	std::string urdf =
 	    R"(<robot name="r"><link name="l0"><visual><geometry><mesh filename="meshes/visual/Link0_body.glb"/></geometry></visual></link>)"
 	    R"(<link name="l1"><visual><geometry><mesh filename="meshes/visual/Link1_body.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	ASSERT_EQ(prep.glb_visual_bindings.size(), 2u);
 	EXPECT_NE(prep.glb_visual_bindings[0].mesh_basename, prep.glb_visual_bindings[1].mesh_basename);
 	EXPECT_NE(prep.glb_visual_bindings[0].texture_basename, prep.glb_visual_bindings[1].texture_basename);
@@ -299,7 +299,7 @@ TEST(MeshUriPrep, NoUvGlbWritesUntexturedObjWithoutSiblingStl)
 	fs::copy_file(glb_fixture, root / "meshes" / "visual" / "no_uv.glb", fs::copy_options::overwrite_existing);
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/no_uv.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	EXPECT_EQ(prep.working_urdf.find(".glb"), std::string::npos);
 	EXPECT_EQ(prep.working_urdf.find(".STL"), std::string::npos);
 	ASSERT_FALSE(prep.glb_visual_bindings.empty());
@@ -318,7 +318,7 @@ TEST(MeshUriPrep, FactorOnlyGlbWithoutSiblingStlSucceeds)
 	fs::copy_file(glb_fixture, root / "meshes" / "visual" / "factor_only.glb", fs::copy_options::overwrite_existing);
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/factor_only.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	ASSERT_FALSE(prep.glb_visual_bindings.empty());
 	EXPECT_TRUE(prep.glb_visual_bindings.front().has_rgba);
 	EXPECT_NE(prep.glb_visual_bindings.front().mesh_basename.find(".obj"), std::string::npos);
@@ -333,7 +333,7 @@ TEST(MeshUriPrep, MultiMaterialGlbEmitsOneVisualPerColor)
 	fs::copy_file(glb_fixture, root / "meshes" / "visual" / "two_colors.glb", fs::copy_options::overwrite_existing);
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual name="v"><origin xyz="0 0 1"/><geometry><mesh filename="meshes/visual/two_colors.glb"/></geometry></visual></link></robot>)";
-	auto prep = mujoco_ros::PrepareUrdfMeshes(urdf, root);
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, root);
 	ASSERT_EQ(prep.glb_visual_bindings.size(), 2u);
 	EXPECT_NE(prep.glb_visual_bindings[0].mesh_basename, prep.glb_visual_bindings[1].mesh_basename);
 	EXPECT_NE(prep.glb_visual_bindings[0].material_name, prep.glb_visual_bindings[1].material_name);

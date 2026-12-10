@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/web/asset_probe.hpp>
+#include <mujoco_nexus/studio/web/asset_probe.hpp>
 
 #include <sys/wait.h>
 
@@ -11,7 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 namespace {
 
@@ -191,4 +191,4 @@ ClientAssets ResolveClientAssets(const std::string &dist_override, const std::st
 	return assets;
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

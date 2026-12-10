@@ -6,13 +6,13 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_converter.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/initial_load.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/description_converter.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -97,7 +97,7 @@ mjSpec *ParseOneBody()
 	return spec;
 }
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -106,14 +106,14 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-struct NoPlugins : mujoco_ros::IPluginAdapterFactory
+struct NoPlugins : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override { return {}; }
 };
 
 std::string UniqueDir(const char *stem)
@@ -131,14 +131,14 @@ TEST(ComposeRobotCacheIntoWorldSpec, ReturnsEditableSpecThatCompilesWithoutMeshV
 	const std::string world = (dir / "world.xml").string();
 	std::ofstream(world) << World(kCrate);
 
-	mujoco_ros::RobotCacheRef ref;
+	mujoco_nexus::RobotCacheRef ref;
 	const std::string mjb =
-	    mujoco_ros::SaveDescriptionToTempMjb((dir / "robot" / "mesh_robot.urdf").string(), "", nullptr, {}, false, "",
-	                                         mujoco_ros::BaseMode::kFixed, nullptr, &ref);
+	    mujoco_nexus::SaveDescriptionToTempMjb((dir / "robot" / "mesh_robot.urdf").string(), "", nullptr, {}, false, "",
+	                                           mujoco_nexus::BaseMode::kFixed, nullptr, &ref);
 	std::remove(mjb.c_str());
 	ASSERT_FALSE(ref.path.empty());
 
-	mjSpec *spec = mujoco_ros::ComposeRobotCacheIntoWorldSpec(ref.path, world, ref.compose_options);
+	mjSpec *spec = mujoco_nexus::ComposeRobotCacheIntoWorldSpec(ref.path, world, ref.compose_options);
 	ASSERT_NE(spec, nullptr);
 	EXPECT_NE(mjs_findElement(spec, mjOBJ_GEOM, "crate"), nullptr) << "the world is part of the composed spec";
 	mjsElement *body = mjs_firstElement(spec, mjOBJ_BODY);
@@ -217,18 +217,19 @@ struct CachedRobotFixture
 		world = (fs::path(dir) / "world.xml").string();
 		std::ofstream(world) << World();
 		const std::string mjb =
-		    mujoco_ros::SaveDescriptionToTempMjb((fs::path(dir) / "robot.urdf").string(), "", nullptr, {}, false, "",
-		                                         mujoco_ros::BaseMode::kFixed, nullptr, &ref);
+		    mujoco_nexus::SaveDescriptionToTempMjb((fs::path(dir) / "robot.urdf").string(), "", nullptr, {}, false, "",
+		                                           mujoco_nexus::BaseMode::kFixed, nullptr, &ref);
 		std::remove(mjb.c_str());
 	}
 	~CachedRobotFixture() { fs::remove_all(dir); }
-	std::string Hash(const std::string &robot, const std::string &world_file, const mujoco_ros::ComposeOptions &options)
+	std::string Hash(const std::string &robot, const std::string &world_file,
+	                 const mujoco_nexus::ComposeOptions &options)
 	{
-		return mujoco_ros::HashComposeInputs(robot, world_file, options);
+		return mujoco_nexus::HashComposeInputs(robot, world_file, options);
 	}
 	std::string dir;
 	std::string world;
-	mujoco_ros::RobotCacheRef ref;
+	mujoco_nexus::RobotCacheRef ref;
 };
 
 TEST(LazySpecHash, SameInputsHashEqualAndEachInputChangesIt)
@@ -250,12 +251,12 @@ TEST(LazySpecHash, SameInputsHashEqualAndEachInputChangesIt)
 	}
 	EXPECT_NE(f.Hash(edited_cache, f.world, f.ref.compose_options), base) << "robot cache bytes";
 
-	mujoco_ros::ComposeOptions other = f.ref.compose_options;
+	mujoco_nexus::ComposeOptions other = f.ref.compose_options;
 	other.prefix += "other_";
 	EXPECT_NE(f.Hash(f.ref.path, f.world, other), base) << "prefix";
-	other = f.ref.compose_options;
-	other.base_mode =
-	    other.base_mode == mujoco_ros::BaseMode::kFixed ? mujoco_ros::BaseMode::kFree : mujoco_ros::BaseMode::kFixed;
+	other           = f.ref.compose_options;
+	other.base_mode = other.base_mode == mujoco_nexus::BaseMode::kFixed ? mujoco_nexus::BaseMode::kFree :
+	                                                                      mujoco_nexus::BaseMode::kFixed;
 	EXPECT_NE(f.Hash(f.ref.path, f.world, other), base) << "base mode";
 	const mjtNum pos[3] = { 0.1, 0.2, 0.3 };
 	other               = f.ref.compose_options;
@@ -273,10 +274,10 @@ TEST(LazySpecHash, MissingInputThrows)
 }
 
 // The host side of the callback, driven with hand-made sessions.
-mujoco_ros::studio::WorldReloadSession HandMadeSession(std::string stored, std::string current, int *compose_calls,
-                                                       bool compose_throws)
+mujoco_nexus::studio::WorldReloadSession HandMadeSession(std::string stored, std::string current, int *compose_calls,
+                                                         bool compose_throws)
 {
-	mujoco_ros::studio::WorldReloadSession session;
+	mujoco_nexus::studio::WorldReloadSession session;
 	session.composed_inputs_hash = std::move(stored);
 	session.hash_compose_inputs  = [current] { return current; };
 	session.compose_spec         = [compose_calls, compose_throws]() -> mjSpec         *{
@@ -291,7 +292,7 @@ mujoco_ros::studio::WorldReloadSession HandMadeSession(std::string stored, std::
 
 TEST(LazySpecBackend, WithoutASessionThereIsNoSpecAndNothingToReport)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	std::string error;
 	EXPECT_EQ(backend.ComposeLiveSpec(error), nullptr);
 	EXPECT_TRUE(error.empty()) << "a model without a session is the quiet no-spec state: " << error;
@@ -299,7 +300,7 @@ TEST(LazySpecBackend, WithoutASessionThereIsNoSpecAndNothingToReport)
 
 TEST(LazySpecBackend, MatchingHashComposesTheSpec)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	int calls = 0;
 	backend.SetWorldReloadSession(HandMadeSession("h", "h", &calls, false));
 	std::string error;
@@ -313,7 +314,7 @@ TEST(LazySpecBackend, MatchingHashComposesTheSpec)
 
 TEST(LazySpecBackend, ChangedHashReportsAndDoesNotCompose)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	int calls = 0;
 	backend.SetWorldReloadSession(HandMadeSession("at_load", "changed", &calls, false));
 	std::string error;
@@ -324,7 +325,7 @@ TEST(LazySpecBackend, ChangedHashReportsAndDoesNotCompose)
 
 TEST(LazySpecBackend, ComposeFailureIsReportedWithItsReason)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
 	int calls = 0;
 	backend.SetWorldReloadSession(HandMadeSession("h", "h", &calls, true));
 	std::string error;
@@ -345,10 +346,10 @@ protected:
 		world_path_ = (dir_ / "world.xml").string();
 		WriteWorld(World());
 
-		bundle_.urdf.kind = mujoco_ros::DescriptionSource::Kind::kFile;
+		bundle_.urdf.kind = mujoco_nexus::DescriptionSource::Kind::kFile;
 		bundle_.urdf.path = (dir_ / "robot.urdf").string();
-		bundle_.base_mode = mujoco_ros::BaseMode::kFixed;
-		const auto load   = mujoco_ros::studio::ResolveInitialLoad(world_path_, bundle_);
+		bundle_.base_mode = mujoco_nexus::BaseMode::kFixed;
+		const auto load   = mujoco_nexus::studio::ResolveInitialLoad(world_path_, bundle_);
 		// Studio may load it again (stock reload), so it lives until the test ends.
 		other_mjbs_.push_back(load.temp_file);
 		ASSERT_TRUE(load.world_reload.has_value());
@@ -356,7 +357,7 @@ protected:
 
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(factory_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -421,23 +422,23 @@ protected:
 	{
 		const std::string other_world = (dir_ / "other_world.xml").string();
 		std::ofstream(other_world) << World(kCrate);
-		const auto other = mujoco_ros::studio::ResolveInitialLoad(other_world, bundle_);
+		const auto other = mujoco_nexus::studio::ResolveInitialLoad(other_world, bundle_);
 		other_mjbs_.push_back(other.temp_file);
 		return other.temp_file;
 	}
 
 	fs::path dir_;
 	std::string world_path_;
-	mujoco_ros::DescriptionBundle bundle_;
+	mujoco_nexus::DescriptionBundle bundle_;
 	std::vector<std::string> other_mjbs_;
 	NoConfig no_config_;
 	NullClock clock_;
 	NoPlugins factory_;
 	int host_spec_requests_ = 0;
-	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 

@@ -1,4 +1,4 @@
-#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_nexus/runtime_options.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 namespace {
 
 RuntimeOptionsPatchResult RejectPatch(std::string field, std::string message)
@@ -534,4 +534,4 @@ void WriteRuntimeOptions(const RuntimeOptionsSnapshot &snapshot, mjOption &optio
 	SetBit(option.disableflags, mjDSBL_MULTICCD, !snapshot.multiccd);
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

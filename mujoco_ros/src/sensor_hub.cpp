@@ -5,14 +5,14 @@
  *  All rights reserved.
  */
 
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 
 #include <algorithm>
 #include <stdexcept>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 
 SensorStreamBase *SensorHubView::Get(const std::string &name) const
 {
@@ -115,4 +115,4 @@ void SensorHub::WarnIfEmptyLocked() const
 	MJR_WARN("Sensor hub accessed but no plugin with sensor capability loaded");
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

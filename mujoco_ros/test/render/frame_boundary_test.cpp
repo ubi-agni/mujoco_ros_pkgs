@@ -7,10 +7,10 @@
 #include <limits>
 #include <thread>
 
-#include <mujoco_ros/rendering/frame_boundary.hpp>
-#include <mujoco_ros/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/frame_boundary.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 namespace {
 
 FrameLayout Layout(int width, int height)
@@ -422,4 +422,4 @@ TEST(FrameBoundary, BootstrapCapacitySupportsFourCameraLatestRgb)
 	EXPECT_GE(BootstrapFrameSlotCapacity(), ComputeFrameSlotCapacity(cameras));
 }
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

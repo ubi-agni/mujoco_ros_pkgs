@@ -40,16 +40,16 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #endif
 
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 #include <mujoco_ros_sensors/native_sensor_streams.hpp>
 
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <algorithm>
 #include <type_traits>
 #include <utility>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 namespace {
 bool IsGapSensorType(int type)
@@ -159,7 +159,7 @@ bool MujocoRosSensorsPlugin::Load(const mjModel *model, mjData *data)
 	if (rosparam_config_.hasMember("namespace")) {
 		sensors_namespace = static_cast<std::string>(rosparam_config_["namespace"]);
 	}
-	sensors_nh_ = ros::NodeHandle("/" + sensors_namespace);
+	sensors_nh_ = ::ros::NodeHandle("/" + sensors_namespace);
 #else
 	sensors_nh_ = get_node();
 #endif
@@ -345,7 +345,7 @@ void MujocoRosSensorsPlugin::LastStageCallback(const mjModel *model, mjData *dat
 	}
 }
 
-mujoco_ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &name) const
+mujoco_nexus::ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &name) const
 {
 	const auto it = streams_.find(name);
 	if (it == streams_.end() || !it->second->is_public()) {
@@ -780,6 +780,6 @@ void MujocoRosSensorsPlugin::Reset()
 	}
 }
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::sensors::MujocoRosSensorsPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::sensors::MujocoRosSensorsPlugin, mujoco_nexus::ros::MujocoPlugin)

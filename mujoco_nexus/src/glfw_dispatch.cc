@@ -14,7 +14,7 @@
 
 /* slight modifications by David P. Leins */
 
-#include <mujoco_ros/glfw_dispatch.h>
+#include <mujoco_nexus/glfw_dispatch.h>
 
 #ifdef mjGLFW_DYNAMIC_SYMBOLS
 #ifdef _MSC_VER
@@ -28,7 +28,7 @@
 #include <cstdlib>
 #include <iostream>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 // return dispatch table for glfw functions
 const struct Glfw &Glfw(void *dlhandle)
 {
@@ -132,4 +132,4 @@ const struct Glfw &Glfw(void *dlhandle)
 	}();
 	return glfw;
 }
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

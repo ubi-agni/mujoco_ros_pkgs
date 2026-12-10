@@ -40,9 +40,9 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_msgs/srv/get_plugin_stats.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
 #include <mujoco_ros_testing_utils/spinning_client_node.hpp>
@@ -65,9 +65,10 @@
 
 #if MJR_ROS_VERSION == ROS_2
 
-using namespace mujoco_ros;
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 using namespace std::chrono_literals;
 
 namespace {

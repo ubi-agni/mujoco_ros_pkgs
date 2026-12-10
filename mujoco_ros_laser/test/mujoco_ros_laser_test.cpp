@@ -37,9 +37,9 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 #include <mujoco_ros_laser/laser.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
 #include <mujoco_ros_testing_utils/spinning_client_node.hpp>
@@ -61,10 +61,11 @@
 #include <utility>
 #include <vector>
 
-using namespace mujoco_ros;
-using namespace mujoco_ros::sensors::laser;
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using namespace mujoco_nexus::ros::sensors::laser;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 using namespace std::chrono_literals;
 
 namespace {
@@ -237,8 +238,8 @@ TEST_F(LaserStudioFixture, PublishesLaserScan)
 	int64_t time_ns = 0;
 	int64_t step_ns = 0;
 	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
-		time_ns = mujoco_ros::util::simTimeToNanoseconds(d->time);
-		step_ns = mujoco_ros::util::simTimeToNanoseconds(m->opt.timestep);
+		time_ns = mujoco_nexus::ros::util::simTimeToNanoseconds(d->time);
+		step_ns = mujoco_nexus::ros::util::simTimeToNanoseconds(m->opt.timestep);
 	});
 	const auto stamp_ns = stamp_to_ns(msg->header.stamp);
 	EXPECT_EQ(stamp_ns % step_ns, 0);

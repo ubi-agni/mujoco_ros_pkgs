@@ -37,7 +37,7 @@
 /* Authors: David P. Leins*/
 
 #include <mujoco_ros_control/default_robot_hw_sim.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <algorithm>
 
@@ -50,17 +50,17 @@ double clamp(const double val, const double min_val, const double max_val)
 }
 } // namespace
 
-namespace mujoco_ros::control {
+namespace mujoco_nexus::ros::control {
 
 bool DefaultRobotHWSim::InitSim(const mjModel *m_ptr, mjData *d_ptr, ServerContext * /*server_context*/,
-                                const std::string &robot_namespace, ros::NodeHandle model_nh,
+                                const std::string &robot_namespace, ::ros::NodeHandle model_nh,
                                 const urdf::Model *const urdf_model,
                                 std::vector<transmission_interface::TransmissionInfo> transmissions,
                                 bool ignore_actuators)
 {
 	// getJointLimits() searches joint_limit_nh for joint limit parameters. The format of each
 	// parameters name is "joint_limits/<joint name>" an example is "joint_limits/axle_joint"
-	const ros::NodeHandle &joint_limit_nh(model_nh);
+	const ::ros::NodeHandle &joint_limit_nh(model_nh);
 
 	m_ptr_            = m_ptr;
 	d_ptr_            = d_ptr;
@@ -189,7 +189,7 @@ bool DefaultRobotHWSim::InitSim(const mjModel *m_ptr, mjData *d_ptr, ServerConte
 			                                                  << joint_names_[j]);
 		}
 
-		int joint_id = mujoco_ros::util::jointName2id(const_cast<mjModel *>(m_ptr), joint_names_[j]);
+		int joint_id = mujoco_nexus::ros::util::jointName2id(const_cast<mjModel *>(m_ptr), joint_names_[j]);
 		if (joint_id < 0) {
 			ROS_ERROR_STREAM_NAMED("default_robot_hw_sim", "This robot has a joint named '"
 			                                                   << joint_names_[j]
@@ -211,7 +211,7 @@ bool DefaultRobotHWSim::InitSim(const mjModel *m_ptr, mjData *d_ptr, ServerConte
 		                    &joint_types_[j], &joint_lower_limits_[j], &joint_upper_limits_[j], &joint_effort_limits_[j]);
 		if (joint_control_methods_[j] != EFFORT && !HasActuatorForControl(j, joint_control_methods_[j])) {
 			// Initialize the PID controller
-			const ros::NodeHandle nh(robot_namespace + "/mujoco_ros_control/pid_gains/" + joint_names_[j]);
+			const ::ros::NodeHandle nh(robot_namespace + "/mujoco_ros_control/pid_gains/" + joint_names_[j]);
 			if (InitPidController(j, nh)) {
 				switch (joint_control_methods_[j]) {
 					case POSITION:
@@ -250,7 +250,7 @@ bool DefaultRobotHWSim::InitSim(const mjModel *m_ptr, mjData *d_ptr, ServerConte
 	return true;
 }
 
-void DefaultRobotHWSim::ReadSim(ros::Time time, ros::Duration period)
+void DefaultRobotHWSim::ReadSim(::ros::Time time, ::ros::Duration period)
 {
 	for (unsigned int j = 0; j < n_dof_; j++) {
 		if (mujoco_joint_ids_[j] == -1)
@@ -268,7 +268,7 @@ void DefaultRobotHWSim::ReadSim(ros::Time time, ros::Duration period)
 	}
 }
 
-void DefaultRobotHWSim::WriteSim(ros::Time time, ros::Duration period)
+void DefaultRobotHWSim::WriteSim(::ros::Time time, ::ros::Duration period)
 {
 	// If the E-stop is active, joints controlled by position commands will maintain their positions.
 	if (e_stop_active_) {
@@ -400,7 +400,7 @@ bool DefaultRobotHWSim::HasActuatorForControl(unsigned int joint_index, ControlM
 	}
 }
 
-bool DefaultRobotHWSim::InitPidController(unsigned int joint_index, const ros::NodeHandle &pid_nh)
+bool DefaultRobotHWSim::InitPidController(unsigned int joint_index, const ::ros::NodeHandle &pid_nh)
 {
 	return pid_controllers_[joint_index].init(pid_nh);
 }
@@ -410,7 +410,7 @@ void DefaultRobotHWSim::ApplyEffort(unsigned int joint_index, double effort)
 	d_ptr_->qfrc_applied[m_ptr_->jnt_dofadr[mujoco_joint_ids_[joint_index]]] = effort;
 }
 
-double DefaultRobotHWSim::ComputePositionPidEffort(unsigned int joint_index, ros::Duration period)
+double DefaultRobotHWSim::ComputePositionPidEffort(unsigned int joint_index, ::ros::Duration period)
 {
 	double error;
 	switch (joint_types_[joint_index]) {
@@ -432,7 +432,7 @@ double DefaultRobotHWSim::ComputePositionPidEffort(unsigned int joint_index, ros
 	return clamp(pid_controllers_[joint_index].computeCommand(error, period), -effort_limit, effort_limit);
 }
 
-double DefaultRobotHWSim::ComputeVelocityPidEffort(unsigned int joint_index, ros::Duration period)
+double DefaultRobotHWSim::ComputeVelocityPidEffort(unsigned int joint_index, ::ros::Duration period)
 {
 	const double error        = e_stop_active_ ? -joint_velocity_[joint_index] :
 	                                             joint_velocity_command_[joint_index] - joint_velocity_[joint_index];
@@ -442,7 +442,7 @@ double DefaultRobotHWSim::ComputeVelocityPidEffort(unsigned int joint_index, ros
 
 void DefaultRobotHWSim::RegisterJointLimits(const std::string &joint_name,
                                             const hardware_interface::JointHandle &joint_handle,
-                                            const ControlMethod ctrl_method, const ros::NodeHandle &joint_limit_nh,
+                                            const ControlMethod ctrl_method, const ::ros::NodeHandle &joint_limit_nh,
                                             const urdf::Model *const urdf_model, int *const joint_type,
                                             double *const lower_limit, double *const upper_limit,
                                             double *const effort_limit)
@@ -548,6 +548,6 @@ void DefaultRobotHWSim::RegisterJointLimits(const std::string &joint_name,
 	}
 }
 
-} // namespace mujoco_ros::control
+} // namespace mujoco_nexus::ros::control
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::control::DefaultRobotHWSim, mujoco_ros::control::RobotHWSim)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::control::DefaultRobotHWSim, mujoco_nexus::ros::control::RobotHWSim)

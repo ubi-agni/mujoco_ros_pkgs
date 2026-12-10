@@ -37,10 +37,10 @@ if(ROS_VERSION EQUAL 1)
     set(CATKIN_DEVEL_PREFIX ${CMAKE_CURRENT_BINARY_DIR})
   endif()
   set(GENERATED_HEADERS_DIR "${CATKIN_DEVEL_PREFIX}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_ros")
+  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus")
 else()
   set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_ros")
+  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_nexus")
 endif()
 include(ConfigureRenderBackend)
 # The sole Studio stager: MJR_STAGE_STUDIO_LIBRARY defaults ON for this package only.
@@ -79,7 +79,7 @@ add_library(${PROJECT_NAME} SHARED
   src/middleware/sim_time_policy.cpp
   src/core_log.cpp
   src/plugin_control_api.cpp
-  src/studio/ros_api_service.cpp
+  src/studio/control_api_service.cpp
   src/runtime_options.cpp
   src/extended_params.cpp
   src/description_text_inject.cpp
@@ -109,7 +109,7 @@ endif()
 add_subdirectory(render_core)
 
 # The Studio host: RunStudioServer, the Studio adapter and control backend, the attach/detach gate and the web viewer
-# listener. The ROS API Handle* bodies need only the Core, so they live in the Core library above. Middleware flavors
+# listener. The Control API Handle* bodies need only the Core, so they live in the Core library above. Middleware flavors
 # advertise those handlers; neither library links a middleware.
 add_library(mujoco_nexus_studio SHARED
   src/studio/attach_detach_service.cpp

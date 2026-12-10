@@ -25,7 +25,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace control {
 
 /// \brief This class allows us to handle flags easily, instead of using strings
@@ -156,6 +156,6 @@ protected:
 };
 
 } // namespace control
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
 #endif // MUJOCO_ROS_CONTROL__ROS_TWO__MUJOCO_ROS_SYSTEM_INTERFACE_HPP_

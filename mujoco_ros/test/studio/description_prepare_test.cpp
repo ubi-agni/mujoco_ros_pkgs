@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_text_inject.hpp>
-#include <mujoco_ros/studio/initial_load.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
 
 #include <unistd.h>
 
@@ -16,10 +16,10 @@
 
 namespace {
 
-using mujoco_ros::DescriptionBundle;
-using mujoco_ros::DescriptionSource;
-using mujoco_ros::studio::InitialLoad;
-using mujoco_ros::studio::ResolveInitialLoad;
+using mujoco_nexus::DescriptionBundle;
+using mujoco_nexus::DescriptionSource;
+using mujoco_nexus::studio::InitialLoad;
+using mujoco_nexus::studio::ResolveInitialLoad;
 
 struct ModelDeleter
 {
@@ -39,7 +39,7 @@ class DescriptionPrepare : public ::testing::Test
 protected:
 	void SetUp() override
 	{
-		mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+		mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
 		urdf_dir_ = std::filesystem::temp_directory_path() / ("description_prepare_test_" + std::to_string(::getpid()));
 		std::filesystem::create_directories(urdf_dir_);
 		urdf_path_ = (urdf_dir_ / "robot.urdf").string();
@@ -47,7 +47,7 @@ protected:
 	}
 	void TearDown() override
 	{
-		mujoco_ros::ClearDescriptionTextInjectHandlersForTest();
+		mujoco_nexus::ClearDescriptionTextInjectHandlersForTest();
 		std::filesystem::remove_all(urdf_dir_);
 	}
 
@@ -56,7 +56,7 @@ protected:
 		DescriptionBundle bundle;
 		bundle.urdf.kind = DescriptionSource::Kind::kFile;
 		bundle.urdf.path = urdf_path_;
-		bundle.base_mode = mujoco_ros::BaseMode::kFixed;
+		bundle.base_mode = mujoco_nexus::BaseMode::kFixed;
 		return bundle;
 	}
 
@@ -69,7 +69,7 @@ protected:
 TEST_F(DescriptionPrepare, FileUrdfRunsRegisteredUrdfInjectBeforeConvert)
 {
 	std::string seen;
-	mujoco_ros::RegisterUrdfInjectHandler([&seen](std::string text) {
+	mujoco_nexus::RegisterUrdfInjectHandler([&seen](std::string text) {
 		seen                   = text;
 		const std::string from = "joint_1";
 		for (size_t pos = text.find(from); pos != std::string::npos; pos = text.find(from, pos)) {
@@ -93,7 +93,7 @@ TEST_F(DescriptionPrepare, FileUrdfRunsRegisteredUrdfInjectBeforeConvert)
 
 TEST_F(DescriptionPrepare, InjectThrowAbortsBeforeTempMjb)
 {
-	mujoco_ros::RegisterUrdfInjectHandler([](std::string) -> std::string { throw std::runtime_error("inject boom"); });
+	mujoco_nexus::RegisterUrdfInjectHandler([](std::string) -> std::string { throw std::runtime_error("inject boom"); });
 
 	try {
 		ResolveInitialLoad("", Bundle());
@@ -119,11 +119,11 @@ void ReplaceAll(std::string &text, const std::string &from, const std::string &t
 
 TEST_F(DescriptionPrepare, BundleLoadCarriesPostInjectTextsAndAttachPrefix)
 {
-	mujoco_ros::RegisterUrdfInjectHandler([](std::string text) {
+	mujoco_nexus::RegisterUrdfInjectHandler([](std::string text) {
 		ReplaceAll(text, "joint_1", "injected_joint");
 		return text;
 	});
-	mujoco_ros::RegisterSrdfInjectHandler([](std::string text) { return text + "<!-- injected -->"; });
+	mujoco_nexus::RegisterSrdfInjectHandler([](std::string text) { return text + "<!-- injected -->"; });
 	const std::string srdf_path = (urdf_dir_ / "robot.srdf").string();
 	std::ofstream(srdf_path) << ReadAll(std::string(TEST_RESOURCES_DIR) + "/two_link_robot.srdf");
 	DescriptionBundle bundle = Bundle();

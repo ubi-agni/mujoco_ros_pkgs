@@ -1,8 +1,8 @@
-#include <mujoco_ros/plugin_control_api.hpp>
+#include <mujoco_nexus/plugin_control_api.hpp>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 SimulationControlSnapshot PluginControlApi::GetControlSnapshot() const
 {
@@ -59,4 +59,4 @@ RuntimeOptionsTransactionResult PluginControlApi::ApplyRuntimeOptions(const std:
 	return core_.ApplyRuntimeOptions(input);
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

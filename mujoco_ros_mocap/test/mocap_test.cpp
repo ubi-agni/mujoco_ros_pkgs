@@ -36,8 +36,8 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_mocap/mocap_plugin.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
 #include <mujoco_ros_testing_utils/spinning_client_node.hpp>
@@ -55,8 +55,8 @@
 #include <utility>
 #include <vector>
 
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
 
@@ -128,7 +128,7 @@ protected:
 		harness_.Shutdown();
 	}
 
-	mujoco_ros::middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+	mujoco_nexus::middleware::MiddlewareCore &core() { return harness_.handle().core(); }
 	std::string topic_name() const { return harness_.server_namespace() + "/mocap_poses"; }
 	std::string service_name() const { return harness_.server_namespace() + "/set_mocap_state"; }
 

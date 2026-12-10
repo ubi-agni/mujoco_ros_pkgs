@@ -9,12 +9,12 @@
 #include <thread>
 #include <vector>
 
-#include <mujoco_ros/generation.hpp>
-#include <mujoco_ros/rendering/bounded_publication_queue.hpp>
-#include <mujoco_ros/rendering/frame_boundary.hpp>
-#include <mujoco_ros/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/generation.hpp>
+#include <mujoco_nexus/ros/rendering/bounded_publication_queue.hpp>
+#include <mujoco_nexus/rendering/frame_boundary.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace {
 
 struct TestPublicationItem
@@ -143,17 +143,19 @@ TEST(BoundedPublicationQueue, CancelPendingWithoutSleepOrdering)
 
 TEST(OffscreenTransport, ShouldRecordPublicationStatusPreservesPartialRenderFailure)
 {
-	const rendering::FrameStatus completed =
-	    rendering::FrameStatus{ rendering::FrameStatusCode::kFrameSlotsExhausted, 2, std::nullopt, FrameGeneration(1),
-		                         "slot exhausted" };
-	const rendering::FrameStatus published_ok{ rendering::FrameStatusCode::kOk, 2, std::nullopt, FrameGeneration(1),
-		                                        "" };
-	const rendering::FrameStatus published_missing =
-	    rendering::FrameStatus{ rendering::FrameStatusCode::kFrameUnavailable, 2, rendering::PlaneKind::kDepth,
-		                         FrameGeneration(1), "missing depth" };
-	EXPECT_FALSE(rendering::ShouldRecordPublicationStatus(completed, published_ok));
-	EXPECT_TRUE(rendering::ShouldRecordPublicationStatus(completed, published_missing));
-	EXPECT_TRUE(rendering::ShouldRecordPublicationStatus(rendering::FrameStatus::Ok(), published_ok));
+	const mujoco_nexus::rendering::FrameStatus completed =
+	    mujoco_nexus::rendering::FrameStatus{ mujoco_nexus::rendering::FrameStatusCode::kFrameSlotsExhausted, 2,
+		                                       std::nullopt, FrameGeneration(1), "slot exhausted" };
+	const mujoco_nexus::rendering::FrameStatus published_ok{ mujoco_nexus::rendering::FrameStatusCode::kOk, 2,
+		                                                      std::nullopt, FrameGeneration(1), "" };
+	const mujoco_nexus::rendering::FrameStatus published_missing =
+	    mujoco_nexus::rendering::FrameStatus{ mujoco_nexus::rendering::FrameStatusCode::kFrameUnavailable, 2,
+		                                       mujoco_nexus::rendering::PlaneKind::kDepth, FrameGeneration(1),
+		                                       "missing depth" };
+	EXPECT_FALSE(mujoco_nexus::rendering::ShouldRecordPublicationStatus(completed, published_ok));
+	EXPECT_TRUE(mujoco_nexus::rendering::ShouldRecordPublicationStatus(completed, published_missing));
+	EXPECT_TRUE(mujoco_nexus::rendering::ShouldRecordPublicationStatus(mujoco_nexus::rendering::FrameStatus::Ok(),
+	                                                                   published_ok));
 }
 
 TEST(BoundedPublicationQueue, ShutdownUnblocksDequeueWait)
@@ -166,4 +168,4 @@ TEST(BoundedPublicationQueue, ShutdownUnblocksDequeueWait)
 }
 
 } // namespace
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

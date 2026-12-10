@@ -34,14 +34,14 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/extended_params.hpp>
+#include <mujoco_nexus/extended_params.hpp>
 #include "core_logging.hpp"
 
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -275,4 +275,4 @@ std::vector<CollisionExclusion> ParseDisabledCollisions(const std::string &srdf_
 	return result;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

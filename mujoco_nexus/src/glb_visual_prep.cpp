@@ -34,7 +34,7 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/glb_visual_prep.hpp>
+#include <mujoco_nexus/glb_visual_prep.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -51,7 +51,7 @@
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -526,4 +526,4 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 	return result;
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

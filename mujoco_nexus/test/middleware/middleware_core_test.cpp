@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/i_config_source.hpp>
-#include <mujoco_ros/middleware/detail/i_control_backend.hpp>
-#include <mujoco_ros/middleware/i_time_publisher.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_host.hpp>
+#include <mujoco_nexus/middleware/i_config_source.hpp>
+#include <mujoco_nexus/middleware/detail/i_control_backend.hpp>
+#include <mujoco_nexus/middleware/i_time_publisher.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_host.hpp>
 
 #include "middleware_fakes.hpp"
 
@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros::middleware {
+namespace mujoco_nexus::middleware {
 namespace {
 
 using namespace test_support;
@@ -297,7 +297,7 @@ TEST(MiddlewareCore, RequestReloadWorldFromPathRoutesEmptyToStockAndNonEmptyWith
 	EXPECT_EQ(backend.reload_world_requests, 1) << "an empty world is the stock Reload world";
 	EXPECT_TRUE(backend.reload_world_path.empty());
 
-	const mujoco_ros::WorldPlacement pose{ { 1, 2, 3 }, { 1, 0, 0, 0 } };
+	const mujoco_nexus::WorldPlacement pose{ { 1, 2, 3 }, { 1, 0, 0, 0 } };
 	EXPECT_TRUE(core.RequestReloadWorldFromPath("/worlds/a.xml", pose));
 	EXPECT_EQ(backend.reload_world_requests, 1);
 	EXPECT_EQ(backend.reload_world_path, "/worlds/a.xml");
@@ -459,4 +459,4 @@ TEST(MiddlewareCore, PendingRuntimeOptionsReapplyOnceToReboundModel)
 }
 
 } // namespace
-} // namespace mujoco_ros::middleware
+} // namespace mujoco_nexus::middleware

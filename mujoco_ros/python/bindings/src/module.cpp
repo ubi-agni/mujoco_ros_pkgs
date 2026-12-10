@@ -37,21 +37,21 @@
 #include "pymujoco_ros.hpp"
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
-namespace mujoco_ros::python {
+namespace mujoco_nexus::ros::python {
 
 PYBIND11_MODULE(pymujoco_ros, module)
 {
 	module.attr("__mujoco_version__") = mj_versionString();
 	module.attr("__ros_version__")    = MJR_ROS_VERSION; // 1 or 2
-	module.attr("__render_backend__") = mujoco_ros::rendering::CompiledRenderBackendDisplayName(
-	    mujoco_ros::rendering::RenderBackendDisplayStyle::kPythonModule);
+	module.attr("__render_backend__") = mujoco_nexus::rendering::CompiledRenderBackendDisplayName(
+	    mujoco_nexus::rendering::RenderBackendDisplayStyle::kPythonModule);
 
 	InitEnvStructs(module);
 	InitPlugins(module);
 	InitStudioHost(module);
 }
 
-} // namespace mujoco_ros::python
+} // namespace mujoco_nexus::ros::python

@@ -1,10 +1,10 @@
-#include <mujoco_ros/studio/viewer_registry.hpp>
+#include <mujoco_nexus/studio/viewer_registry.hpp>
 
 #include <gtest/gtest.h>
 
 #include <stdexcept>
 
-using namespace mujoco_ros::studio;
+using namespace mujoco_nexus::studio;
 
 TEST(ViewerRegistry, FirstNativeIsActiveSecondPassive)
 {

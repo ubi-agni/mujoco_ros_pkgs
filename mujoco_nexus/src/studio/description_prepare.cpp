@@ -1,8 +1,8 @@
-#include <mujoco_ros/studio/description_prepare.hpp>
+#include <mujoco_nexus/studio/description_prepare.hpp>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_converter.hpp>
-#include <mujoco_ros/description_text_inject.hpp>
+#include <mujoco_nexus/description_converter.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
 
 #include <unistd.h>
 
@@ -14,7 +14,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 
 namespace {
 
@@ -168,4 +168,4 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 	return load;
 }
 
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

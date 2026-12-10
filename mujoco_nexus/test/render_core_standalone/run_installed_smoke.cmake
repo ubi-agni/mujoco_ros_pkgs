@@ -62,8 +62,8 @@ if(NOT EXISTS "${_render_core_config}")
   message(FATAL_ERROR "installed RenderCore config missing after install: ${_render_core_config}")
 endif()
 foreach(_header IN ITEMS
-    "${_staged_install_prefix}/include/mujoco_ros/rendering/frame_boundary.hpp"
-    "${_staged_install_prefix}/include/mujoco_ros/rendering/render_core.hpp"
+    "${_staged_install_prefix}/include/mujoco_nexus/rendering/frame_boundary.hpp"
+    "${_staged_install_prefix}/include/mujoco_nexus/rendering/render_core.hpp"
 )
   if(NOT EXISTS "${_header}")
     message(FATAL_ERROR "installed header missing after install: ${_header}")

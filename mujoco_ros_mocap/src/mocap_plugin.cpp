@@ -42,12 +42,12 @@
 #include <pluginlib/class_list_macros.hpp>
 #endif
 
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 
 #include <functional>
 #include <string>
 
-namespace mujoco_ros::mocap {
+namespace mujoco_nexus::ros::mocap {
 
 namespace {
 bool ValidateMocapMsg(const MocapState &msg, const mjModel *model)
@@ -179,7 +179,7 @@ void MocapPlugin::MocapServiceCallback(const std::shared_ptr<SetMocapState::Requ
 bool MocapPlugin::Load(const mjModel *model, mjData *data)
 {
 #if MJR_ROS_VERSION == ROS_1
-	if (!ros::isInitialized()) {
+	if (!::ros::isInitialized()) {
 		MJR_FATAL("A ROS node for Mujoco has not been initialized, unable to load plugin.");
 		return false;
 	}
@@ -209,6 +209,6 @@ void MocapPlugin::Reset()
 	last_mocap_state_ = MocapState();
 }
 
-} // namespace mujoco_ros::mocap
+} // namespace mujoco_nexus::ros::mocap
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::mocap::MocapPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::mocap::MocapPlugin, mujoco_nexus::ros::MujocoPlugin)

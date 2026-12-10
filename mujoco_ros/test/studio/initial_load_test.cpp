@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/studio/initial_load.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
 
 #include <cstdio>
 #include <memory>
@@ -10,10 +10,10 @@
 
 namespace {
 
-using mujoco_ros::DescriptionBundle;
-using mujoco_ros::DescriptionSource;
-using mujoco_ros::studio::InitialLoad;
-using mujoco_ros::studio::ResolveInitialLoad;
+using mujoco_nexus::DescriptionBundle;
+using mujoco_nexus::DescriptionSource;
+using mujoco_nexus::studio::InitialLoad;
+using mujoco_nexus::studio::ResolveInitialLoad;
 
 std::string Resource(const std::string &name)
 {
@@ -26,7 +26,7 @@ DescriptionBundle BundleFor(const std::string &urdf_path)
 	bundle.urdf.kind = DescriptionSource::Kind::kFile;
 	bundle.urdf.path = urdf_path;
 	// The fixtures' root links are massless, which only compiles with a fixed base.
-	bundle.base_mode = mujoco_ros::BaseMode::kFixed;
+	bundle.base_mode = mujoco_nexus::BaseMode::kFixed;
 	return bundle;
 }
 

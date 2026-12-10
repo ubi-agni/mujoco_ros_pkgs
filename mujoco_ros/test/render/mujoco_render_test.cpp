@@ -40,15 +40,15 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/rendering/frame_capacity.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/rendering/render_core.hpp>
-#include <mujoco_ros/rendering/render_snapshot.hpp>
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/rendering/render_core.hpp>
+#include <mujoco_nexus/rendering/render_snapshot.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
 #include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
@@ -77,9 +77,10 @@
 
 #if MJR_ROS_VERSION == ROS_2
 
-using namespace mujoco_ros;
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 using namespace std::chrono_literals;
 
 namespace {
@@ -158,7 +159,7 @@ protected:
 	{
 		return { "cam_config.test_cam." + key, std::move(value) };
 	}
-	static std::pair<std::string, rclcpp::ParameterValue> StreamParam(rendering::StreamType type)
+	static std::pair<std::string, rclcpp::ParameterValue> StreamParam(mujoco_nexus::ros::rendering::StreamType type)
 	{
 		return CamParam("stream_type", rclcpp::ParameterValue(static_cast<int>(type)));
 	}
@@ -231,7 +232,7 @@ protected:
 
 struct StreamExpectation
 {
-	rendering::StreamType type;
+	mujoco_nexus::ros::rendering::StreamType type;
 	std::set<std::string> planes;
 };
 
@@ -261,13 +262,14 @@ TEST_P(StudioCameraTopicsTest, AdvertisesImageAndInfoForExactlyTheConfiguredPlan
 
 INSTANTIATE_TEST_SUITE_P(
     StreamTypes, StudioCameraTopicsTest,
-    ::testing::Values(StreamExpectation{ rendering::StreamType::RGB, { "rgb" } },
-                      StreamExpectation{ rendering::StreamType::DEPTH, { "depth" } },
-                      StreamExpectation{ rendering::StreamType::SEGMENTED, { "segmented" } },
-                      StreamExpectation{ rendering::StreamType::RGB_D, { "rgb", "depth" } },
-                      StreamExpectation{ rendering::StreamType::RGB_S, { "rgb", "segmented" } },
-                      StreamExpectation{ rendering::StreamType::DEPTH_S, { "depth", "segmented" } },
-                      StreamExpectation{ rendering::StreamType::RGB_D_S, { "rgb", "depth", "segmented" } }),
+    ::testing::Values(StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::RGB, { "rgb" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::DEPTH, { "depth" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::SEGMENTED, { "segmented" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::RGB_D, { "rgb", "depth" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::RGB_S, { "rgb", "segmented" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::DEPTH_S, { "depth", "segmented" } },
+                      StreamExpectation{ mujoco_nexus::ros::rendering::StreamType::RGB_D_S,
+                                         { "rgb", "depth", "segmented" } }),
     [](const ::testing::TestParamInfo<StreamExpectation> &info) {
 	    std::string name;
 	    for (const auto &plane : info.param.planes) {
@@ -308,7 +310,8 @@ TEST_F(StudioCameraTest, Resolution_Settings)
 
 TEST_F(StudioCameraTest, Stream_BaseTopic_Relative)
 {
-	StartServer({ StreamParam(rendering::StreamType::RGB_D_S), CamParam("topic", rclcpp::ParameterValue("alt_topic")) });
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB_D_S),
+	              CamParam("topic", rclcpp::ParameterValue("alt_topic")) });
 
 	for (const std::string plane : { "rgb", "depth", "segmented" }) {
 		EXPECT_TRUE(WaitForTopic(ServerTopic("alt_topic/" + plane + "/image_raw")));
@@ -319,8 +322,8 @@ TEST_F(StudioCameraTest, Stream_BaseTopic_Relative)
 
 TEST_F(StudioCameraTest, Stream_BaseTopic_Absolute)
 {
-	StartServer(
-	    { StreamParam(rendering::StreamType::RGB_D_S), CamParam("topic", rclcpp::ParameterValue("/alt_topic")) });
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB_D_S),
+	              CamParam("topic", rclcpp::ParameterValue("/alt_topic")) });
 
 	for (const std::string plane : { "rgb", "depth", "segmented" }) {
 		EXPECT_TRUE(WaitForTopic("/alt_topic/" + plane + "/image_raw"));
@@ -332,7 +335,7 @@ TEST_F(StudioCameraTest, Stream_BaseTopic_Absolute)
 
 struct AlternativeName
 {
-	rendering::StreamType type;
+	mujoco_nexus::ros::rendering::StreamType type;
 	std::string key;
 	std::string name;
 	std::string default_plane;
@@ -353,9 +356,10 @@ TEST_P(StudioCameraAlternativeNameTest, PlaneIsPublishedUnderTheConfiguredName)
 
 INSTANTIATE_TEST_SUITE_P(
     Planes, StudioCameraAlternativeNameTest,
-    ::testing::Values(AlternativeName{ rendering::StreamType::RGB, "name_rgb", "alt_rgb", "rgb" },
-                      AlternativeName{ rendering::StreamType::DEPTH, "name_depth", "alt_depth", "depth" },
-                      AlternativeName{ rendering::StreamType::SEGMENTED, "name_segment", "alt_seg", "segmented" }),
+    ::testing::Values(
+        AlternativeName{ mujoco_nexus::ros::rendering::StreamType::RGB, "name_rgb", "alt_rgb", "rgb" },
+        AlternativeName{ mujoco_nexus::ros::rendering::StreamType::DEPTH, "name_depth", "alt_depth", "depth" },
+        AlternativeName{ mujoco_nexus::ros::rendering::StreamType::SEGMENTED, "name_segment", "alt_seg", "segmented" }),
     [](const ::testing::TestParamInfo<AlternativeName> &info) { return info.param.default_plane; });
 
 // --- What a published frame carries ----------------------------------------------------------------------------
@@ -436,7 +440,7 @@ TEST_F(StudioCameraTest, RGB_Image_Dtype)
 
 TEST_F(StudioCameraTest, DEPTH_Image_Dtype)
 {
-	StartServer({ StreamParam(rendering::StreamType::DEPTH) });
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::DEPTH) });
 	auto images = SubscribeImage(ServerTopic("cameras/test_cam/depth/image_raw"));
 	ASSERT_TRUE(StepUntil([&] { return images->size() >= 1; }));
 	const auto image = images->Snapshot().front();
@@ -448,7 +452,7 @@ TEST_F(StudioCameraTest, DEPTH_Image_Dtype)
 
 TEST_F(StudioCameraTest, SEGMENTED_Image_Dtype)
 {
-	StartServer({ StreamParam(rendering::StreamType::SEGMENTED) });
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::SEGMENTED) });
 	auto images = SubscribeImage(ServerTopic("cameras/test_cam/segmented/image_raw"));
 	ASSERT_TRUE(StepUntil([&] { return images->size() >= 1; }));
 	const auto image = images->Snapshot().front();
@@ -488,7 +492,7 @@ TEST_F(StudioCameraTest, ImageStampKeepsSimulationTimeNanoseconds)
 // subscriber appears later.
 TEST_F(StudioCameraTest, PlaneStartsWhenItsSubscriberAppears)
 {
-	StartServer({ StreamParam(rendering::StreamType::RGB_D) });
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB_D) });
 	ASSERT_TRUE(WaitForTopic(ServerTopic("cameras/test_cam/rgb/image_raw")));
 	ASSERT_TRUE(WaitForTopic(ServerTopic("cameras/test_cam/depth/image_raw")));
 
@@ -569,8 +573,9 @@ std::shared_ptr<mjModel> RgbDepthSharedPassModel()
 	return std::shared_ptr<mjModel>(model, mj_deleteModel);
 }
 
-std::vector<std::byte> LatestPlaneBytes(const rendering::FrameBoundary &boundary, rendering::CameraId camera,
-                                        rendering::PlaneKind plane)
+std::vector<std::byte> LatestPlaneBytes(const mujoco_nexus::rendering::FrameBoundary &boundary,
+                                        mujoco_nexus::rendering::CameraId camera,
+                                        mujoco_nexus::rendering::PlaneKind plane)
 {
 	auto lease = boundary.AcquireLatest(camera, plane);
 	EXPECT_TRUE(lease.has_value());
@@ -585,37 +590,38 @@ std::vector<std::byte> LatestPlaneBytes(const rendering::FrameBoundary &boundary
 TEST(MujocoRender, RgbAndDepthShareOneRender)
 {
 	const auto model = RgbDepthSharedPassModel();
-	rendering::RenderConfiguration configuration;
+	mujoco_nexus::rendering::RenderConfiguration configuration;
 	configuration.generation   = FrameGeneration(1);
-	configuration.frame_layout = rendering::FrameLayout(32, 32);
-	auto backend               = rendering::CreateRenderBackend();
+	configuration.frame_layout = mujoco_nexus::rendering::FrameLayout(32, 32);
+	auto backend               = mujoco_nexus::rendering::CreateRenderBackend();
 	ASSERT_TRUE(backend->Initialize(*model, configuration).ok());
 
-	rendering::FrameBoundary boundary(4);
+	mujoco_nexus::rendering::FrameBoundary boundary(4);
 	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), configuration.frame_layout).ok());
 
-	rendering::RenderSnapshot snapshot;
+	mujoco_nexus::rendering::RenderSnapshot snapshot;
 	snapshot.model_generation = ModelGeneration(1);
 	snapshot.model            = model;
 	snapshot.data             = std::shared_ptr<mjData>(mj_makeData(model.get()), mj_deleteData);
 	mj_forward(model.get(), snapshot.data.get());
 
-	const rendering::CameraDescriptor camera{ rendering::CameraId(1), "camera", 32, 32,
-		                                       rendering::PlaneMask::kRgb | rendering::PlaneMask::kDepth };
-	const auto render = [&](rendering::PlaneMask planes) {
+	const mujoco_nexus::rendering::CameraDescriptor camera{ mujoco_nexus::rendering::CameraId(1), "camera", 32, 32,
+		                                                     mujoco_nexus::rendering::PlaneMask::kRgb |
+		                                                         mujoco_nexus::rendering::PlaneMask::kDepth };
+	const auto render = [&](mujoco_nexus::rendering::PlaneMask planes) {
 		boundary.BeginCapture(ModelGeneration(1), 0, camera.id);
 		const auto status = backend->Render(snapshot, camera, planes, boundary);
 		EXPECT_TRUE(status.ok()) << status.message;
 	};
 
-	render(rendering::PlaneMask::kRgb | rendering::PlaneMask::kDepth);
-	const auto shared_rgb   = LatestPlaneBytes(boundary, camera.id, rendering::PlaneKind::kRgb);
-	const auto shared_depth = LatestPlaneBytes(boundary, camera.id, rendering::PlaneKind::kDepth);
+	render(mujoco_nexus::rendering::PlaneMask::kRgb | mujoco_nexus::rendering::PlaneMask::kDepth);
+	const auto shared_rgb   = LatestPlaneBytes(boundary, camera.id, mujoco_nexus::rendering::PlaneKind::kRgb);
+	const auto shared_depth = LatestPlaneBytes(boundary, camera.id, mujoco_nexus::rendering::PlaneKind::kDepth);
 
-	render(rendering::PlaneMask::kRgb);
-	const auto separate_rgb = LatestPlaneBytes(boundary, camera.id, rendering::PlaneKind::kRgb);
-	render(rendering::PlaneMask::kDepth);
-	const auto separate_depth = LatestPlaneBytes(boundary, camera.id, rendering::PlaneKind::kDepth);
+	render(mujoco_nexus::rendering::PlaneMask::kRgb);
+	const auto separate_rgb = LatestPlaneBytes(boundary, camera.id, mujoco_nexus::rendering::PlaneKind::kRgb);
+	render(mujoco_nexus::rendering::PlaneMask::kDepth);
+	const auto separate_depth = LatestPlaneBytes(boundary, camera.id, mujoco_nexus::rendering::PlaneKind::kDepth);
 
 	EXPECT_TRUE(
 	    std::any_of(shared_rgb.begin(), shared_rgb.end(), [](std::byte value) { return value != std::byte{ 0 }; }));

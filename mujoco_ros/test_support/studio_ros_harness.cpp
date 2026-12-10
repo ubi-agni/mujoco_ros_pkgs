@@ -1,9 +1,9 @@
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 
 #if MJR_ROS_VERSION == ROS_2
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -16,7 +16,9 @@
 #include <stdexcept>
 #include <thread>
 
-namespace mujoco_ros::studio::testing {
+namespace mujoco_nexus::ros::studio::testing {
+
+using mujoco_nexus::studio::StudioServerHandle;
 
 struct StudioRosHarness::Impl
 {
@@ -221,6 +223,6 @@ std::string StudioRosHarness::server_namespace() const
 	return impl_->node->get_fully_qualified_name();
 }
 
-} // namespace mujoco_ros::studio::testing
+} // namespace mujoco_nexus::ros::studio::testing
 
 #endif

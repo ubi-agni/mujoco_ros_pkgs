@@ -3,8 +3,8 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/attach_detach_service.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/studio/attach_detach_service.hpp>
 
 #include "middleware_fakes.hpp"
 
@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-namespace mujoco_ros::studio {
+namespace mujoco_nexus::studio {
 namespace {
 
 using middleware::MiddlewareCore;
@@ -210,4 +210,4 @@ TEST(AttachDetachGate, CloseWaitsForCallInFlight)
 }
 
 } // namespace
-} // namespace mujoco_ros::studio
+} // namespace mujoco_nexus::studio

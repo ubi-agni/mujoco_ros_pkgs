@@ -1,14 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/i_time_publisher.hpp>
-#include <mujoco_ros/middleware/sim_time_policy.hpp>
+#include <mujoco_nexus/middleware/i_time_publisher.hpp>
+#include <mujoco_nexus/middleware/sim_time_policy.hpp>
 
 #include <limits>
 #include <memory>
 #include <vector>
 
-namespace mujoco_ros::middleware {
+namespace mujoco_nexus::middleware {
 namespace {
 
 constexpr char kPendulum[] = R"(
@@ -219,4 +219,4 @@ INSTANTIATE_TEST_SUITE_P(Rewind, SimTimePolicyTest, ::testing::Bool(), [](const 
 });
 
 } // namespace
-} // namespace mujoco_ros::middleware
+} // namespace mujoco_nexus::middleware

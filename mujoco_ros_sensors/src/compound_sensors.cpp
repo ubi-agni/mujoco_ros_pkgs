@@ -31,7 +31,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #endif
 
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <algorithm>
 #include <array>
@@ -41,7 +41,7 @@
 #include <set>
 #include <utility>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 #if MJR_ROS_VERSION == ROS_1
 using AccelStamped      = geometry_msgs::AccelStamped;
@@ -544,4 +544,4 @@ std::unique_ptr<ISensorStream> MakeCompoundStream(const CompoundDescriptor &desc
 	return nullptr;
 }
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

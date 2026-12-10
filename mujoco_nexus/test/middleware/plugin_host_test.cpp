@@ -11,9 +11,9 @@
 #include <thread>
 #include <vector>
 
-#include <mujoco_ros/plugin_host.hpp>
+#include <mujoco_nexus/plugin_host.hpp>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 namespace {
 
 class EventLog
@@ -769,4 +769,4 @@ TEST(PluginHost, GeomPairBreadcrumbsAreEdgeTriggered)
 }
 
 } // namespace
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

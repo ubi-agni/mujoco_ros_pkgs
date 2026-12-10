@@ -1,10 +1,10 @@
-#include <mujoco_ros/studio/web/session_table.hpp>
+#include <mujoco_nexus/studio/web/session_table.hpp>
 
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 std::string RosterLine(int viewers, bool holder, int max_spectators)
 {
@@ -216,4 +216,4 @@ void SessionTable::Erase(std::map<std::string, Session>::iterator it)
 	count_.store(static_cast<int>(sessions_.size()));
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

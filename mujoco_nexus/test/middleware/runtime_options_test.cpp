@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/runtime_options.hpp>
+#include <mujoco_nexus/runtime_options.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -13,7 +13,7 @@
 #include <variant>
 #include <vector>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 namespace {
 
 TEST(RuntimeOptions, StrongGenerationIdsAreNotInterchangeable)
@@ -449,4 +449,4 @@ TEST(RuntimeOptions, RejectsUnknownFieldsAndWrongTransportTypes)
 }
 
 } // namespace
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

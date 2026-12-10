@@ -1,9 +1,9 @@
-#include <mujoco_ros/model_edit_batch.hpp>
+#include <mujoco_nexus/model_edit_batch.hpp>
 
 #include <cmath>
 #include <stdexcept>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 std::optional<DofSpan> FindJointDofSpan(const mjModel &model, const std::string &joint)
 {
@@ -64,4 +64,4 @@ void RestoreDofSpan(mjModel &model, ModelEditField field, DofSpan span, const st
 	}
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

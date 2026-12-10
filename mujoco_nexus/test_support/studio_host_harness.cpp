@@ -1,8 +1,8 @@
-#include <mujoco_ros/studio/studio_host_harness.hpp>
+#include <mujoco_nexus/studio/studio_host_harness.hpp>
 
-#include <mujoco_ros/middleware/i_config_source.hpp>
-#include <mujoco_ros/middleware/i_time_publisher.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/i_config_source.hpp>
+#include <mujoco_nexus/middleware/i_time_publisher.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -16,7 +16,7 @@
 #include <thread>
 #include <vector>
 
-namespace mujoco_ros::studio::testing {
+namespace mujoco_nexus::studio::testing {
 namespace {
 
 class NoConfigSource : public middleware::IConfigSource
@@ -207,4 +207,4 @@ StudioServerHandle &StudioHostHarness::handle()
 	return *impl_->handle;
 }
 
-} // namespace mujoco_ros::studio::testing
+} // namespace mujoco_nexus::studio::testing

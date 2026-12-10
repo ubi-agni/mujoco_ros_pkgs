@@ -37,9 +37,9 @@
 #include <array>
 
 #include <gtest/gtest.h>
-#include <mujoco_ros/description_bundle.hpp>
+#include <mujoco_nexus/description_bundle.hpp>
 
-namespace mju = mujoco_ros;
+namespace mju = mujoco_nexus;
 
 TEST(DescriptionBundle, ParsesFileSourcedUrdfAndSrdf)
 {

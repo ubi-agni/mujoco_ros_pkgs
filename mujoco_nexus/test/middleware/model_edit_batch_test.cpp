@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/model_edit_batch.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/model_edit_batch.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
 
 #include "middleware_fakes.hpp"
 
@@ -17,7 +17,7 @@
 #include <string>
 #include <thread>
 
-namespace mujoco_ros::middleware {
+namespace mujoco_nexus::middleware {
 namespace {
 
 using namespace test_support;
@@ -1043,4 +1043,4 @@ TEST(DofSpanHelpers, FreeAndBallJointsSpanSixAndThreeDofs)
 }
 
 } // namespace
-} // namespace mujoco_ros::middleware
+} // namespace mujoco_nexus::middleware

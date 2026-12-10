@@ -6,12 +6,12 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/initial_load.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/initial_load.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -83,7 +83,7 @@ const std::string kFreeBody =
 
 std::atomic<int> plugin_loads{ 0 };
 
-class LoadCountingPlugin : public mujoco_ros::IPluginAdapter
+class LoadCountingPlugin : public mujoco_nexus::IPluginAdapter
 {
 public:
 	const std::string &Name() const override { return name_; }
@@ -99,13 +99,13 @@ public:
 	void Render(const mjModel *, mjData *, mjvScene *) override {}
 	void Reset() override {}
 	void GeometryChanged(const mjModel *, mjData *, int) override {}
-	mujoco_ros::PluginStat Statistics() const override { return { name_, name_ }; }
+	mujoco_nexus::PluginStat Statistics() const override { return { name_, name_ }; }
 
 private:
 	std::string name_ = "studio_reload_world_test.load_counter";
 };
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -114,16 +114,16 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NullClock final : mujoco_ros::middleware::ITimePublisher
+struct NullClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-struct Factory : mujoco_ros::IPluginAdapterFactory
+struct Factory : mujoco_nexus::IPluginAdapterFactory
 {
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override
 	{
-		std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> adapters;
+		std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> adapters;
 		adapters.push_back(std::make_unique<LoadCountingPlugin>());
 		return adapters;
 	}
@@ -153,11 +153,11 @@ protected:
 		world_path_ = (dir_ / "world.xml").string();
 		WriteWorld(World());
 
-		mujoco_ros::DescriptionBundle bundle;
-		bundle.urdf.kind = mujoco_ros::DescriptionSource::Kind::kFile;
+		mujoco_nexus::DescriptionBundle bundle;
+		bundle.urdf.kind = mujoco_nexus::DescriptionSource::Kind::kFile;
 		bundle.urdf.path = (dir_ / "robot.urdf").string();
-		bundle.base_mode = mujoco_ros::BaseMode::kFixed;
-		const auto load  = mujoco_ros::studio::ResolveInitialLoad(world_path_, bundle);
+		bundle.base_mode = mujoco_nexus::BaseMode::kFixed;
+		const auto load  = mujoco_nexus::studio::ResolveInitialLoad(world_path_, bundle);
 		// Studio loads the composed temp file; nothing reads it after that.
 		struct Remove
 		{
@@ -169,7 +169,7 @@ protected:
 
 		core_.AttachPorts(no_config_, clock_);
 		core_.AttachPluginFactory(factory_);
-		adapter_ = std::make_unique<mujoco_ros::studio::StudioAdapter>(core_, backend_, offscreen_, false);
+		adapter_ = std::make_unique<mujoco_nexus::studio::StudioAdapter>(core_, backend_, offscreen_, false);
 
 		mujoco::studio::RegisterProviders();
 		App::Config config;
@@ -215,7 +215,7 @@ protected:
 		return Pump([this] { return core_.RequestReloadWorld(); });
 	}
 
-	bool ReloadFrom(const std::string &world, const std::optional<mujoco_ros::WorldPlacement> &pose = std::nullopt)
+	bool ReloadFrom(const std::string &world, const std::optional<mujoco_nexus::WorldPlacement> &pose = std::nullopt)
 	{
 		return Pump([this, world, pose] { return core_.RequestReloadWorldFromPath(world, pose); });
 	}
@@ -255,10 +255,10 @@ protected:
 	NoConfig no_config_;
 	NullClock clock_;
 	Factory factory_;
-	mujoco_ros::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
-	mujoco_ros::middleware::MiddlewareCore core_{ backend_ };
-	mujoco_ros::rendering::OffscreenHost offscreen_{ mujoco_ros::rendering::CreateDisabledRenderBackend() };
-	std::unique_ptr<mujoco_ros::studio::StudioAdapter> adapter_;
+	mujoco_nexus::studio::StudioControlBackend backend_{ /*eval_mode=*/false };
+	mujoco_nexus::middleware::MiddlewareCore core_{ backend_ };
+	mujoco_nexus::rendering::OffscreenHost offscreen_{ mujoco_nexus::rendering::CreateDisabledRenderBackend() };
+	std::unique_ptr<mujoco_nexus::studio::StudioAdapter> adapter_;
 	std::unique_ptr<App> app_;
 };
 
@@ -365,8 +365,8 @@ TEST_F(StudioReloadWorld, SuccessfulReloadAfterARefusedOneStillInstalls)
 // A live model edit exists only in the running model; the swap would silently lose it.
 TEST_F(StudioReloadWorld, PendingLiveModelEditRefusesTheReloadAndKeepsPriorModel)
 {
-	mujoco_ros::ModelEditBatch batch;
-	batch.joint_edits.push_back({ "joint_1", mujoco_ros::ModelEditField::kDofArmature, 0.9 });
+	mujoco_nexus::ModelEditBatch batch;
+	batch.joint_edits.push_back({ "joint_1", mujoco_nexus::ModelEditField::kDofArmature, 0.9 });
 	const auto id = core_.SubmitModelEditBatch(batch);
 	const int dof = model()->jnt_dofadr[mj_name2id(model(), mjOBJ_JOINT, "joint_1")];
 	for (int i = 0; i < 20 && model()->dof_armature[dof] != 0.9; ++i) {
@@ -417,7 +417,7 @@ TEST_F(StudioReloadWorld, ReloadWorldEmptyPreservesState)
 TEST_F(StudioReloadWorld, ReloadWorldEmptyWithPoseIsRefusedInsteadOfIgnoringThePose)
 {
 	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
-	mujoco_ros::WorldPlacement pose{ { 0, 0, 1 }, { 1, 0, 0, 0 } };
+	mujoco_nexus::WorldPlacement pose{ { 0, 0, 1 }, { 1, 0, 0, 0 } };
 	EXPECT_FALSE(ReloadFrom("", pose));
 	Frames(2);
 	EXPECT_EQ(AppTestPeer::ModelChange(*app_), before);
@@ -510,7 +510,7 @@ TEST_F(StudioReloadWorld, ReloadWorldSetPoseOverridesSpawn)
 	EXPECT_NEAR(RobotBase()[0], 1.0, 1e-9) << "without a pose the robot sits at the world's spawn_frame";
 	EXPECT_NEAR(RobotBase()[1], 2.0, 1e-9);
 
-	const mujoco_ros::WorldPlacement pose{ { 0.5, -0.5, 0.3 }, { 1, 0, 0, 0 } };
+	const mujoco_nexus::WorldPlacement pose{ { 0.5, -0.5, 0.3 }, { 1, 0, 0, 0 } };
 	ASSERT_TRUE(ReloadFrom(other, pose));
 	Frames(3);
 	EXPECT_NEAR(RobotBase()[0], 0.5, 1e-9) << "the pose replaces the spawn_frame placement";
@@ -535,7 +535,7 @@ TEST_F(StudioReloadWorld, ReloadWorldBadNonEmptyWorldKeepsPriorModelAndSession)
 	EXPECT_FALSE(ReloadFrom((dir_ / "missing_world.xml").string())) << "a world file that does not exist is refused";
 	EXPECT_FALSE(ReloadFrom(WriteWorldFile("broken_world.xml", "<mujoco><worldbody><geom name=\"broken\"")));
 	EXPECT_FALSE(ReloadFrom("<mujoco/>")) << "MJCF text is not a world path";
-	const mujoco_ros::WorldPlacement not_a_rotation{ { 0, 0, 0 }, { 0, 0, 0, 0 } };
+	const mujoco_nexus::WorldPlacement not_a_rotation{ { 0, 0, 0 }, { 0, 0, 0, 0 } };
 	EXPECT_FALSE(ReloadFrom(WriteWorldFile("ok_world.xml", World(kCrate)), not_a_rotation));
 	Frames(3);
 	EXPECT_EQ(model(), model_before);
@@ -549,8 +549,8 @@ TEST_F(StudioReloadWorld, ReloadWorldBadNonEmptyWorldKeepsPriorModelAndSession)
 
 TEST(StudioReloadWorldSession, WithoutSessionIsRefused)
 {
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	EXPECT_FALSE(core.RequestReloadWorld()) << "no description bundle, nothing to recompose";
 	const std::string world =
 	    (fs::temp_directory_path() / ("studio_reload_world_nosession_" + std::to_string(getpid()) + ".xml")).string();

@@ -14,12 +14,12 @@
 #include <thread>
 #include <vector>
 
-#include <mujoco_ros/rendering/offscreen_host.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
 
 #include "offscreen_probe_backend.hpp"
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 namespace {
 
 using namespace std::chrono_literals;
@@ -271,4 +271,4 @@ TEST(OffscreenHost, BindModelRejectsCamerasOverTheFrameBudget)
 }
 
 } // namespace
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

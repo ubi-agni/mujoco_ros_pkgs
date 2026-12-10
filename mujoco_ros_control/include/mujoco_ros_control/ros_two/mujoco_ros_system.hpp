@@ -12,7 +12,7 @@
 #include "rclcpp_lifecycle/state.hpp"
 #include "rclcpp_lifecycle/node_interfaces/lifecycle_node_interface.hpp"
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace control {
 using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
 
@@ -131,7 +131,7 @@ struct jointData
 	double effort_limit;
 
 	/// \brief Control method defined in the URDF for each joint.
-	mujoco_ros::control::MujocoRosSystemInterface::ControlMethod joint_control_method;
+	mujoco_nexus::ros::control::MujocoRosSystemInterface::ControlMethod joint_control_method;
 };
 
 class MujocoRosSystemPrivate
@@ -173,6 +173,6 @@ public:
 };
 
 } // namespace control
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
 #endif // MUJOCO_ROS_CONTROL_SYSTEM__MUJOCO_ROS_CONTROL_SYSTEM_HPP_

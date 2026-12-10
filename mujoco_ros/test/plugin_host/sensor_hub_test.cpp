@@ -7,14 +7,15 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 
 #include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-using namespace mujoco_ros;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
 
 namespace {
 

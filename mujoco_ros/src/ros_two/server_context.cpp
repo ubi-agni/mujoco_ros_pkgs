@@ -1,10 +1,10 @@
-#include <mujoco_ros/ros_two/server_context.hpp>
+#include <mujoco_nexus/ros/ros_two/server_context.hpp>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 
 #include <stdexcept>
 
-namespace mujoco_ros::ros_two {
+namespace mujoco_nexus::ros::ros_two {
 
 RosServerContext::RosServerContext(rclcpp::Node &node, rclcpp::Executor::SharedPtr executor,
                                    middleware::MiddlewareCore &core, SensorHub &sensors,
@@ -54,4 +54,4 @@ void RosServerContext::PublishStaticTransforms(const std::vector<StaticTransform
 	static_broadcaster_->sendTransform(messages);
 }
 
-} // namespace mujoco_ros::ros_two
+} // namespace mujoco_nexus::ros::ros_two

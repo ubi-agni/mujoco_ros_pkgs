@@ -2,8 +2,8 @@
 // attached without any ROS flavor.
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/description_bundle.hpp>
-#include <mujoco_ros/studio/studio_server.hpp>
+#include <mujoco_nexus/description_bundle.hpp>
+#include <mujoco_nexus/studio/studio_server.hpp>
 
 #include <cstdio>
 #include <exception>
@@ -78,7 +78,7 @@ bool ParseArgs(int argc, char **argv, Options &options)
 }
 
 // Without a middleware there is no parameter server and nobody to publish sim time to.
-class NoConfig final : public mujoco_ros::middleware::IConfigSource
+class NoConfig final : public mujoco_nexus::middleware::IConfigSource
 {
 public:
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
@@ -88,7 +88,7 @@ public:
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-class NoClock final : public mujoco_ros::middleware::ITimePublisher
+class NoClock final : public mujoco_nexus::middleware::ITimePublisher
 {
 public:
 	void PublishSimTime(mjtNum) override {}
@@ -118,7 +118,7 @@ int main(int argc, char **argv)
 
 	NoConfig config;
 	NoClock clock;
-	mujoco_ros::studio::StudioServerOptions server;
+	mujoco_nexus::studio::StudioServerOptions server;
 	server.gfx_mode        = options.gfx_mode;
 	server.modelfile       = options.model_file;
 	server.sim_time_rewind = options.sim_time_rewind;
@@ -126,10 +126,10 @@ int main(int argc, char **argv)
 	server.time_publisher  = &clock;
 	server.log_prefix      = kLogPrefix;
 	try {
-		server.bundle = mujoco_ros::TryParseDescriptionBundleFromMap(options.description);
+		server.bundle = mujoco_nexus::TryParseDescriptionBundleFromMap(options.description);
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "%s initial load failed: %s\n", kLogPrefix, e.what());
 		return 1;
 	}
-	return mujoco_ros::studio::RunStudioServer(server);
+	return mujoco_nexus::studio::RunStudioServer(server);
 }

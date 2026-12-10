@@ -8,24 +8,24 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/studio/viewer_registry.hpp>
-#include <mujoco_ros/studio/web/session_table.hpp>
+#include <mujoco_nexus/studio/viewer_registry.hpp>
+#include <mujoco_nexus/studio/web/session_table.hpp>
 
 namespace {
 
 using namespace std::chrono_literals;
-using mujoco_ros::studio::ActiveSlotState;
-using mujoco_ros::studio::ViewerConnectionId;
-using mujoco_ros::studio::ViewerKind;
-using mujoco_ros::studio::ViewerRegistry;
-using mujoco_ros::studio::ViewerRole;
-using mujoco_ros::studio::web::ClassifyStateMessage;
-using mujoco_ros::studio::web::Clock;
-using mujoco_ros::studio::web::ControlIntent;
-using mujoco_ros::studio::web::RosterLine;
-using mujoco_ros::studio::web::SendWindow;
-using mujoco_ros::studio::web::SessionTable;
-using mujoco_ros::studio::web::StateMessage;
+using mujoco_nexus::studio::ActiveSlotState;
+using mujoco_nexus::studio::ViewerConnectionId;
+using mujoco_nexus::studio::ViewerKind;
+using mujoco_nexus::studio::ViewerRegistry;
+using mujoco_nexus::studio::ViewerRole;
+using mujoco_nexus::studio::web::ClassifyStateMessage;
+using mujoco_nexus::studio::web::Clock;
+using mujoco_nexus::studio::web::ControlIntent;
+using mujoco_nexus::studio::web::RosterLine;
+using mujoco_nexus::studio::web::SendWindow;
+using mujoco_nexus::studio::web::SessionTable;
+using mujoco_nexus::studio::web::StateMessage;
 
 const Clock::time_point kT0{ 1000s };
 

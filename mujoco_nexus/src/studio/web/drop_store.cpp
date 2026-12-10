@@ -1,4 +1,4 @@
-#include <mujoco_ros/studio/web/drop_store.hpp>
+#include <mujoco_nexus/studio/web/drop_store.hpp>
 
 #include <unistd.h>
 
@@ -14,7 +14,7 @@
 #include <system_error>
 #include <utility>
 
-namespace mujoco_ros::studio::web {
+namespace mujoco_nexus::studio::web {
 
 namespace {
 
@@ -175,4 +175,4 @@ std::optional<std::string> DropStore::TakeRoot()
 	return std::exchange(root_, std::nullopt);
 }
 
-} // namespace mujoco_ros::studio::web
+} // namespace mujoco_nexus::studio::web

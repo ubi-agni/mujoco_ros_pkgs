@@ -214,14 +214,14 @@ if(TARGET pymujoco_ros)
 endif()
 add_test(NAME production_has_no_mujoco_env_owner
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
-    ${PROJECT_SOURCE_DIR}/include/mujoco_ros
+    ${PROJECT_SOURCE_DIR}/include/mujoco_nexus/ros
     ${MJR_PRODUCTION_BINARIES}
 )
 set_tests_properties(production_has_no_mujoco_env_owner PROPERTIES TIMEOUT 30)
 # The Studio host and RenderCore ship from mujoco_nexus.
 add_test(NAME production_has_no_mujoco_env_owner_in_nexus
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
-    ${PROJECT_SOURCE_DIR}/../mujoco_nexus/include/mujoco_ros
+    ${PROJECT_SOURCE_DIR}/../mujoco_nexus/include/mujoco_nexus
     $<TARGET_FILE:mujoco_nexus::mujoco_nexus>
     $<TARGET_FILE:mujoco_nexus::mujoco_ros_render_core>
     $<TARGET_FILE:mujoco_nexus::mujoco_nexus_studio>

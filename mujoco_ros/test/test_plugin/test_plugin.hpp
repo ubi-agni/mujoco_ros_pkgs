@@ -36,24 +36,25 @@
 
 #pragma once
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 #include <rosgraph_msgs/Clock.h>
 #else // MJR_ROS_VERSION == ROS_2
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #endif
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/server_context.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/server_context.hpp>
 
 #include <atomic>
 #include <cstdint>
 #include <memory>
 
-using namespace mujoco_ros;
-namespace mujoco_ros {
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+namespace mujoco_nexus::ros {
 class TestPlugin : public MujocoPlugin
 {
 public:
@@ -93,7 +94,7 @@ public:
 	// With the `report_control` plugin parameter, the first Control callback publishes its sim time on the latched
 	// `<server>/test_plugin/control_ran`, so out-of-process tests can see that the host dispatched Control.
 #if MJR_ROS_VERSION == ROS_1
-	ros::Publisher control_ran_pub_;
+	::ros::Publisher control_ran_pub_;
 #else
 	rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr control_ran_pub_;
 #endif
@@ -102,4 +103,4 @@ public:
 	static std::atomic_int load_count;
 	static std::atomic_int destruction_count;
 };
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros

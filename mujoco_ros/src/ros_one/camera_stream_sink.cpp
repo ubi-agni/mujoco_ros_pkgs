@@ -1,8 +1,8 @@
-#include <mujoco_ros/ros_one/camera_stream_sink.hpp>
+#include <mujoco_nexus/ros/ros_one/camera_stream_sink.hpp>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <sensor_msgs/Image.h>
 #include <sensor_msgs/image_encodings.h>
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace mujoco_ros::ros_one {
+namespace mujoco_nexus::ros::ros_one {
 
 namespace {
 
@@ -67,7 +67,7 @@ CameraStreamSink::Stream CameraStreamSink::Advertise(const ServerCamera &camera)
 	};
 
 	Camera published;
-	published.node_handle   = std::make_unique<ros::NodeHandle>(nh, topic);
+	published.node_handle   = std::make_unique<::ros::NodeHandle>(nh, topic);
 	published.transport     = std::make_unique<image_transport::ImageTransport>(*published.node_handle);
 	published.optical_frame = camera.name + "_optical_frame";
 	published.planes        = PlanesOf(stream_raw);
@@ -137,4 +137,4 @@ void CameraStreamSink::Publish(std::size_t index, rendering::PlaneKind plane, co
 	channel.info.publish(info);
 }
 
-} // namespace mujoco_ros::ros_one
+} // namespace mujoco_nexus::ros::ros_one

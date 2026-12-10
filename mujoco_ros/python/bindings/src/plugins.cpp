@@ -36,17 +36,17 @@
 
 #include "pymujoco_ros.hpp"
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_host.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_host.hpp>
 #if MJR_ROS_VERSION == ROS_1
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 #else
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 #endif
 
-namespace mujoco_ros::python {
+namespace mujoco_nexus::ros::python {
 
 void InitPlugins(py::module_ &module)
 {
@@ -103,4 +103,4 @@ void InitPlugins(py::module_ &module)
 	    });
 }
 
-} // namespace mujoco_ros::python
+} // namespace mujoco_nexus::ros::python

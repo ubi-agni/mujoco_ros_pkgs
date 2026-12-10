@@ -1,8 +1,8 @@
 // The ROS-free Studio embed harness: the Handle* bodies reach a live Studio host without a middleware.
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/studio/ros_api_service.hpp>
-#include <mujoco_ros/studio/studio_host_harness.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/studio/control_api_service.hpp>
+#include <mujoco_nexus/studio/studio_host_harness.hpp>
 
 #include <gtest/gtest.h>
 
@@ -16,10 +16,10 @@
 
 namespace {
 
-using mujoco_ros::studio::HandleGetSimInfo;
-using mujoco_ros::studio::HandleSetPause;
-using mujoco_ros::studio::testing::StudioHostHarness;
-using mujoco_ros::studio::testing::StudioHostHarnessOptions;
+using mujoco_nexus::studio::HandleGetSimInfo;
+using mujoco_nexus::studio::HandleSetPause;
+using mujoco_nexus::studio::testing::StudioHostHarness;
+using mujoco_nexus::studio::testing::StudioHostHarnessOptions;
 using namespace std::chrono_literals;
 
 StudioHostHarnessOptions DefaultWorldOptions()

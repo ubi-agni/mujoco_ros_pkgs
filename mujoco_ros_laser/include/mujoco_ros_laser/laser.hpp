@@ -36,23 +36,23 @@
 
 #pragma once
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 #include <sensor_msgs/LaserScan.h>
 #else
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 #endif
 
-#include <mujoco_ros/sensor_hub.hpp>
+#include <mujoco_nexus/ros/sensor_hub.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
 
@@ -61,11 +61,11 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros::sensors::laser {
+namespace mujoco_nexus::ros::sensors::laser {
 
 #if MJR_ROS_VERSION == ROS_1
 using LaserScan = sensor_msgs::LaserScan;
-using RosTime   = ros::Time;
+using RosTime   = ::ros::Time;
 #else
 using LaserScan = sensor_msgs::msg::LaserScan;
 using RosTime   = rclcpp::Time;
@@ -82,7 +82,7 @@ static constexpr double DEFAULT_MIN_ANGLE          = -1.57;
 static constexpr double DEFAULT_MAX_ANGLE          = 1.57;
 static constexpr double DEFAULT_SENSOR_STD         = 0.005;
 
-struct LaserConfig : public mujoco_ros::sensors::SensorConfig
+struct LaserConfig : public mujoco_nexus::ros::sensors::SensorConfig
 {
 public:
 #if MJR_ROS_VERSION == ROS_1
@@ -120,7 +120,7 @@ void ProcessRay(std::mt19937 &rand_generator, std::normal_distribution<double> &
  * Laser provider on the sensor hub (kCustom). Each configured laser is one public stream referencing its
  * LaserConfig 1:1, so lasers show up in hub.Custom() and the unified hub.Get() next to native sensors.
  */
-class LaserPlugin : public mujoco_ros::MujocoPlugin, public mujoco_ros::ISensorStreamProvider
+class LaserPlugin : public mujoco_nexus::ros::MujocoPlugin, public mujoco_nexus::ros::ISensorStreamProvider
 {
 public:
 	LaserPlugin();
@@ -137,8 +137,11 @@ public:
 	std::vector<LaserConfig> GetLaserConfigs() const;
 	bool HasRenderData() const;
 
-	mujoco_ros::SensorProviderKind kind() const override { return mujoco_ros::SensorProviderKind::kCustom; }
-	mujoco_ros::SensorStreamBase *Find(const std::string &name) const override;
+	mujoco_nexus::ros::SensorProviderKind kind() const override
+	{
+		return mujoco_nexus::ros::SensorProviderKind::kCustom;
+	}
+	mujoco_nexus::ros::SensorStreamBase *Find(const std::string &name) const override;
 	std::vector<std::string> PublicNames() const override;
 	int GetRenderGeomCount() const { return ngeom_; }
 
@@ -151,11 +154,11 @@ protected:
 	std::normal_distribution<double> noise_dist;
 	// unique_ptr keeps config addresses stable for the streams that reference them.
 	std::vector<std::unique_ptr<LaserConfig>> laser_configs_;
-	std::vector<std::unique_ptr<mujoco_ros::sensors::ISensorStream>> streams_;
+	std::vector<std::unique_ptr<mujoco_nexus::ros::sensors::ISensorStream>> streams_;
 	bool hub_registered_ = false;
 
 #if MJR_ROS_VERSION == ROS_1
-	ros::NodeHandle lasers_nh_;
+	::ros::NodeHandle lasers_nh_;
 #else
 	rclcpp_lifecycle::LifecycleNode::SharedPtr lasers_nh_;
 #endif
@@ -169,4 +172,4 @@ protected:
 	mjvGeom *laser_geoms_{ nullptr };
 	int ngeom_ = 0;
 };
-} // namespace mujoco_ros::sensors::laser
+} // namespace mujoco_nexus::ros::sensors::laser

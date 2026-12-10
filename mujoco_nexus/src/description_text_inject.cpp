@@ -34,14 +34,14 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/description_text_inject.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
 
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
-namespace mujoco_ros {
+namespace mujoco_nexus {
 
 namespace {
 
@@ -120,4 +120,4 @@ void ClearDescriptionTextInjectHandlersForTest()
 	SrdfChain().Clear();
 }
 
-} // namespace mujoco_ros
+} // namespace mujoco_nexus

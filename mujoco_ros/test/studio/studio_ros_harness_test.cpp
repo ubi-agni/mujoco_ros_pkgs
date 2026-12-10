@@ -1,7 +1,7 @@
-#include <mujoco_ros/core_log.hpp>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_nexus/core_log.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_msgs/srv/get_sim_info.hpp>
 #include <mujoco_ros_msgs/srv/set_pause.hpp>
 #include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
@@ -24,8 +24,8 @@
 
 #if MJR_ROS_VERSION == ROS_2
 
-using mujoco_ros::studio::testing::StudioRosHarness;
-using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 using namespace std::chrono_literals;
 
 namespace {
@@ -123,15 +123,15 @@ TEST_F(StudioRosHarnessTest, CoreLogRoutesToRosLoggerWhileServing)
 {
 	harness_.Start(PendulumOptions());
 	RosLogCapture capture;
-	EXPECT_TRUE(mujoco_ros::CoreLogDebugEnabled()) << "the ROS logger level must filter Core debug lines";
-	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-while-serving");
-	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Info, "core-info-while-serving");
+	EXPECT_TRUE(mujoco_nexus::CoreLogDebugEnabled()) << "the ROS logger level must filter Core debug lines";
+	mujoco_nexus::CoreLog(mujoco_nexus::CoreLogLevel::Warn, "core-log-while-serving");
+	mujoco_nexus::CoreLog(mujoco_nexus::CoreLogLevel::Info, "core-info-while-serving");
 	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_WARN, "core-log-while-serving"));
 	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_INFO, "core-info-while-serving"));
 
 	harness_.Shutdown();
-	EXPECT_FALSE(mujoco_ros::CoreLogDebugEnabled());
-	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-after-shutdown");
+	EXPECT_FALSE(mujoco_nexus::CoreLogDebugEnabled());
+	mujoco_nexus::CoreLog(mujoco_nexus::CoreLogLevel::Warn, "core-log-after-shutdown");
 	EXPECT_FALSE(capture.SawText("core-log-after-shutdown")) << "the ROS sink outlived the server";
 }
 
@@ -147,8 +147,8 @@ TEST_F(StudioRosHarnessTest, RefusedOverlappingServerKeepsTheCoreLogRoute)
 		options.node_name = "mujoco_server_overlap";
 		EXPECT_THROW(overlapping.Start(options), std::runtime_error);
 	}
-	EXPECT_TRUE(mujoco_ros::CoreLogDebugEnabled()) << "the refused server turned Core debug lines off";
-	mujoco_ros::CoreLog(mujoco_ros::CoreLogLevel::Warn, "core-log-after-refused-overlap");
+	EXPECT_TRUE(mujoco_nexus::CoreLogDebugEnabled()) << "the refused server turned Core debug lines off";
+	mujoco_nexus::CoreLog(mujoco_nexus::CoreLogLevel::Warn, "core-log-after-refused-overlap");
 	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_WARN, "core-log-after-refused-overlap"))
 	    << "the refused server reset the Core log sink of the running one";
 }

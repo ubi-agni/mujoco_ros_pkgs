@@ -40,15 +40,15 @@
 #include <sstream>
 #include <string>
 
-#include <mujoco_ros/glb_visual_prep.hpp>
+#include <mujoco_nexus/glb_visual_prep.hpp>
 
 namespace fs = std::filesystem;
 
 TEST(GlbVisualPrep, TexturedGlbWritesObjAndPng)
 {
 	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "textured_tri.glb";
-	auto r   = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::TexturedObj);
+	auto r   = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::TexturedObj);
 	EXPECT_TRUE(fs::exists(r.obj_path));
 	EXPECT_TRUE(fs::exists(r.png_path));
 	EXPECT_EQ(r.obj_path.extension(), ".obj");
@@ -70,8 +70,8 @@ TEST(GlbVisualPrep, TexturedGlbWritesObjAndPng)
 TEST(GlbVisualPrep, FactorOnlyWritesUntexturedObjAndRgba)
 {
 	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "factor_only.glb";
-	auto r   = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r   = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	EXPECT_TRUE(fs::exists(r.obj_path));
 	EXPECT_EQ(r.obj_path.extension(), ".obj");
 	EXPECT_TRUE(r.has_rgba);
@@ -83,8 +83,8 @@ TEST(GlbVisualPrep, FactorOnlyWritesUntexturedObjAndRgba)
 TEST(GlbVisualPrep, MetallicRoughnessFactorsReachTheParts)
 {
 	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "pbr_factors.glb";
-	auto r   = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r   = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_EQ(r.parts.size(), 1u);
 	EXPECT_NEAR(r.parts[0].metallic, 0.5f, 1e-3);
 	EXPECT_NEAR(r.parts[0].roughness, 0.25f, 1e-3);
@@ -92,8 +92,8 @@ TEST(GlbVisualPrep, MetallicRoughnessFactorsReachTheParts)
 
 TEST(GlbVisualPrep, MateriallessPrimitiveLeavesPbrUnset)
 {
-	auto r = mujoco_ros::ExtractGlbVisual(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb");
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r = mujoco_nexus::ExtractGlbVisual(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb");
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_EQ(r.parts.size(), 1u);
 	EXPECT_LT(r.parts[0].metallic, 0.f);
 	EXPECT_LT(r.parts[0].roughness, 0.f);
@@ -123,9 +123,9 @@ TEST(GlbVisualPrep, PrePbrCacheEntryIsNotReused)
 	const fs::path legacy_part = legacy_dir / ("pbr_stale_" + legacy_hex.str() + "_p0.obj");
 	std::ofstream(legacy_part) << "v 0 0 0\n";
 
-	auto r = mujoco_ros::ExtractGlbVisual(glb);
+	auto r = mujoco_nexus::ExtractGlbVisual(glb);
 	fs::remove_all(legacy_dir);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_EQ(r.parts.size(), 1u);
 	EXPECT_NE(r.parts[0].obj_path, legacy_part);
 	EXPECT_NEAR(r.parts[0].metallic, 0.5f, 1e-3);
@@ -134,8 +134,8 @@ TEST(GlbVisualPrep, PrePbrCacheEntryIsNotReused)
 TEST(GlbVisualPrep, NoUvWritesUntexturedObj)
 {
 	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb";
-	auto r   = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r   = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	EXPECT_TRUE(fs::exists(r.obj_path));
 	EXPECT_EQ(r.obj_path.extension(), ".obj");
 }
@@ -150,21 +150,21 @@ TEST(GlbVisualPrep, CacheSurvivesMtimeChangeWithSameContent)
 	auto glb = tmp_dir / "factor_only.glb";
 	fs::copy_file(src, glb, fs::copy_options::overwrite_existing);
 
-	auto r1 = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r1.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r1 = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r1.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_TRUE(fs::exists(r1.obj_path));
 
 	fs::last_write_time(glb, fs::last_write_time(glb) + std::chrono::hours(1));
 
-	auto r2 = mujoco_ros::ExtractGlbVisual(glb);
+	auto r2 = mujoco_nexus::ExtractGlbVisual(glb);
 	EXPECT_EQ(r2.obj_path, r1.obj_path);
 }
 
 TEST(GlbVisualPrep, MultiMaterialGlbSplitsIntoOneObjPerColor)
 {
 	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "two_colors.glb";
-	auto r   = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r   = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_EQ(r.parts.size(), 2u);
 	EXPECT_NE(r.parts[0].obj_path, r.parts[1].obj_path);
 	for (const auto &part : r.parts) {
@@ -187,8 +187,8 @@ TEST(GlbVisualPrep, WhiteMaterialStillGetsExplicitRgba)
 	auto glb = tmp_dir / "no_uv_white.glb";
 	fs::copy_file(fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "no_uv.glb", glb,
 	              fs::copy_options::overwrite_existing);
-	auto r = mujoco_ros::ExtractGlbVisual(glb);
-	ASSERT_EQ(r.kind, mujoco_ros::GlbVisualKind::UntexturedObj);
+	auto r = mujoco_nexus::ExtractGlbVisual(glb);
+	ASSERT_EQ(r.kind, mujoco_nexus::GlbVisualKind::UntexturedObj);
 	ASSERT_EQ(r.parts.size(), 1u);
 	EXPECT_TRUE(r.parts[0].has_rgba);
 	EXPECT_NEAR(r.parts[0].rgba[0], 1.f, 1e-3);

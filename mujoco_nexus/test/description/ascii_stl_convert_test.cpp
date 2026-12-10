@@ -35,8 +35,8 @@
  *********************************************************************/
 
 #include <gtest/gtest.h>
-#include <mujoco_ros/ascii_stl_convert.hpp>
-#include <mujoco_ros/mesh_uri_prep.hpp>
+#include <mujoco_nexus/ascii_stl_convert.hpp>
+#include <mujoco_nexus/mesh_uri_prep.hpp>
 
 #include <cstdint>
 #include <cstring>
@@ -74,7 +74,7 @@ TEST(AsciiStlConvert, DetectsAscii)
 	std::ofstream(p) << "solid mesh\n  facet normal 0 0 1\n    outer loop\n"
 	                    "      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n"
 	                    "    endloop\n  endfacet\nendsolid mesh\n";
-	EXPECT_TRUE(mujoco_ros::IsAsciiStlFile(p));
+	EXPECT_TRUE(mujoco_nexus::IsAsciiStlFile(p));
 }
 
 TEST(AsciiStlConvert, ConvertProducesBinaryReusableCache)
@@ -85,10 +85,10 @@ TEST(AsciiStlConvert, ConvertProducesBinaryReusableCache)
 	std::ofstream(ascii) << "solid mesh\n  facet normal 0 0 1\n    outer loop\n"
 	                        "      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n"
 	                        "    endloop\n  endfacet\nendsolid mesh\n";
-	auto bin1 = mujoco_ros::ConvertAsciiStlToCachedBinary(ascii);
+	auto bin1 = mujoco_nexus::ConvertAsciiStlToCachedBinary(ascii);
 	ASSERT_TRUE(fs::exists(bin1));
-	EXPECT_FALSE(mujoco_ros::IsAsciiStlFile(bin1));
-	auto bin2 = mujoco_ros::ConvertAsciiStlToCachedBinary(ascii);
+	EXPECT_FALSE(mujoco_nexus::IsAsciiStlFile(bin1));
+	auto bin2 = mujoco_nexus::ConvertAsciiStlToCachedBinary(ascii);
 	EXPECT_EQ(bin1, bin2);
 	std::ifstream in(ascii);
 	std::string head(5, '\0');
@@ -102,12 +102,12 @@ TEST(AsciiStlConvert, BinaryTriangleCountAndObjConvert)
 	fs::create_directories(dir);
 	auto stl = dir / "b.stl";
 	WriteBinaryStlWithFaceCount(stl, 3);
-	auto count = mujoco_ros::BinaryStlTriangleCount(stl);
+	auto count = mujoco_nexus::BinaryStlTriangleCount(stl);
 	ASSERT_TRUE(count.has_value());
 	EXPECT_EQ(*count, 3u);
-	EXPECT_FALSE(mujoco_ros::IsAsciiStlFile(stl));
+	EXPECT_FALSE(mujoco_nexus::IsAsciiStlFile(stl));
 
-	auto obj = mujoco_ros::ConvertBinaryStlToCachedObj(stl);
+	auto obj = mujoco_nexus::ConvertBinaryStlToCachedObj(stl);
 	ASSERT_TRUE(fs::exists(obj));
 	EXPECT_EQ(obj.extension(), ".obj");
 	std::ifstream in(obj);
@@ -122,7 +122,7 @@ TEST(AsciiStlConvert, BinaryTriangleCountAndObjConvert)
 	}
 	EXPECT_TRUE(saw_v);
 	EXPECT_TRUE(saw_f);
-	EXPECT_EQ(mujoco_ros::ConvertBinaryStlToCachedObj(stl), obj);
+	EXPECT_EQ(mujoco_nexus::ConvertBinaryStlToCachedObj(stl), obj);
 }
 
 TEST(AsciiStlConvert, CacheSurvivesMtimeChangeWithSameContent)
@@ -134,12 +134,12 @@ TEST(AsciiStlConvert, CacheSurvivesMtimeChangeWithSameContent)
 	auto stl = dir / "c.stl";
 	WriteBinaryStlWithFaceCount(stl, 3);
 
-	auto obj1 = mujoco_ros::ConvertBinaryStlToCachedObj(stl);
+	auto obj1 = mujoco_nexus::ConvertBinaryStlToCachedObj(stl);
 	ASSERT_TRUE(fs::exists(obj1));
 
 	fs::last_write_time(stl, fs::last_write_time(stl) + std::chrono::hours(1));
 
-	auto obj2 = mujoco_ros::ConvertBinaryStlToCachedObj(stl);
+	auto obj2 = mujoco_nexus::ConvertBinaryStlToCachedObj(stl);
 	EXPECT_EQ(obj2, obj1);
 }
 
@@ -148,15 +148,15 @@ TEST(MeshUriPrep, OversizedBinaryStlConvertsToObjWhenEnabled)
 	auto root = fs::temp_directory_path() / "mesh_uri_oversize_stl";
 	fs::create_directories(root / "meshes" / "visual");
 	const auto stl = root / "meshes" / "visual" / "big.STL";
-	WriteBinaryStlWithFaceCount(stl, mujoco_ros::kMujocoMaxStlFaces + 1);
+	WriteBinaryStlWithFaceCount(stl, mujoco_nexus::kMujocoMaxStlFaces + 1);
 	std::string urdf =
 	    R"(<robot name="r"><link name="l"><visual><geometry><mesh filename="meshes/visual/big.STL"/></geometry></visual></link></robot>)";
 
-	EXPECT_THROW(mujoco_ros::PrepareUrdfMeshes(urdf, root), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::PrepareUrdfMeshes(urdf, root), std::runtime_error);
 
-	mujoco_ros::MeshPrepOptions opts;
+	mujoco_nexus::MeshPrepOptions opts;
 	opts.convert_ascii_stl = true;
-	auto prep              = mujoco_ros::PrepareUrdfMeshes(urdf, root, opts);
+	auto prep              = mujoco_nexus::PrepareUrdfMeshes(urdf, root, opts);
 	EXPECT_EQ(prep.working_urdf.find(".STL"), std::string::npos);
 	EXPECT_NE(prep.working_urdf.find(".obj"), std::string::npos);
 	ASSERT_EQ(prep.basename_to_dir.size(), 1u);

@@ -36,15 +36,15 @@
 
 #include <gtest/gtest.h>
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/rendering/camera_descriptor.hpp>
-#include <mujoco_ros/rendering/visual_option_defaults.hpp>
+#include <mujoco_nexus/rendering/camera_descriptor.hpp>
+#include <mujoco_nexus/rendering/visual_option_defaults.hpp>
 
 TEST(ViewerGeomDefaults, HidesGroup2AfterDefaultOption)
 {
 	mjvOption opt;
 	mjv_defaultOption(&opt);
 	ASSERT_NE(opt.geomgroup[2], 0); // MuJoCo default enables 0/1/2
-	mujoco_ros::ApplyInteractiveViewerGeomDefaults(&opt);
+	mujoco_nexus::ApplyInteractiveViewerGeomDefaults(&opt);
 	EXPECT_EQ(opt.geomgroup[0], 1);
 	EXPECT_EQ(opt.geomgroup[1], 1);
 	EXPECT_EQ(opt.geomgroup[2], 0);
@@ -54,9 +54,9 @@ TEST(ViewerGeomDefaults, OffscreenDefaultCameraVisualOptionsMatchViewer)
 {
 	mjvOption viewer_opt;
 	mjv_defaultOption(&viewer_opt);
-	mujoco_ros::ApplyInteractiveViewerGeomDefaults(&viewer_opt);
+	mujoco_nexus::ApplyInteractiveViewerGeomDefaults(&viewer_opt);
 
-	const auto offscreen_opt = mujoco_ros::rendering::DefaultCameraVisualOptions();
+	const auto offscreen_opt = mujoco_nexus::rendering::DefaultCameraVisualOptions();
 	EXPECT_EQ(offscreen_opt.geomgroup[0], viewer_opt.geomgroup[0]);
 	EXPECT_EQ(offscreen_opt.geomgroup[1], viewer_opt.geomgroup[1]);
 	EXPECT_EQ(offscreen_opt.geomgroup[2], viewer_opt.geomgroup[2]);

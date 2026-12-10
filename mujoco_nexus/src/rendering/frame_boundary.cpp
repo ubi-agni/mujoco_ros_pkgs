@@ -1,6 +1,6 @@
-#include <mujoco_ros/rendering/frame_boundary.hpp>
+#include <mujoco_nexus/rendering/frame_boundary.hpp>
 
-#include <mujoco_ros/rendering/frame_capacity.hpp>
+#include <mujoco_nexus/rendering/frame_capacity.hpp>
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-namespace mujoco_ros::rendering {
+namespace mujoco_nexus::rendering {
 
 struct FrameLease::Storage
 {
@@ -824,4 +824,4 @@ std::size_t FrameBoundary::warmed_reserved_bytes() const
 }
 #endif
 
-} // namespace mujoco_ros::rendering
+} // namespace mujoco_nexus::rendering

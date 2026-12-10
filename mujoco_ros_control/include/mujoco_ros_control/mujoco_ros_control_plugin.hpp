@@ -48,17 +48,17 @@
 #include <pluginlib/class_loader.h>
 #include <std_msgs/Bool.h>
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 
 #include <mujoco_ros_control/robot_hw_sim.hpp>
 
 #include <controller_manager/controller_manager.h>
 #include <transmission_interface/transmission_parser.h>
 
-namespace mujoco_ros::control {
+namespace mujoco_nexus::ros::control {
 
-class MujocoRosControlPlugin : public mujoco_ros::MujocoPlugin
+class MujocoRosControlPlugin : public mujoco_nexus::ros::MujocoPlugin
 {
 public:
 	~MujocoRosControlPlugin() override;
@@ -89,7 +89,7 @@ protected:
 	void EStopCB(const std_msgs::BoolConstPtr &e_stop_active);
 
 	// Interface loader
-	std::unique_ptr<pluginlib::ClassLoader<mujoco_ros::control::RobotHWSim>> robot_hw_sim_loader_;
+	std::unique_ptr<pluginlib::ClassLoader<mujoco_nexus::ros::control::RobotHWSim>> robot_hw_sim_loader_;
 
 	std::string robot_description_;
 	std::string robot_namespace_;
@@ -98,21 +98,21 @@ protected:
 	std::vector<transmission_interface::TransmissionInfo> transmissions_;
 
 	std::string robot_hw_sim_type_str_;
-	std::unique_ptr<mujoco_ros::control::RobotHWSim> robot_hw_sim_;
+	std::unique_ptr<mujoco_nexus::ros::control::RobotHWSim> robot_hw_sim_;
 
 	// Controller manager
 	std::unique_ptr<controller_manager::ControllerManager> controller_manager_;
 
 	// Timing
-	ros::Duration control_period_;
-	ros::Time last_update_sim_time_ros_;
-	ros::Time last_write_sim_time_ros_;
+	::ros::Duration control_period_;
+	::ros::Time last_update_sim_time_ros_;
+	::ros::Time last_write_sim_time_ros_;
 
 	bool e_stop_active_, last_e_stop_active_;
-	ros::Subscriber e_stop_sub_;
+	::ros::Subscriber e_stop_sub_;
 
 	// Nodehandle in robot namespace
-	ros::NodeHandle robot_nh_;
+	::ros::NodeHandle robot_nh_;
 };
 
-} // namespace mujoco_ros::control
+} // namespace mujoco_nexus::ros::control

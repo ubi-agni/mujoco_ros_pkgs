@@ -53,7 +53,7 @@
 #include <utility>
 #include <vector>
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
@@ -83,7 +83,7 @@ inline std::string getPath(const std::string &package_name)
 namespace testing {
 
 #if MJR_ROS_VERSION == ROS_1
-using TestNodeHandle = ros::NodeHandle;
+using TestNodeHandle = ::ros::NodeHandle;
 
 #else // MJR_ROS_VERSION == ROS_2
 class TestNodeHandle
@@ -284,7 +284,7 @@ private:
 inline std::string get_test_model_path(const std::string &model_name)
 {
 #if MJR_ROS_VERSION == ROS_1
-	return ros::package::getPath("mujoco_ros_testing_utils") + "/assets/" + model_name;
+	return ::ros::package::getPath("mujoco_ros_testing_utils") + "/assets/" + model_name;
 #else // MJR_ROS_VERSION == ROS_2
 	return ament_index_cpp::get_package_share_directory("mujoco_ros_testing_utils") + "/assets/" + model_name;
 #endif
@@ -320,8 +320,8 @@ inline bool has_all_topics(const std::vector<TopicInfo> &topics, const std::init
 inline std::vector<TopicInfo> get_available_topics()
 {
 #if MJR_ROS_VERSION == ROS_1
-	ros::master::V_TopicInfo master_topics;
-	ros::master::getTopics(master_topics);
+	::ros::master::V_TopicInfo master_topics;
+	::ros::master::getTopics(master_topics);
 	std::vector<TopicInfo> topics;
 	for (const auto &t : master_topics) {
 		topics.push_back({ t.name });
@@ -370,7 +370,7 @@ inline std::vector<TopicInfo> get_available_topics_for_test(const std::unique_pt
 inline bool wait_for_service(const std::string &service_name)
 {
 #if MJR_ROS_VERSION == ROS_1
-	return ros::service::exists(service_name, true);
+	return ::ros::service::exists(service_name, true);
 #else // MJR_ROS_VERSION == ROS_2
 	auto node           = std::make_shared<rclcpp::Node>("mujoco_test_wait_for_service_probe");
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
@@ -404,7 +404,7 @@ inline bool service_exists(NodePtrT node_ptr, const std::string &service_name, b
 {
 #if MJR_ROS_VERSION == ROS_1
 	(void)node_ptr;
-	return ros::service::exists(service_name, wait_for_discovery);
+	return ::ros::service::exists(service_name, wait_for_discovery);
 #else // MJR_ROS_VERSION == ROS_2
 	if (node_ptr == nullptr) {
 		return false;
@@ -430,7 +430,7 @@ inline bool call_service(NodePtrT node_ptr, const std::string &service_name, Ser
 {
 #if MJR_ROS_VERSION == ROS_1
 	(void)node_ptr;
-	return ros::service::call(service_name, service_call);
+	return ::ros::service::call(service_name, service_call);
 #else // MJR_ROS_VERSION == ROS_2
 	if (node_ptr == nullptr) {
 		return false;
@@ -449,7 +449,7 @@ inline bool call_service(NodePtrT node_ptr, const std::string &service_name, Ser
 #endif
 }
 
-// Templated test-friendly wrappers that mirror the ROS1 `ros::service::exists/call` signatures
+// Templated test-friendly wrappers that mirror the ROS1 `::ros::service::exists/call` signatures
 // while delegating to ROS2 node-based implementations when compiled for ROS2.
 template <typename NodePtrT>
 inline bool service_exists_for_test(NodePtrT node_ptr, const std::string &service_name)
@@ -457,7 +457,7 @@ inline bool service_exists_for_test(NodePtrT node_ptr, const std::string &servic
 #if MJR_ROS_VERSION == ROS_1
 	(void)node_ptr;
 	// fyi: bool is print_failure_reason
-	return ros::service::exists(service_name, true);
+	return ::ros::service::exists(service_name, true);
 #else
 	const auto services = node_ptr->get_service_names_and_types();
 	return services.find(service_name) != services.end();
@@ -470,7 +470,7 @@ inline bool service_call_for_test(NodePtrT node_ptr, const std::string &service_
 {
 #if MJR_ROS_VERSION == ROS_1
 	(void)node_ptr;
-	return ros::service::call(service_name, service_call);
+	return ::ros::service::call(service_name, service_call);
 #else
 	return call_service(node_ptr, service_name, service_call);
 #endif

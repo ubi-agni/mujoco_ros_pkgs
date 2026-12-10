@@ -1,9 +1,9 @@
-#include <mujoco_ros/ros_one/server_context.hpp>
+#include <mujoco_nexus/ros/ros_one/server_context.hpp>
 
 #include <geometry_msgs/TransformStamped.h>
 #include <ros/time.h>
 
-namespace mujoco_ros::ros_one {
+namespace mujoco_nexus::ros::ros_one {
 
 namespace {
 
@@ -15,7 +15,7 @@ std::string LastSegment(const std::string &path)
 
 } // namespace
 
-RosServerContext::RosServerContext(ros::NodeHandle &node_handle, middleware::MiddlewareCore &core, SensorHub &sensors,
+RosServerContext::RosServerContext(::ros::NodeHandle &node_handle, middleware::MiddlewareCore &core, SensorHub &sensors,
                                    rendering::OffscreenHost *offscreen)
     : ServerContext(LastSegment(node_handle.getNamespace()), node_handle.getNamespace(), core, sensors, offscreen)
     , node_handle_(node_handle)
@@ -30,7 +30,7 @@ void RosServerContext::PublishStaticTransforms(const std::vector<StaticTransform
 	}
 	std::vector<geometry_msgs::TransformStamped> messages;
 	messages.reserve(transforms.size());
-	const auto stamp = ros::Time::now();
+	const auto stamp = ::ros::Time::now();
 	for (const auto &transform : transforms) {
 		geometry_msgs::TransformStamped message;
 		message.header.stamp            = stamp;
@@ -48,4 +48,4 @@ void RosServerContext::PublishStaticTransforms(const std::vector<StaticTransform
 	static_broadcaster_->sendTransform(messages);
 }
 
-} // namespace mujoco_ros::ros_one
+} // namespace mujoco_nexus::ros::ros_one

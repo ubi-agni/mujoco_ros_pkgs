@@ -34,13 +34,13 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  *********************************************************************/
 
-#include <mujoco_ros/description_text_inject.hpp>
+#include <mujoco_nexus/description_text_inject.hpp>
 
 #include <gtest/gtest.h>
 
 #include <stdexcept>
 
-using namespace mujoco_ros;
+using namespace mujoco_nexus;
 
 class DescriptionTextInject : public ::testing::Test
 {

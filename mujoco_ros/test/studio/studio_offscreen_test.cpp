@@ -1,12 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/middleware/middleware_core.hpp>
-#include <mujoco_ros/plugin_adapter.hpp>
-#include <mujoco_ros/rendering/offscreen_host.hpp>
-#include <mujoco_ros/rendering/render_backend_interface.hpp>
-#include <mujoco_ros/studio/studio_adapter.hpp>
-#include <mujoco_ros/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/plugin_adapter.hpp>
+#include <mujoco_nexus/rendering/offscreen_host.hpp>
+#include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include <mujoco_nexus/studio/studio_adapter.hpp>
+#include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
 #include <studio/ux/plugin.h>
@@ -31,9 +31,9 @@ namespace {
 using namespace std::chrono_literals;
 using mujoco::studio::ModelPlugin;
 using mujoco::studio::SimControl;
-using mujoco_ros::rendering::OffscreenHost;
-using mujoco_ros::rendering::PlaneMask;
-using mujoco_ros::rendering::RenderStatus;
+using mujoco_nexus::rendering::OffscreenHost;
+using mujoco_nexus::rendering::PlaneMask;
+using mujoco_nexus::rendering::RenderStatus;
 using Clock = std::chrono::steady_clock;
 
 constexpr int kStepsWithoutConsumer = 50;
@@ -53,23 +53,23 @@ struct RenderRecord
 };
 RenderRecord record;
 
-class RecordingBackend final : public mujoco_ros::rendering::IRenderBackend
+class RecordingBackend final : public mujoco_nexus::rendering::IRenderBackend
 {
 public:
-	RenderStatus Initialize(const mjModel &, const mujoco_ros::rendering::RenderConfiguration &) override
+	RenderStatus Initialize(const mjModel &, const mujoco_nexus::rendering::RenderConfiguration &) override
 	{
 		return RenderStatus::Ok();
 	}
-	RenderStatus Resize(const mujoco_ros::rendering::RenderConfiguration &) override { return RenderStatus::Ok(); }
-	RenderStatus Render(const mujoco_ros::rendering::RenderSnapshot &snapshot,
-	                    const mujoco_ros::rendering::CameraDescriptor &, PlaneMask,
-	                    mujoco_ros::rendering::FrameBoundary &) override
+	RenderStatus Resize(const mujoco_nexus::rendering::RenderConfiguration &) override { return RenderStatus::Ok(); }
+	RenderStatus Render(const mujoco_nexus::rendering::RenderSnapshot &snapshot,
+	                    const mujoco_nexus::rendering::CameraDescriptor &, PlaneMask,
+	                    mujoco_nexus::rendering::FrameBoundary &) override
 	{
 		std::unique_lock<std::mutex> lock(record.mutex);
 		++record.entered;
 		record.changed.wait(lock, [] { return !record.hold || record.stop_request; });
 		if (record.stop_request) {
-			return RenderStatus::Failure(mujoco_ros::rendering::RenderStatusCode::kStopped, "stopped");
+			return RenderStatus::Failure(mujoco_nexus::rendering::RenderStatusCode::kStopped, "stopped");
 		}
 		++record.renders;
 		record.times.push_back(snapshot.data->time);
@@ -85,7 +85,7 @@ public:
 	}
 };
 
-struct NoConfig final : mujoco_ros::middleware::IConfigSource
+struct NoConfig final : mujoco_nexus::middleware::IConfigSource
 {
 	std::optional<bool> GetBool(const std::string &) const override { return std::nullopt; }
 	std::optional<int> GetInt(const std::string &) const override { return std::nullopt; }
@@ -94,15 +94,15 @@ struct NoConfig final : mujoco_ros::middleware::IConfigSource
 	std::optional<std::vector<std::string>> GetStringList(const std::string &) const override { return std::nullopt; }
 };
 
-struct NoClock final : mujoco_ros::middleware::ITimePublisher
+struct NoClock final : mujoco_nexus::middleware::ITimePublisher
 {
 	void PublishSimTime(mjtNum) override {}
 };
 
-class NoPlugins : public mujoco_ros::IPluginAdapterFactory
+class NoPlugins : public mujoco_nexus::IPluginAdapterFactory
 {
 public:
-	std::vector<std::unique_ptr<mujoco_ros::IPluginAdapter>> CreateAdapters() override { return {}; }
+	std::vector<std::unique_ptr<mujoco_nexus::IPluginAdapter>> CreateAdapters() override { return {}; }
 };
 
 struct StudioProbe
@@ -173,7 +173,7 @@ struct DriveResult
 	int renders_while_paused = -1;
 };
 
-DriveResult Drive(mujoco_ros::middleware::MiddlewareCore &core, OffscreenHost &host)
+DriveResult Drive(mujoco_nexus::middleware::MiddlewareCore &core, OffscreenHost &host)
 {
 	DriveResult r;
 	if (!WaitFor([] { return studio.port.load() != nullptr && studio.steps >= kStepsWithoutConsumer; })) {
@@ -205,15 +205,15 @@ TEST(StudioOffscreen, HostRendersStateCopiesOnlyForDueConsumers)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
 
-	mujoco_ros::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_ros::middleware::MiddlewareCore core(backend);
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	NoConfig no_config;
 	NoClock no_clock;
 	core.AttachPorts(no_config, no_clock);
 	NoPlugins factory;
 	core.AttachPluginFactory(factory);
 	OffscreenHost host(std::make_unique<RecordingBackend>());
-	mujoco_ros::studio::StudioAdapter adapter(core, backend, host, /*sim_time_rewind=*/false);
+	mujoco_nexus::studio::StudioAdapter adapter(core, backend, host, /*sim_time_rewind=*/false);
 
 	ModelPlugin probe;
 	probe.name      = "studio_offscreen_test.probe";

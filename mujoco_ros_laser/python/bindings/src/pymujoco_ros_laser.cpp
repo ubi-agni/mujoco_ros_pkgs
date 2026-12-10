@@ -39,23 +39,23 @@
 
 #include <memory>
 
-#include <mujoco_ros/middleware/middleware_core.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_ros_laser/laser.hpp>
 
 namespace py = pybind11;
 
-namespace mujoco_ros::python::laser {
+namespace mujoco_nexus::ros::python::laser {
 namespace {
 
 struct LaserPluginHandle
 {
-	explicit LaserPluginHandle(mujoco_ros::PluginHandle handle) : handle(std::move(handle)) {}
-	mujoco_ros::PluginHandle handle;
+	explicit LaserPluginHandle(mujoco_nexus::PluginHandle handle) : handle(std::move(handle)) {}
+	mujoco_nexus::PluginHandle handle;
 };
 
 std::shared_ptr<LaserPluginHandle> Bind(const py::object &plugin)
 {
-	auto handle = py::cast<mujoco_ros::PluginHandle>(plugin);
+	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
 	if (handle.Type() != "mujoco_ros_laser/LaserPlugin") {
 		throw py::type_error("plugin is not a LaserPlugin");
 	}
@@ -69,53 +69,57 @@ PYBIND11_MODULE(pymujoco_ros_laser, module)
 	py::module_::import("pymujoco_ros");
 	py::module_::import("pymujoco_ros_sensors");
 
-	py::class_<mujoco_ros::sensors::laser::LaserConfig, mujoco_ros::sensors::SensorConfig>(module, "LaserConfig")
-	    .def_property_readonly("name", [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.name; })
+	py::class_<mujoco_nexus::ros::sensors::laser::LaserConfig, mujoco_nexus::ros::sensors::SensorConfig>(module,
+	                                                                                                     "LaserConfig")
+	    .def_property_readonly("name",
+	                           [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.name; })
 	    .def_property_readonly(
-	        "site_attached", [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.site_attached; })
-	    .def_property_readonly("visualize",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.visualize; })
-	    .def_property_readonly("update_rate",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.update_rate; })
-	    .def_property_readonly("min_range",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.min_range; })
-	    .def_property_readonly("max_range",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.max_range; })
+	        "site_attached",
+	        [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.site_attached; })
+	    .def_property_readonly(
+	        "visualize", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.visualize; })
+	    .def_property_readonly(
+	        "update_rate",
+	        [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.update_rate; })
+	    .def_property_readonly(
+	        "min_range", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.min_range; })
+	    .def_property_readonly(
+	        "max_range", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.max_range; })
 	    .def_property_readonly(
 	        "range_resolution",
-	        [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.range_resolution; })
+	        [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.range_resolution; })
 	    .def_property_readonly(
 	        "angular_resolution",
-	        [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.angular_resolution; })
-	    .def_property_readonly("min_angle",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.min_angle; })
-	    .def_property_readonly("max_angle",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.max_angle; })
+	        [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.angular_resolution; })
+	    .def_property_readonly(
+	        "min_angle", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.min_angle; })
+	    .def_property_readonly(
+	        "max_angle", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.max_angle; })
 	    .def_property_readonly("nrays",
-	                           [](const mujoco_ros::sensors::laser::LaserConfig &config) { return config.nrays; })
-	    .def("__repr__", [](const mujoco_ros::sensors::laser::LaserConfig &config) {
+	                           [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) { return config.nrays; })
+	    .def("__repr__", [](const mujoco_nexus::ros::sensors::laser::LaserConfig &config) {
 		    return "<LaserConfig name='" + config.name + "'>";
 	    });
 
 	py::class_<LaserPluginHandle, std::shared_ptr<LaserPluginHandle>>(module, "LaserPlugin")
 	    .def_property_readonly("configs",
 	                           [](const LaserPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::sensors::laser::LaserPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::sensors::laser::LaserPlugin>(
 		                               [](const auto &plugin) { return plugin.GetLaserConfigs(); });
 	                           })
 	    .def_property_readonly("config_count",
 	                           [](const LaserPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::sensors::laser::LaserPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::sensors::laser::LaserPlugin>(
 		                               [](const auto &plugin) { return plugin.GetLaserConfigs().size(); });
 	                           })
 	    .def_property_readonly("has_render_data",
 	                           [](const LaserPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::sensors::laser::LaserPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::sensors::laser::LaserPlugin>(
 		                               [](const auto &plugin) { return plugin.HasRenderData(); });
 	                           })
 	    .def_property_readonly("render_geom_count",
 	                           [](const LaserPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::sensors::laser::LaserPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::sensors::laser::LaserPlugin>(
 		                               [](const auto &plugin) { return plugin.GetRenderGeomCount(); });
 	                           })
 	    .def("__repr__", [](const LaserPluginHandle &plugin) {
@@ -125,4 +129,4 @@ PYBIND11_MODULE(pymujoco_ros_laser, module)
 	module.def("bind", &Bind, py::arg("plugin"));
 }
 
-} // namespace mujoco_ros::python::laser
+} // namespace mujoco_nexus::ros::python::laser

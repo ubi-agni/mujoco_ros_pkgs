@@ -1,11 +1,11 @@
-// ROS flavor Simulation Server executable (mujoco_ros::studio::RunRosStudioServer): Studio owns model, data and
+// ROS flavor Simulation Server executable (mujoco_nexus::ros::studio::RunRosStudioServer): Studio owns model, data and
 // stepping and quits on SIGINT/SIGTERM.
 
 #include <mujoco/mujoco.h>
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/studio/ros_studio_server.hpp>
-#include <mujoco_ros/version.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/ros/version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
@@ -39,20 +39,20 @@ std::string AdminHashArg(int argc, char **argv)
 
 int RunServer(int argc, char **argv)
 {
-	ros::init(argc, argv, kNodeName, ros::init_options::NoSigintHandler);
-	ros::NodeHandle nh("~");
-	ros::AsyncSpinner spinner(1);
+	::ros::init(argc, argv, kNodeName, ::ros::init_options::NoSigintHandler);
+	::ros::NodeHandle nh("~");
+	::ros::AsyncSpinner spinner(1);
 	spinner.start();
 
 	int rc = 1;
 	try {
-		rc = mujoco_ros::studio::RunRosStudioServer(nh, AdminHashArg(argc, argv));
+		rc = mujoco_nexus::ros::studio::RunRosStudioServer(nh, AdminHashArg(argc, argv));
 	} catch (const std::exception &e) {
 		MJR_ERROR("MuJoCo ROS server failed: %s", e.what());
 	}
 
 	spinner.stop();
-	ros::shutdown();
+	::ros::shutdown();
 	return rc;
 }
 
@@ -71,7 +71,7 @@ int RunServer(int argc, char **argv)
 
 	int rc = 1;
 	try {
-		rc = mujoco_ros::studio::RunRosStudioServer(node, executor, AdminHashArg(argc, argv));
+		rc = mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, AdminHashArg(argc, argv));
 	} catch (const std::exception &e) {
 		MJR_ERROR("MuJoCo ROS server failed: %s", e.what());
 	}
