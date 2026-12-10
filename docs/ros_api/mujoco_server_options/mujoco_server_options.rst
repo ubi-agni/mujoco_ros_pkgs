@@ -304,8 +304,10 @@ one viewer at a time. By default a browser may become Active. With
   the Filament editor and the object launcher), and the Plugins menu. It can
   change the thread count, write the keyframe index, unload the model, and quit
   the server. A browser that loses control loses these at once.
-* Dragging a body with the mouse to push it (perturb) is not available in the
-  browser. Use the native window for that.
+* A browser that holds Active can push a body with the mouse (perturb), under the
+  same Active lease as the native window. A Passive browser cannot. The
+  visualization options and render flags a browser shows follow the Active
+  viewer, so a Passive browser cannot change them.
 * A browser never gets the picture-in-picture window, the graphics mode menu,
   host file dialogs, or the host's Studio config files (save, reset and the
   automatic save). Its display preferences stay in the browser. The
