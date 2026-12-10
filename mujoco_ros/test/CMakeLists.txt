@@ -1113,20 +1113,38 @@ if(ROS_VERSION EQUAL 2)
   set(__PLUGINLIB_CATEGORY_CONTENT__mujoco_ros "${__PLUGINLIB_CATEGORY_CONTENT__mujoco_ros}" PARENT_SCOPE)
 endif()
 
-add_mujoco_ros_integration_test(
-  mujoco_ros_plugin_test
-  plugin_host/mujoco_ros_plugin_test.cpp
-  ROS1_LAUNCH launch/mujoco_ros_plugin.test
-  ROS2_LAUNCH launch/mujoco_ros_plugin.test.py
-  EXTRA_LIBS mujoco_testplugin
-)
+# The product plugin and camera e2e suites run the ROS Simulation Server in-process (StudioRosHarness); Studio is
+# ROS 2 only, so there is no ROS 1 build of them.
+if(ROS_VERSION EQUAL 2)
+  # The plugin node's own parameters come from a parameter file, as a launch file would give them.
+  ament_add_gtest(mujoco_ros_plugin_test plugin_host/mujoco_ros_plugin_test.cpp TIMEOUT 180)
+  target_include_directories(mujoco_ros_plugin_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/../mujoco_ros_testing_utils/include
+  )
+  target_compile_definitions(mujoco_ros_plugin_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    TEST_PLUGIN_PARAMS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/test_plugin.params.yaml"
+  )
+  target_link_libraries(mujoco_ros_plugin_test
+    ${PROJECT_NAME} mujoco_ros_studio_test_support mujoco_testplugin project_option project_warning
+  )
+  ament_target_dependencies(mujoco_ros_plugin_test ament_index_cpp mujoco_ros_msgs rcl_interfaces rclcpp)
 
-add_mujoco_ros_integration_test(
-  mujoco_render_test
-  render/mujoco_render_test.cpp
-  ROS1_LAUNCH launch/mujoco_render.test
-  ROS2_LAUNCH launch/mujoco_render.test.py
-)
+  ament_add_gtest(mujoco_render_test render/mujoco_render_test.cpp TIMEOUT 240)
+  target_include_directories(mujoco_render_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/../mujoco_ros_testing_utils/include
+  )
+  target_compile_definitions(mujoco_render_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_STUDIO_TEST_HOME}"
+    TEST_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+  )
+  target_link_libraries(mujoco_render_test
+    ${PROJECT_NAME} mujoco_ros_studio_test_support mujoco_testplugin project_option project_warning
+  )
+  ament_target_dependencies(mujoco_render_test ament_index_cpp mujoco_ros_msgs rclcpp sensor_msgs)
+endif()
 
 # The bindings host Studio in-process, so they share the Studio test HOME.
 if(BUILD_PYTHON_BINDINGS)

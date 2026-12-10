@@ -34,766 +34,420 @@
 
 /* Authors: David P. Leins */
 
+// Product plugin lifecycle on the ROS Simulation Server (Studio host, in-process via StudioRosHarness): load, config,
+// Control/Passive/LastStage dispatch, reset, statistics, failed load and reload rebinding. Every assertion goes
+// through the Middleware Core (plugin handles, stats) or a client node, never through host-private state.
+
 #include <gtest/gtest.h>
 
+#include <mujoco_ros/middleware/middleware_core.hpp>
 #include <mujoco_ros/ros_version.hpp>
+#include <mujoco_ros/studio/studio_ros_harness.hpp>
+#include <mujoco_ros_msgs/srv/get_plugin_stats.hpp>
+#include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <boost/function.hpp>
-#include <ros/package.h>
-#include <ros/ros.h>
-#include <sensor_msgs/Image.h>
-#else // MJR_ROS_VERSION == ROS_2
-#include <rclcpp/rclcpp.hpp>
-#include <sensor_msgs/msg/image.hpp>
-#endif
-
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
 #include "test_plugin/test_plugin.hpp"
 
-#include <mujoco_ros/render_backend.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/offscreen_camera.hpp>
-#include <mujoco_ros/offscreen_camera_config.hpp>
-#include <mujoco_ros/util.hpp>
-#if MJR_ROS_VERSION == ROS_2
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
-#endif
+#include <rcl_interfaces/srv/set_parameters.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include <algorithm>
 #include <chrono>
-#include <condition_variable>
-#include <mutex>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
-int main(int argc, char **argv)
+#if MJR_ROS_VERSION == ROS_2
+
+using namespace mujoco_ros;
+using mujoco_ros::studio::testing::StudioRosHarness;
+using mujoco_ros::studio::testing::StudioRosHarnessOptions;
+using namespace std::chrono_literals;
+
+namespace {
+
+using Params = std::vector<std::pair<std::string, rclcpp::ParameterValue>>;
+
+constexpr const char *kPluginName = "test_plugin";
+constexpr const char *kPluginType = "mujoco_ros/TestPlugin";
+
+bool WaitUntil(const std::function<bool()> &condition, std::chrono::milliseconds timeout = 5s)
 {
-	::testing::InitGoogleTest(&argc, argv);
-#if MJR_ROS_VERSION == ROS_1
-	ros::init(argc, argv, "mujoco_ros_plugin_test");
-
-	// Create spinner to communicate with ROS
-	ros::AsyncSpinner spinner(1);
-	spinner.start();
-	ros::NodeHandle nh;
-	int ret = RUN_ALL_TESTS();
-
-	// Stop spinner and shutdown ROS before returning
-	spinner.stop();
-	ros::shutdown();
-	return ret;
-#else // MJR_ROS_VERSION == ROS_2
-	rclcpp::init(argc, argv);
-	int ret = RUN_ALL_TESTS();
-	rclcpp::shutdown();
-	return ret;
-#endif
+	const auto deadline = std::chrono::steady_clock::now() + timeout;
+	while (!condition() && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(5ms);
+	}
+	return condition();
 }
 
-template <typename Func>
-decltype(auto) WithTestPlugin(MujocoEnvTestWrapper *env, Func &&func)
-{
-#if MJR_ROS_VERSION == ROS_1
-	return env->WithBackendPlugin<TestPlugin>("mujoco_ros/TestPlugin", "mujoco_ros/TestPlugin",
-	                                          std::forward<Func>(func));
-#else
-	return env->WithBackendPlugin<TestPlugin>("test_plugin", "mujoco_ros/TestPlugin", std::forward<Func>(func));
-#endif
-}
-
-class LoadedPluginFixture : public ::testing::Test
+class StudioPluginTest : public ::testing::Test
 {
 protected:
-	std::unique_ptr<testing::TestNodeHandle> nh;
-	MujocoEnvTestWrapper *env_ptr;
-
-	void SetUp() override
-	{
-		nh = std::make_unique<testing::TestNodeHandle>("~");
-		nh->setParam("unpause", false);
-		nh->setParam("no_render", true);
-		nh->setParam("headless", true);
-#if MJR_ROS_VERSION == ROS_1
-		nh->setParam("use_sim_time", true);
-#endif
-
-		env_ptr              = new MujocoEnvTestWrapper(nh.get());
-		std::string xml_path = testing::get_test_model_path("empty_world.xml");
-		env_ptr->StartWithXML(xml_path);
-
-		float seconds = 0;
-		while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001;
-		}
-		EXPECT_LT(seconds, 2) << "Env loading ran into 2 seconds timeout!";
-
-		ASSERT_NO_THROW(WithTestPlugin(env_ptr, [](TestPlugin *) {}));
-	}
+	void SetUp() override { ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0); }
 
 	void TearDown() override
 	{
-		// cleanup all parameters
-		nh->deleteParam(nh->getNamespace());
-		env_ptr->shutdown();
-		delete env_ptr;
+		client_.reset();
+		harness_.Shutdown();
+	}
+
+	/// Starts the server with the test plugin configured under the name `test_plugin`.
+	void StartServer(Params extra = {}, const std::string &model = "empty_world.xml")
+	{
+		StudioRosHarnessOptions options;
+		options.modelfile = testing::get_test_model_path(model);
+		options.param_overrides.emplace_back("MujocoPlugins.names",
+		                                     rclcpp::ParameterValue(std::vector<std::string>{ kPluginName }));
+		options.param_overrides.emplace_back(std::string("MujocoPlugins.") + kPluginName + ".type",
+		                                     rclcpp::ParameterValue(std::string(kPluginType)));
+		for (auto &param : extra) {
+			options.param_overrides.push_back(std::move(param));
+		}
+		harness_.Start(options);
+		client_ = std::make_unique<testing::SpinningClientNode>("plugin_test_client");
+	}
+
+	middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+
+	/// Runs `func(TestPlugin *)` on the live plugin instance of the active Plugin Generation. Throws when no plugin is
+	/// ready, so a stale or failed plugin cannot be read by accident.
+	template <typename Func>
+	decltype(auto) WithTestPlugin(Func &&func)
+	{
+		const auto handles = core().GetPluginHandles();
+		if (handles.size() != 1) {
+			throw std::runtime_error("expected exactly one plugin handle, got " + std::to_string(handles.size()));
+		}
+		return handles.front().template WithBackend<TestPlugin>([&](TestPlugin &plugin) { return func(&plugin); });
+	}
+
+	bool Step(int count = 1) { return core().Step(count, true); }
+
+	/// True once a plugin rebind newer than `previous` has loaded its Plugin Generation.
+	bool WaitForRebind(PluginGeneration previous)
+	{
+		return WaitUntil([&] {
+			if (core().plugin_generation().value() <= previous.value()) {
+				return false;
+			}
+			try {
+				return core().ActivePluginModelGeneration() == core().plugin_model_generation();
+			} catch (const std::runtime_error &) {
+				return false; // LoadGeneration still running
+			}
+		});
+	}
+
+	std::string ServerService(const std::string &name) const { return harness_.server_namespace() + "/" + name; }
+
+	StudioRosHarness harness_;
+	std::unique_ptr<testing::SpinningClientNode> client_;
+};
+
+} // namespace
+
+TEST_F(StudioPluginTest, ControlCallback)
+{
+	StartServer();
+	ASSERT_TRUE(WithTestPlugin([](TestPlugin *plugin) {
+		plugin->ran_control_cb.store(false);
+		return true;
+	}));
+	EXPECT_TRUE(Step());
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
+}
+
+TEST_F(StudioPluginTest, PassiveCallback)
+{
+	StartServer();
+	ASSERT_TRUE(WithTestPlugin([](TestPlugin *plugin) {
+		plugin->ran_passive_cb.store(false);
+		return true;
+	}));
+	EXPECT_TRUE(Step());
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_passive_cb.load(); }));
+}
+
+TEST_F(StudioPluginTest, LastCallback)
+{
+	StartServer();
+	EXPECT_FALSE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_last_cb.load(); }));
+	EXPECT_TRUE(Step());
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_last_cb.load(); }));
+}
+
+TEST_F(StudioPluginTest, LoadPlugin)
+{
+	StartServer();
+	EXPECT_EQ(core().PluginStatistics().size(), 1U) << "the server should have 1 plugin registered";
+	EXPECT_EQ(core().ReadyPluginCount(), 1U) << "the server should have 1 plugin loaded";
+	EXPECT_EQ(core().OperationalStatus(), 0);
+}
+
+TEST_F(StudioPluginTest, ResetPlugin)
+{
+	StartServer();
+	ASSERT_TRUE(WithTestPlugin([](TestPlugin *plugin) {
+		plugin->ran_reset.store(false);
+		return true;
+	}));
+	EXPECT_TRUE(core().RequestReset());
+	EXPECT_TRUE(WaitUntil([&] { return WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_reset.load(); }); }))
+	    << "the plugin Reset was not called before the timeout";
+}
+
+TEST_F(StudioPluginTest, GetConfigToplevel)
+{
+	StartServer();
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->got_config_param.load(); }));
+}
+
+TEST_F(StudioPluginTest, GetConfigArray)
+{
+	StartServer();
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->got_lvl1_nested_array.load(); }));
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->got_lvl2_nested_array.load(); }));
+}
+
+TEST_F(StudioPluginTest, GetConfigStruct)
+{
+	StartServer();
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->got_lvl1_nested_struct.load(); }));
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->got_lvl2_nested_struct.load(); }));
+}
+
+TEST_F(StudioPluginTest, FailedLoad)
+{
+	StartServer({ { "should_fail", rclcpp::ParameterValue(true) } });
+
+	const auto stats = core().PluginStatistics();
+	ASSERT_EQ(stats.size(), 1U) << "the server should have 1 plugin registered";
+	EXPECT_EQ(stats.front().type, kPluginType);
+	EXPECT_EQ(core().ReadyPluginCount(), 0U) << "a plugin whose Load failed must not be ready";
+	const auto diagnostics = core().PluginDiagnostics();
+	ASSERT_EQ(diagnostics.size(), 1U);
+	EXPECT_EQ(diagnostics.front().name, kPluginName);
+	EXPECT_EQ(diagnostics.front().type, kPluginType);
+	EXPECT_EQ(diagnostics.front().phase, "load");
+}
+
+TEST_F(StudioPluginTest, FailedLoadRecoverReload)
+{
+	StartServer({ { "should_fail", rclcpp::ParameterValue(true) } });
+	ASSERT_EQ(core().PluginStatistics().size(), 1U);
+	ASSERT_EQ(core().ReadyPluginCount(), 0U);
+
+	// The plugin reads should_fail from the server node on every Load, so clearing it lets the reload recover.
+	testing::ServiceCall<rcl_interfaces::srv::SetParameters> set;
+	rcl_interfaces::msg::Parameter parameter;
+	parameter.name             = "should_fail";
+	parameter.value.type       = rcl_interfaces::msg::ParameterType::PARAMETER_BOOL;
+	parameter.value.bool_value = false;
+	set.request.parameters     = { parameter };
+	ASSERT_TRUE(testing::service_call_for_test(client_->get(), ServerService("set_parameters"), set));
+	ASSERT_EQ(set.response.results.size(), 1U);
+	ASSERT_TRUE(set.response.results.front().successful) << set.response.results.front().reason;
+
+	const auto before = core().plugin_generation();
+	ASSERT_TRUE(core().RequestReload());
+	ASSERT_TRUE(WaitForRebind(before)) << "the reload did not rebind the plugins";
+	EXPECT_EQ(core().PluginStatistics().size(), 1U);
+	EXPECT_EQ(core().ReadyPluginCount(), 1U) << "the plugin should load after the failure is cleared";
+}
+
+TEST_F(StudioPluginTest, FailedLoadReset)
+{
+	StartServer({ { "should_fail", rclcpp::ParameterValue(true) } });
+	ASSERT_EQ(core().ReadyPluginCount(), 0U);
+
+	EXPECT_TRUE(core().RequestReset());
+	EXPECT_TRUE(WaitUntil([&] { return !core().GetControlSnapshot().reset_requested; }))
+	    << "the reset request was not consumed before the timeout";
+	EXPECT_TRUE(Step(10));
+	EXPECT_EQ(core().ReadyPluginCount(), 0U) << "a failed plugin must remain inactive";
+}
+
+TEST_F(StudioPluginTest, ReloadRejectsOldPluginGenerationAndActivatesOnlyNewCallbacks)
+{
+	StartServer();
+
+	PluginGeneration old_generation;
+	core().WithPluginAccess([&](const ScopedPluginAccess &access) { old_generation = access.Generation(); });
+
+	ASSERT_TRUE(core().RequestReload());
+	ASSERT_TRUE(WaitForRebind(old_generation));
+	EXPECT_THROW(core().WithPluginAccess(old_generation, [](const ScopedPluginAccess &) {}), std::runtime_error);
+
+	ASSERT_TRUE(WithTestPlugin([](TestPlugin *plugin) {
+		plugin->ran_control_cb.store(false);
+		return true;
+	}));
+	ASSERT_TRUE(Step());
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
+}
+
+TEST_F(StudioPluginTest, ReloadRebindBumpsPluginGenerationAndDropsCrossGenerationState)
+{
+	StartServer();
+
+	ASSERT_TRUE(Step());
+	ASSERT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }))
+	    << "the old generation plugin must have run Control before the reload";
+
+	PluginGeneration old_generation;
+	core().WithPluginAccess([&](const ScopedPluginAccess &access) { old_generation = access.Generation(); });
+	const int previous_loads        = TestPlugin::load_count.load();
+	const int previous_destructions = TestPlugin::destruction_count.load();
+
+	ASSERT_TRUE(core().RequestReload());
+	ASSERT_TRUE(WaitForRebind(old_generation));
+
+	PluginGeneration new_generation;
+	core().WithPluginAccess([&](const ScopedPluginAccess &access) { new_generation = access.Generation(); });
+	EXPECT_GT(new_generation.value(), old_generation.value()) << "a rebind must bump the Plugin Generation";
+	EXPECT_GT(TestPlugin::load_count.load(), previous_loads) << "a rebind must load a fresh plugin instance";
+	EXPECT_GT(TestPlugin::destruction_count.load(), previous_destructions)
+	    << "a rebind must destroy the previous plugin instance";
+	EXPECT_EQ(core().ReadyPluginCount(), 1U);
+	EXPECT_THROW(core().WithPluginAccess(old_generation, [](const ScopedPluginAccess &) {}), std::runtime_error);
+
+	// A new instance has no callback state from the previous generation.
+	EXPECT_TRUE(WithTestPlugin([](TestPlugin *plugin) { return !plugin->ran_control_cb.load(); }))
+	    << "plugin state leaked across Plugin Generations";
+	for (const auto &handle : core().GetPluginHandles()) {
+		EXPECT_EQ(handle.Generation(), new_generation);
+	}
+}
+
+namespace {
+
+class StudioPluginStatsTest : public StudioPluginTest
+{
+protected:
+	/// The stats as a remote client sees them, through the get_plugin_stats service.
+	mujoco_ros_msgs::srv::GetPluginStats::Response ServiceStats()
+	{
+		testing::ServiceCall<mujoco_ros_msgs::srv::GetPluginStats> call;
+		EXPECT_TRUE(testing::service_call_for_test(client_->get(), ServerService("get_plugin_stats"), call))
+		    << "the get_plugin_stats service call failed";
+		return call.response;
 	}
 };
 
-TEST_F(LoadedPluginFixture, ControlCallback)
+} // namespace
+
+TEST_F(StudioPluginStatsTest, PluginStats_InitialPaused)
 {
-	// mjcb_control is called in mj_forward, which is also called when paused
-	// we can't guarantee that the control callback has not been called yet, if the test's
-	// timing is too slow
-	// EXPECT_FALSE(test_plugin->ran_control_cb.load());
-	EXPECT_TRUE(env_ptr->step());
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
+	StartServer();
+	EXPECT_FALSE(core().GetControlSnapshot().running) << "the server should start paused";
+
+	const auto response = ServiceStats();
+	ASSERT_EQ(response.stats.size(), 1U);
+	EXPECT_EQ(response.stats[0].plugin_type, kPluginType);
+	EXPECT_GT(response.stats[0].load_time, -1.f) << "the load time should be set";
+	EXPECT_EQ(response.stats[0].reset_time, -1.f) << "the reset time should be unset";
+	EXPECT_NEAR(response.stats[0].ema_steptime_control, 0, 1e-7) << "Control has not run yet";
+	EXPECT_NEAR(response.stats[0].ema_steptime_passive, 0, 1e-7) << "Passive has not run yet";
+	EXPECT_NEAR(response.stats[0].ema_steptime_render, 0, 1e-8);
+	EXPECT_NEAR(response.stats[0].ema_steptime_last_stage, 0, 1e-8) << "LastStage has not run yet";
+
+	const auto stats = core().PluginStatistics();
+	ASSERT_EQ(stats.size(), 1U);
+	EXPECT_EQ(stats[0].type, kPluginType);
+	EXPECT_GT(stats[0].load_time, -1);
+	EXPECT_EQ(stats[0].reset_time, -1);
+	EXPECT_NEAR(stats[0].ema_steptime_control, 0, 1e-7);
+	EXPECT_NEAR(stats[0].ema_steptime_passive, 0, 1e-7);
+	EXPECT_NEAR(stats[0].ema_steptime_render, 0, 1e-8);
+	EXPECT_NEAR(stats[0].ema_steptime_last_stage, 0, 1e-8);
 }
 
-TEST_F(LoadedPluginFixture, PassiveCallback)
+TEST_F(StudioPluginStatsTest, PluginStats_SetTimesOnStep)
 {
-	// mjcb_passive is called in mj_forward, which is also called when paused
-	// we can't guarantee that the passive callback has not been called yet, if the test's
-	// timing is too slow
-	// EXPECT_FALSE(test_plugin->ran_passive_cb.load());
-	EXPECT_TRUE(env_ptr->step());
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_passive_cb.load(); }));
+	StartServer();
+	EXPECT_FALSE(core().GetControlSnapshot().running) << "the server should start paused";
+
+	ASSERT_TRUE(Step(1));
+
+	const auto response = ServiceStats();
+	ASSERT_EQ(response.stats.size(), 1U);
+	EXPECT_EQ(response.stats[0].plugin_type, kPluginType);
+	EXPECT_GT(response.stats[0].load_time, -1.f);
+	EXPECT_EQ(response.stats[0].reset_time, -1.f);
+	EXPECT_GT(response.stats[0].ema_steptime_control, 0.f) << "Control time should be recorded after a step";
+	EXPECT_GT(response.stats[0].ema_steptime_passive, 0.f) << "Passive time should be recorded after a step";
+	EXPECT_GT(response.stats[0].ema_steptime_last_stage, 0.f) << "LastStage time should be recorded after a step";
+
+	const auto stats = core().PluginStatistics();
+	ASSERT_EQ(stats.size(), 1U);
+	EXPECT_EQ(stats[0].type, kPluginType);
+	EXPECT_EQ(stats[0].reset_time, -1);
+	EXPECT_GT(stats[0].ema_steptime_control, 0);
+	EXPECT_GT(stats[0].ema_steptime_passive, 0);
+	EXPECT_GT(stats[0].ema_steptime_last_stage, 0);
 }
 
-#if MJR_ROS_VERSION == ROS_1
-#if OFFSCREEN_RENDER_BACKEND == EGL_BACKEND || OFFSCREEN_RENDER_BACKEND == OSMESA_BACKEND || \
-    OFFSCREEN_RENDER_BACKEND == GLFW_BACKEND
-TEST_F(BaseEnvFixture, RenderCallback)
+TEST_F(StudioPluginStatsTest, PluginStats_ResetTimeOnReset)
 {
-	nh->setParam("no_render", false);
-	nh->setParam("unpause", false);
-	nh->setParam("headless", true);
-	nh->setParam("cam_config/test_cam/width", 7);
-	nh->setParam("cam_config/test_cam/height", 4);
+	StartServer();
+	ASSERT_TRUE(core().RequestReset());
+	ASSERT_TRUE(WaitUntil([&] { return core().PluginStatistics().front().reset_time > -1; }))
+	    << "the plugin reset stats were not recorded before the timeout";
 
-	std::string xml_path = testing::get_test_model_path("camera_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	// NOP subscriber to trigger render callback
-	ros::Subscriber rgb_sub = nh->subscribe<sensor_msgs::Image>("cameras/test_cam/rgb/image_raw", 1,
-	                                                            [&](const sensor_msgs::Image::ConstPtr & /*msg*/) {});
-
-	env_ptr->StartWithXML(xml_path);
-
-	EXPECT_TRUE(env_ptr->step());
-
-	CameraPublicationTransport *offscreen = env_ptr->getCameraPublicationTransport();
-	EXPECT_TRUE(offscreen->cams.size() == 1);
-
-	// wait for render callback to be called
-	float seconds = 0;
-	while (!WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_render_cb.load(); }) &&
-	       seconds < 1.) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 1) << "Render callback was not called within 1 second!";
-
-	env_ptr->shutdown();
-}
-#endif
-
-#if OFFSCREEN_RENDER_BACKEND == NO_BACKEND
-TEST_F(BaseEnvFixture, RenderCallback_NoRender)
-{
-	nh->setParam("no_render", false);
-	nh->setParam("unpause", false);
-	nh->setParam("headless", true);
-
-	std::string xml_path = testing::get_test_model_path("camera_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	// NOP subscriber to trigger render callback
-	ros::Subscriber rgb_sub = nh->subscribe<sensor_msgs::Image>(
-	    "cameras/test_cam/rgb/image_raw", 1,
-	    [&](const sensor_msgs::Image::ConstPtr & /*msg*/) { ROS_ERROR("Got image!"); });
-
-	env_ptr->StartWithXML(xml_path);
-	EXPECT_TRUE(env_ptr->step(5));
-
-	// wait for render callback to be called
-	float seconds = 0;
-	while (!WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_render_cb.load(); }) &&
-	       seconds < .1) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_FALSE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_render_cb.load(); }))
-	    << "Render callback was called!";
-
-	env_ptr->shutdown();
-}
-#endif
-#endif // MJR_ROS_VERSION == ROS_1
-
-TEST_F(BaseEnvFixture, NoOffscreenDemandSkipsPluginRenderCallback)
-{
-	nh->setParam("no_render", false);
-	nh->setParam("unpause", false);
-	nh->setParam("headless", true);
-	nh->setParam("render_offscreen", true);
-	nh->setParam("cam_config/test_cam/stream_type", rendering::StreamType::RGB);
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-	env_ptr->StartWithXML(testing::get_test_model_path("camera_world.xml"));
-	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
-	auto *offscreen = env_ptr->getCameraPublicationTransport();
-	if (!offscreen->ActiveRenderCore()) {
-		GTEST_SKIP() << "offscreen RenderCore is unavailable for this backend";
-	}
-	ASSERT_EQ(offscreen->cams.size(), 1U);
-
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) {
-		plugin->ran_render_cb.store(false);
-		return true;
-	}));
-	ASSERT_TRUE(env_ptr->step());
-	EXPECT_FALSE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_render_cb.load(); }));
+	const auto response = ServiceStats();
+	ASSERT_EQ(response.stats.size(), 1U);
+	EXPECT_EQ(response.stats[0].plugin_type, kPluginType);
+	EXPECT_GT(response.stats[0].reset_time, -1.f);
 }
 
-TEST_F(BaseEnvFixture, DueRosDemandRunsPluginRenderCallbackAndPublishesCapture)
+// A plugin entry without a type, and one naming an unknown type, must become visible failed plugins: counted as
+// registered, never ready, with the reason in the diagnostics, and the server keeps stepping around them.
+TEST(StudioPluginFailures, MissingTypeAndUnknownTypeBecomeFailedPlugins)
 {
-	nh->setParam("no_render", false);
-	nh->setParam("unpause", false);
-	nh->setParam("headless", true);
-	nh->setParam("render_offscreen", true);
-	nh->setParam("cam_config/test_cam/stream_type", rendering::StreamType::RGB);
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	StudioRosHarness harness;
+	StudioRosHarnessOptions options;
+	options.modelfile = testing::get_test_model_path("empty_world.xml");
+	options.param_overrides.emplace_back("MujocoPlugins.names",
+	                                     rclcpp::ParameterValue(std::vector<std::string>{ "missing_type", "bad_type" }));
+	options.param_overrides.emplace_back("MujocoPlugins.bad_type.type",
+	                                     rclcpp::ParameterValue(std::string("mujoco_ros/DoesNotExistPlugin")));
+	harness.Start(options);
+	auto &core = harness.handle().core();
 
-#if MJR_ROS_VERSION == ROS_1
-	boost::function<void(const sensor_msgs::Image::ConstPtr &)> image_callback =
-	    [](const sensor_msgs::Image::ConstPtr &) {};
-	auto image_subscriber = nh->subscribe<sensor_msgs::Image>("cameras/test_cam/rgb/image_raw", 1, image_callback);
-#endif
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-#if MJR_ROS_VERSION == ROS_2
-	auto observer_node = std::make_shared<rclcpp::Node>("render_demand_observer");
-	env_ptr->AddNodeToExecutor(observer_node->get_node_base_interface());
-	auto image_subscriber = observer_node->create_subscription<sensor_msgs::msg::Image>(
-	    env_ptr->GetHandleNamespace() + "/cameras/test_cam/rgb/image_raw", rclcpp::SensorDataQoS(),
-	    [](const sensor_msgs::msg::Image::ConstSharedPtr) {});
-#endif
-	env_ptr->StartWithXML(testing::get_test_model_path("camera_world.xml"));
-	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
-	auto *offscreen = env_ptr->getCameraPublicationTransport();
-	if (!offscreen->ActiveRenderCore()) {
-		GTEST_SKIP() << "offscreen RenderCore is unavailable for this backend";
-	}
-	ASSERT_EQ(offscreen->cams.size(), 1U);
+	const auto stats = core.PluginStatistics();
+	ASSERT_EQ(stats.size(), 2U);
+	EXPECT_EQ(stats[0].name, "missing_type");
+	EXPECT_EQ(stats[0].type, "");
+	EXPECT_EQ(stats[1].name, "bad_type");
+	EXPECT_EQ(stats[1].type, "mujoco_ros/DoesNotExistPlugin");
+	EXPECT_EQ(core.ReadyPluginCount(), 0U);
+	EXPECT_EQ(core.OperationalStatus(), 0) << "failed plugin adapters must leave the server idle";
 
-	{
-		std::lock_guard<MujocoEnvMutex> lock(*env_ptr->getMutexPtr());
-		env_ptr->getModelPtr()->opt.timestep = 2.094;
-	}
-	const auto subscriber_deadline = Clock::now() + std::chrono::seconds(2);
-	while (offscreen->cams.front()->rgb_pub_.getNumSubscribers() == 0 && Clock::now() < subscriber_deadline) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	ASSERT_EQ(offscreen->cams.front()->rgb_pub_.getNumSubscribers(), 1U);
-	const auto capture_id_before = offscreen->cams.front()->last_published_capture_id();
-	ASSERT_EQ(capture_id_before, 0U);
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) {
-		plugin->ran_render_cb.store(false);
-		return true;
-	}));
-	ASSERT_TRUE(env_ptr->step());
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_render_cb.load(); }));
-	EXPECT_EQ(offscreen->cams.front()->last_published_capture_id(), capture_id_before + 1U);
-	const auto expected_nanoseconds = util::simTimeToNanoseconds(env_ptr->getDataPtr()->time);
-	mjtNum simulation_time_seconds  = static_cast<mjtNum>(expected_nanoseconds) / 1e9;
-	const auto float_roundtrip_ns   = static_cast<std::int64_t>(simulation_time_seconds * 1e9);
-	ASSERT_NE(float_roundtrip_ns, expected_nanoseconds)
-	    << "test timestep must not round-trip through mjtNum without nanosecond loss";
-#if MJR_ROS_VERSION == ROS_1
-	const auto published_ns = static_cast<std::int64_t>(offscreen->cams.front()->last_pub_.toNSec());
-	EXPECT_EQ(published_ns, util::toRosTime(expected_nanoseconds).toNSec());
-	EXPECT_NE(published_ns, float_roundtrip_ns);
-#else
-	const auto published_ns = offscreen->cams.front()->last_pub_.nanoseconds();
-	EXPECT_EQ(published_ns, util::toRosTime(expected_nanoseconds).nanoseconds());
-	EXPECT_NE(published_ns, float_roundtrip_ns);
-#endif
+	const auto diagnostics = core.PluginDiagnostics();
+	ASSERT_EQ(diagnostics.size(), 2U);
+	const auto find = [&](const std::string &name) {
+		return std::find_if(diagnostics.begin(), diagnostics.end(),
+		                    [&](const PluginLoadFailure &failure) { return failure.name == name; });
+	};
+	ASSERT_NE(find("missing_type"), diagnostics.end());
+	EXPECT_EQ(find("missing_type")->error, "ROS 2 plugin configuration entry is missing type");
+	ASSERT_NE(find("bad_type"), diagnostics.end());
+	EXPECT_FALSE(find("bad_type")->error.empty());
+
+	// Dispatch skips failed plugins: stepping and resetting around them must neither throw nor crash.
+	EXPECT_TRUE(core.Step(3, true));
+	EXPECT_TRUE(core.RequestReset());
+	EXPECT_TRUE(core.Step(3, true));
+	EXPECT_EQ(core.ReadyPluginCount(), 0U);
 }
 
-TEST_F(BaseEnvFixture, PluginOffscreenCameraWithoutHostFailsLoud)
-{
-	nh->setParam("no_render", false);
-	nh->setParam("unpause", false);
-	nh->setParam("headless", true);
-	nh->setParam("render_offscreen", true);
-	nh->setParam("cam_config/test_cam/stream_type", rendering::StreamType::RGB);
-	nh->setParam("test_plugin_offscreen_frames", true);
-
-	env_ptr = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-	env_ptr->StartWithXML(testing::get_test_model_path("camera_world.xml"));
-	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
-
-	// MujocoEnv publishes its own cameras and hands plugins no offscreen host: opening one must throw, not fall back.
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->offscreen_open_failed.load(); }));
-	ASSERT_TRUE(env_ptr->step(2));
-	EXPECT_FALSE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->saw_lease.load(); }));
-
-	env_ptr->shutdown();
-}
-
-TEST_F(LoadedPluginFixture, LastCallback)
-{
-	EXPECT_FALSE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_last_cb.load(); }));
-	EXPECT_TRUE(env_ptr->step());
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_last_cb.load(); }));
-}
-
-TEST_F(LoadedPluginFixture, OnGeomChangedCallback)
-{
-	EXPECT_FALSE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_on_geom_changed_cb.load(); }));
-	env_ptr->NotifyGeomChange();
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_on_geom_changed_cb.load(); }));
-}
-
-TEST_F(LoadedPluginFixture, ReloadObserverThrowQuiescesPluginHostBeforeModelCleanup)
-{
-	std::atomic_bool observer_called{ false };
-	env_ptr->SetReloadObserver([&](MujocoEnv::ReloadPhase phase) {
-		if (phase == MujocoEnv::ReloadPhase::kRenderReconfigureStarted) {
-			observer_called.store(true);
-			throw std::runtime_error("deterministic plugin reload observer failure");
-		}
-	});
-
-	env_ptr->load_queued_model();
-	ASSERT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(2)))
-	    << "observer-throw reload did not return to an idle lifecycle";
-	EXPECT_TRUE(observer_called.load());
-	EXPECT_TRUE(env_ptr->isEventRunning()) << "observer exception terminated the event loop";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "PluginHost retained adapters after model/data cleanup";
-	EXPECT_THROW(WithTestPlugin(env_ptr, [](TestPlugin *) {}), std::runtime_error)
-	    << "an old Plugin Generation remained active after reload failure";
-
-	env_ptr->requestShutdown();
-	env_ptr->WaitForEventsJoin();
-	EXPECT_FALSE(env_ptr->isEventRunning());
-}
-
-TEST_F(BaseEnvFixture, LoadPlugin)
-{
-	nh->setParam("no_render", true);
-	nh->setParam("unpause", false);
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	env_ptr->StartWithXML(xml_path);
-
-	float seconds = 0;
-	while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 2) << "Env loading ran into 2 seconds timeout!";
-	EXPECT_EQ(env_ptr->GetPluginStats().size(), 1) << "Env should have 1 plugin registered!";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 1) << "Env should have 1 plugin loaded!";
-
-	env_ptr->shutdown();
-}
-
-TEST_F(LoadedPluginFixture, ResetPlugin)
-{
-	env_ptr->RequestReset();
-	float seconds = 0;
-	while (!WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_reset.load(); }) && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	env_ptr->step(10);
-
-	EXPECT_LT(seconds, 2) << "Env reset ran into 2 seconds timeout!";
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->ran_reset.load(); }))
-	    << "Dummy plugin reset was not called!";
-}
-
-TEST_F(LoadedPluginFixture, GetConfigToplevel)
-{
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->got_config_param.load(); }));
-}
-
-TEST_F(LoadedPluginFixture, GetConfigArray)
-{
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->got_lvl1_nested_array.load(); }));
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->got_lvl2_nested_array.load(); }));
-}
-
-TEST_F(LoadedPluginFixture, GetConfigStruct)
-{
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->got_lvl1_nested_struct.load(); }));
-	EXPECT_TRUE(WithTestPlugin(env_ptr, [](TestPlugin *plugin) { return plugin->got_lvl2_nested_struct.load(); }));
-}
-
-TEST_F(BaseEnvFixture, FailedLoad)
-{
-	nh->setParam("unpause", false);
-	nh->setParam("should_fail", true);
-
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	env_ptr->StartWithXML(xml_path);
-
-	float seconds = 0;
-	while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 2) << "Env loading ran into 2 seconds timeout!";
-
-	EXPECT_EQ(env_ptr->GetPluginStats().size(), 1) << "Env should have 1 plugin registered!";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "Env should have 0 plugins loaded!";
-	EXPECT_EQ(env_ptr->GetPluginStats().front().type, "mujoco_ros/TestPlugin");
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, FailedLoadRecoverReload)
-{
-	nh->setParam("should_fail", true);
-
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	env_ptr->StartWithXML(xml_path);
-
-	float seconds = 0;
-	while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 2) << "Env loading ran into 2 seconds timeout!";
-
-	EXPECT_EQ(env_ptr->GetPluginStats().size(), 1) << "Env should have 1 plugin registered!";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "Env should have 0 plugins loaded!";
-
-	{
-		nh->setParam("should_fail", false);
-#if MJR_ROS_VERSION == ROS_2
-		env_ptr->set_parameters({ rclcpp::Parameter("should_fail", false) });
-#endif
-
-		env_ptr->load_queued_model();
-		float seconds = 0;
-		while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001;
-		}
-		EXPECT_LT(seconds, 2) << "Env reset ran into 2 seconds timeout!";
-		EXPECT_EQ(env_ptr->GetPluginStats().size(), 1) << "Env should have 1 plugin registered!";
-		EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 1) << "Env should have 1 plugin loaded!";
-	}
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, ReloadRejectsOldPluginGenerationAndActivatesOnlyNewCallbacks)
-{
-	nh->setParam("unpause", false);
-	const std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr                    = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-	env_ptr->StartWithXML(xml_path);
-
-	PluginGeneration old_generation;
-	env_ptr->WithPluginAccess(
-	    [&old_generation](const ScopedPluginAccess &access) { old_generation = access.Generation(); });
-
-	env_ptr->load_queued_model();
-	EXPECT_THROW(env_ptr->WithPluginAccess(old_generation, [](const ScopedPluginAccess &) {}), std::runtime_error);
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) {
-		plugin->ran_control_cb.store(false);
-		return true;
-	}));
-	env_ptr->step();
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, ReloadRebindBumpsPluginGenerationAndDropsCrossGenerationState)
-{
-	nh->setParam("unpause", false);
-	const std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr                    = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-	env_ptr->StartWithXML(xml_path);
-
-	ASSERT_TRUE(env_ptr->step());
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }))
-	    << "old generation plugin must have run control before reload";
-
-	PluginGeneration old_generation;
-	env_ptr->WithPluginAccess(
-	    [&old_generation](const ScopedPluginAccess &access) { old_generation = access.Generation(); });
-	const int previous_loads = TestPlugin::load_count.load();
-
-	env_ptr->load_queued_model();
-
-	PluginGeneration new_generation;
-	env_ptr->WithPluginAccess(
-	    [&new_generation](const ScopedPluginAccess &access) { new_generation = access.Generation(); });
-	EXPECT_GT(new_generation.value(), old_generation.value()) << "rebind must bump the Plugin Generation";
-	EXPECT_GT(TestPlugin::load_count.load(), previous_loads) << "rebind must load a fresh plugin instance";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-	EXPECT_THROW(env_ptr->WithPluginAccess(old_generation, [](const ScopedPluginAccess &) {}), std::runtime_error);
-
-	// A new instance has no callback state from the previous generation.
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return !plugin->ran_control_cb.load(); }))
-	    << "plugin state leaked across Plugin Generations";
-	for (const auto &handle : env_ptr->GetPluginHandles()) {
-		EXPECT_EQ(handle.Generation(), new_generation);
-	}
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, ReloadHasDeterministicGenerationBoundaryAndCallbackOrder)
-{
-	nh->setParam("unpause", false);
-	const std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr                    = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-	env_ptr->StartWithXML(xml_path);
-
-	ASSERT_TRUE(env_ptr->step());
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
-
-	PluginGeneration old_generation;
-	env_ptr->WithPluginAccess(
-	    [&old_generation](const ScopedPluginAccess &access) { old_generation = access.Generation(); });
-	const int previous_loads        = TestPlugin::load_count.load();
-	const int previous_destructions = TestPlugin::destruction_count.load();
-	std::mutex mutex;
-	std::condition_variable condition;
-	std::vector<std::string> events{ "old_callback" };
-	int ready_at_forward = -1;
-	int ready_after_load = -1;
-	PluginGeneration new_generation;
-	bool old_generation_rejected = false;
-
-	env_ptr->SetReloadObserver([&](MujocoEnv::ReloadPhase phase) {
-		std::lock_guard<std::mutex> lock(mutex);
-		switch (phase) {
-			case MujocoEnv::ReloadPhase::kRenderQuiescenceStarted:
-				break;
-			case MujocoEnv::ReloadPhase::kRenderTurnsIdle:
-				break;
-			case MujocoEnv::ReloadPhase::kRenderReconfigureStarted:
-				break;
-			case MujocoEnv::ReloadPhase::kOldGenerationQuiesced:
-				ASSERT_GT(TestPlugin::destruction_count.load(), previous_destructions);
-				EXPECT_THROW(env_ptr->WithPluginAccess(old_generation, [](const ScopedPluginAccess &) {}),
-				             std::runtime_error);
-				old_generation_rejected = true;
-				events.emplace_back("old_destroyed");
-				break;
-			case MujocoEnv::ReloadPhase::kModelSwapped:
-				events.emplace_back("model_swapped");
-				break;
-			case MujocoEnv::ReloadPhase::kForwarded:
-				ready_at_forward = env_ptr->GetNumCBReadyPlugins();
-				events.emplace_back("forwarded");
-				break;
-			case MujocoEnv::ReloadPhase::kNewGenerationLoaded:
-				ready_after_load = env_ptr->GetNumCBReadyPlugins();
-				env_ptr->WithPluginAccess(
-				    [&new_generation](const ScopedPluginAccess &access) { new_generation = access.Generation(); });
-				events.emplace_back("new_loaded");
-				break;
-			case MujocoEnv::ReloadPhase::kReloadFailed:
-				break;
-		}
-		condition.notify_all();
-	});
-
-	env_ptr->requestLoad(2);
-	std::unique_lock<std::mutex> lock(mutex);
-	ASSERT_TRUE(condition.wait_for(lock, std::chrono::seconds(5),
-	                               [&]() { return !events.empty() && events.back() == "new_loaded"; }));
-	lock.unlock();
-	env_ptr->SetReloadObserver({});
-
-	ASSERT_GT(TestPlugin::load_count.load(), previous_loads);
-	ASSERT_TRUE(old_generation_rejected);
-	ASSERT_NE(new_generation, old_generation);
-	ASSERT_EQ(ready_at_forward, 0);
-	ASSERT_EQ(ready_after_load, 1);
-	ASSERT_EQ(events,
-	          (std::vector<std::string>{ "old_callback", "old_destroyed", "model_swapped", "forwarded", "new_loaded" }));
-
-	ASSERT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) {
-		plugin->ran_control_cb.store(false);
-		return true;
-	}));
-	ASSERT_TRUE(env_ptr->step());
-	EXPECT_TRUE(WithTestPlugin(env_ptr.get(), [](TestPlugin *plugin) { return plugin->ran_control_cb.load(); }));
-
-	env_ptr->shutdown();
-}
-
-TEST_F(BaseEnvFixture, FailedLoadReset)
-{
-	nh->setParam("should_fail", true);
-	nh->setParam("unpause", false);
-
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>(nh.get());
-
-	env_ptr->StartWithXML(xml_path);
-
-	float seconds = 0;
-	while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 2) << "Env loading ran into 2 seconds timeout!";
-
-	EXPECT_EQ(env_ptr->GetPluginStats().size(), 1) << "Env should have 1 plugin registered!";
-	EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "Env should have 0 plugins loaded!";
-
-	{
-		env_ptr->RequestReset();
-		float seconds = 0;
-		while (env_ptr->GetControlSnapshot().reset_requested && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001;
-		}
-		env_ptr->step(10);
-
-		EXPECT_LT(seconds, 2) << "Env reset ran into 2 seconds timeout!";
-		EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "Failed plugin must remain inactive";
-	}
-
-	env_ptr->shutdown();
-}
-
-TEST_F(LoadedPluginFixture, PluginStats_InitialPaused)
-{
-	EXPECT_FALSE(env_ptr->GetControlSnapshot().running) << "Env should be paused!";
-
-// TODO: once this service is added to ROS 2, refactor to hybrid test fixtures, too
-// Tests the GetPluginStats service
-#if MJR_ROS_VERSION == ROS_1
-	mujoco_ros_msgs::GetPluginStats srv;
-	EXPECT_TRUE(ros::service::exists(env_ptr->GetHandleNamespace() + "/get_plugin_stats", true))
-	    << "Plugin stats service should exist!";
-	EXPECT_TRUE(ros::service::call(env_ptr->GetHandleNamespace() + "/get_plugin_stats", srv))
-	    << "Get plugin stats service call failed!";
-	EXPECT_EQ(srv.response.stats.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(srv.response.stats[0].plugin_type, "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(srv.response.stats[0].load_time, -1) << "Load time should be set!";
-	EXPECT_EQ(srv.response.stats[0].reset_time, -1) << "Reset time should be unset!";
-	// passive and control are also run when paused
-	EXPECT_NEAR(srv.response.stats[0].ema_steptime_control, 0, 1e-7) << "Control time should be unset!";
-	EXPECT_NEAR(srv.response.stats[0].ema_steptime_passive, 0, 1e-7) << "Passive time should be unset!";
-	EXPECT_NEAR(srv.response.stats[0].ema_steptime_render, 0, 1e-8) << "Render time should be unset!";
-	EXPECT_NEAR(srv.response.stats[0].ema_steptime_last_stage, 0, 1e-8) << "Last stage time should be unset!";
-#endif
-
-	// Tests the non-service version of GetPluginStats
-	std::vector<std::string> plugin_names, types;
-	std::vector<double> load_times, reset_times, ema_steptimes_control, ema_steptimes_passive, ema_steptimes_render,
-	    ema_steptimes_last_stage;
-	env_ptr->GetPluginStats(plugin_names, types, load_times, reset_times, ema_steptimes_control, ema_steptimes_passive,
-	                        ema_steptimes_render, ema_steptimes_last_stage);
-	EXPECT_EQ(plugin_names.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(types[0], "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(load_times[0], -1) << "Load time should be set!";
-	EXPECT_EQ(reset_times[0], -1) << "Reset time should be unset!";
-	// passive and control are also run when paused
-	EXPECT_NEAR(ema_steptimes_control[0], 0, 1e-7) << "Control time should be unset!";
-	EXPECT_NEAR(ema_steptimes_passive[0], 0, 1e-7) << "Passive time should be unset!";
-	EXPECT_NEAR(ema_steptimes_render[0], 0, 1e-8) << "Render time should be unset!";
-	EXPECT_NEAR(ema_steptimes_last_stage[0], 0, 1e-8) << "Last stage time should be unset!";
-}
-
-TEST_F(LoadedPluginFixture, PluginStats_SetTimesOnStep)
-{
-	EXPECT_FALSE(env_ptr->GetControlSnapshot().running) << "Env should be paused!";
-
-	env_ptr->step(1);
-	// sleep for a bit to ensure the plugin callbacks have been called
-	std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
-// TODO: once this service is added to ROS 2, refactor to hybrid test fixtures, too
-// Tests the GetPluginStats service
-#if MJR_ROS_VERSION == ROS_1
-	mujoco_ros_msgs::GetPluginStats srv;
-	EXPECT_TRUE(ros::service::exists(env_ptr->GetHandleNamespace() + "/get_plugin_stats", true))
-	    << "Plugin stats service should exist!";
-	EXPECT_TRUE(ros::service::call(env_ptr->GetHandleNamespace() + "/get_plugin_stats", srv))
-	    << "Get plugin stats service call failed!";
-
-	EXPECT_EQ(srv.response.stats.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(srv.response.stats[0].plugin_type, "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(srv.response.stats[0].load_time, -1) << "Load time should be set!";
-	EXPECT_EQ(srv.response.stats[0].reset_time, -1) << "Reset time should be unset!";
-	EXPECT_GT(srv.response.stats[0].ema_steptime_control, -1) << "Control time should be unset!";
-	EXPECT_GT(srv.response.stats[0].ema_steptime_passive, -1) << "Passive time should be unset!";
-	// EXPECT_GT(srv.response.stats[0].ema_steptime_render, -1) << "Render time should be unset!"; // TODO: add when
-	// rendering is enabled in tests
-	EXPECT_GT(srv.response.stats[0].ema_steptime_last_stage, -1) << "Last stage time should be unset!";
-#endif
-
-	// Tests the non-service version of GetPluginStats
-	std::vector<std::string> plugin_names, types;
-	std::vector<double> load_times, reset_times, ema_steptimes_control, ema_steptimes_passive, ema_steptimes_render,
-	    ema_steptimes_last_stage;
-	env_ptr->GetPluginStats(plugin_names, types, load_times, reset_times, ema_steptimes_control, ema_steptimes_passive,
-	                        ema_steptimes_render, ema_steptimes_last_stage);
-	EXPECT_EQ(plugin_names.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(types[0], "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(load_times[0], -1) << "Load time should be set!";
-	EXPECT_EQ(reset_times[0], -1) << "Reset time should be unset!";
-	EXPECT_GT(ema_steptimes_control[0], -1) << "Control time should be unset!";
-	EXPECT_GT(ema_steptimes_passive[0], -1) << "Passive time should be unset!";
-	// EXPECT_GT(ema_steptimes_render[0], -1) << "Render time should be unset!"; // TODO: add when rendering is enabled
-	// in tests
-	EXPECT_GT(ema_steptimes_last_stage[0], -1) << "Last stage time should be unset!";
-}
-
-TEST_F(LoadedPluginFixture, PluginStats_ResetTimeOnReset)
-{
-	env_ptr->RequestReset();
-
-	float seconds = 0;
-	while (env_ptr->GetPluginStats().front().reset_time <= -1 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001;
-	}
-	EXPECT_LT(seconds, 2) << "Plugin reset stats were not recorded before timeout!";
-
-// TODO: once this service is added to ROS 2, refactor to hybrid test fixtures, too
-// Tests the GetPluginStats service
-#if MJR_ROS_VERSION == ROS_1
-	mujoco_ros_msgs::GetPluginStats srv;
-	EXPECT_TRUE(ros::service::exists(env_ptr->GetHandleNamespace() + "/get_plugin_stats", true))
-	    << "Plugin stats service should exist!";
-	EXPECT_TRUE(ros::service::call(env_ptr->GetHandleNamespace() + "/get_plugin_stats", srv))
-	    << "Get plugin stats service call failed!";
-
-	EXPECT_EQ(srv.response.stats.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(srv.response.stats[0].plugin_type, "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(srv.response.stats[0].reset_time, -1) << "Reset time should be unset!";
-#endif
-
-	// Tests the non-service version of GetPluginStats
-	std::vector<std::string> plugin_names, types;
-	std::vector<double> load_times, reset_times, ema_steptimes_control, ema_steptimes_passive, ema_steptimes_render,
-	    ema_steptimes_last_stage;
-	env_ptr->GetPluginStats(plugin_names, types, load_times, reset_times, ema_steptimes_control, ema_steptimes_passive,
-	                        ema_steptimes_render, ema_steptimes_last_stage);
-	EXPECT_EQ(plugin_names.size(), 1) << "Should have 1 plugin stats!";
-	EXPECT_EQ(types[0], "mujoco_ros/TestPlugin") << "Should be TestPlugin!";
-	EXPECT_GT(reset_times[0], -1) << "Reset time should be unset!";
-}
-
-#if MJR_ROS_VERSION == ROS_2
 namespace {
 
 class PairTestPlugin final : public MujocoPlugin, public IGeomPairConsumer
@@ -823,54 +477,21 @@ TEST(RosPluginAdapter, DiscoversOptionalGeomPairConsumer)
 	EXPECT_EQ(consumer->OnGeomPair(nullptr, nullptr, 0, 1, 0), PairDisposition::Suppress);
 }
 
-TEST_F(BaseEnvFixture, RosPluginAdapterFactoryMissingTypeAndUnknownTypeBecomeFailedAdapters)
+int main(int argc, char **argv)
 {
-	nh->setParam("unpause", false);
-	nh->setParam("no_render", true);
-	nh->setParam("headless", true);
-	nh->setParam("MujocoPlugins.names", std::vector<std::string>{ "missing_type", "bad_type" });
-	nh->setParam("MujocoPlugins.bad_type.type", std::string("mujoco_ros/DoesNotExistPlugin"));
-
-	env_ptr              = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-	std::string xml_path = testing::get_test_model_path("empty_world.xml");
-	env_ptr->StartWithXML(xml_path);
-	ASSERT_TRUE(env_ptr->WaitForOperationalStatusIdle(std::chrono::seconds(2)))
-	    << "failed plugin adapters left the env non-idle: load_request=" << env_ptr->loadRequest()
-	    << " reset=" << env_ptr->isResetRequested() << " status=" << env_ptr->GetOperationalStatus();
-	ASSERT_EQ(env_ptr->GetOperationalStatus(), 0);
-
-	ros_two::RosServerContext context(*env_ptr, env_ptr->GetExecutorPtr(), env_ptr->middleware_core(),
-	                                  env_ptr->sensors(), nullptr);
-	plugin_utils::RosPluginAdapterFactory factory(context);
-	const auto adapters = factory.CreateAdapters();
-	ASSERT_EQ(adapters.size(), 2u);
-
-	EXPECT_EQ(adapters[0]->Name(), "missing_type");
-	EXPECT_EQ(adapters[0]->Type(), "");
-	EXPECT_EQ(adapters[0]->GeomPairConsumer(), nullptr);
-	{
-		std::string error;
-		EXPECT_FALSE(adapters[0]->Load(nullptr, nullptr, error));
-		EXPECT_EQ(error, "ROS 2 plugin configuration entry is missing type");
-		const auto stats = adapters[0]->Statistics();
-		EXPECT_EQ(stats.name, "missing_type");
-		EXPECT_EQ(stats.type, "");
-	}
-
-	EXPECT_EQ(adapters[1]->Name(), "bad_type");
-	EXPECT_EQ(adapters[1]->Type(), "mujoco_ros/DoesNotExistPlugin");
-	{
-		std::string error;
-		EXPECT_FALSE(adapters[1]->Load(nullptr, nullptr, error));
-		EXPECT_FALSE(error.empty());
-		adapters[1]->Control(nullptr, nullptr);
-		adapters[1]->Passive(nullptr, nullptr);
-		adapters[1]->Render(nullptr, nullptr, nullptr);
-		adapters[1]->LastStage(nullptr, nullptr);
-		adapters[1]->Reset();
-		adapters[1]->GeometryChanged(nullptr, nullptr, 0);
-	}
-
-	env_ptr->shutdown();
+	// The plugin node `/mujoco_server/test_plugin` takes its config from a parameter file, as a launch file would
+	// give it; the server node's own parameters come from the harness.
+	std::vector<char *> args(argv, argv + argc);
+	std::string ros_args         = "--ros-args";
+	std::string params_file_flag = "--params-file";
+	std::string params_file      = TEST_PLUGIN_PARAMS_FILE;
+	args.insert(args.end(), { ros_args.data(), params_file_flag.data(), params_file.data() });
+	int ros_argc = static_cast<int>(args.size());
+	rclcpp::init(ros_argc, args.data());
+	::testing::InitGoogleTest(&argc, argv);
+	const int ret = RUN_ALL_TESTS();
+	rclcpp::shutdown();
+	return ret;
 }
+
 #endif
