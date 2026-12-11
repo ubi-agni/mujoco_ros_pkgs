@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -51,12 +52,22 @@ protected:
 		old_path_              = p ? p : "";
 		const std::string path = (root_ / "bin").string() + ":" + old_path_;
 		setenv("PATH", path.c_str(), 1);
+		const char *overlay = std::getenv("MUJOCO_ROS_WEB_CLIENT_INDEX");
+		had_overlay_env_    = overlay != nullptr;
+		old_overlay_env_    = overlay ? overlay : "";
+		// Keep stock pip index unless a test opts into the packaged overlay.
+		setenv("MUJOCO_ROS_WEB_CLIENT_INDEX", "-", 1);
 		FakePython("4.0.1", "4.0.1");
 	}
 
 	void TearDown() override
 	{
 		setenv("PATH", old_path_.c_str(), 1);
+		if (had_overlay_env_) {
+			setenv("MUJOCO_ROS_WEB_CLIENT_INDEX", old_overlay_env_.c_str(), 1);
+		} else {
+			unsetenv("MUJOCO_ROS_WEB_CLIENT_INDEX");
+		}
 		fs::remove_all(root_);
 	}
 
@@ -91,6 +102,8 @@ protected:
 
 	fs::path root_, pip_dist_, pip_studio_, pip_assets_;
 	std::string old_path_;
+	std::string old_overlay_env_;
+	bool had_overlay_env_ = false;
 };
 
 void ExpectThrowWith(const std::function<void()> &call, const std::string &needle)
@@ -122,6 +135,35 @@ TEST_F(WebAssetProbe, DistOverrideWins)
 
 	FakePython("", "4.0.1");
 	EXPECT_EQ(fs::path(ResolveClientAssets(dist.string(), "").dist_dir), dist) << "an override needs no package";
+}
+
+TEST_F(WebAssetProbe, IndexOverlayStagesPipDist)
+{
+	constexpr char kOverlay[] = R"(<script>
+  onRuntimeInitialized: async () => {
+    const assetsToPrefetch = [
+      "Font[wght].ttf",
+      "pbr.filamat",
+    ];
+  }
+  function saveLocalScreenshot() {}
+</script>)";
+	const fs::path overlay    = root_ / "overlay_index.html";
+	WriteFile(overlay, kOverlay);
+	WriteFile(pip_dist_ / "web_client.js", "js");
+	WriteFile(pip_dist_ / "favicon.ico", "ico");
+	setenv("MUJOCO_ROS_WEB_CLIENT_INDEX", overlay.string().c_str(), 1);
+
+	const auto assets = ResolveClientAssets("", "");
+	EXPECT_NE(fs::path(assets.dist_dir), pip_dist_);
+	EXPECT_EQ(assets.dist_version, "4.0.1");
+	EXPECT_TRUE(fs::equivalent(fs::path(assets.dist_dir) / "web_client.wasm", pip_dist_ / "web_client.wasm"));
+	std::ifstream in(fs::path(assets.dist_dir) / "index.html");
+	ASSERT_TRUE(in);
+	std::ostringstream staged;
+	staged << in.rdbuf();
+	EXPECT_NE(staged.str().find("saveLocalScreenshot"), std::string::npos);
+	EXPECT_EQ(fs::path(assets.assets_dir), pip_assets_);
 }
 
 TEST_F(WebAssetProbe, AssetsOverrideWins)

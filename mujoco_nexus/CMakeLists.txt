@@ -145,6 +145,17 @@ target_compile_options(mujoco_nexus_studio PRIVATE ${MJR_NEXUS_WARNINGS})
 target_compile_features(mujoco_nexus_studio PRIVATE cxx_std_20)
 # Resolves the libmujoco_studio.so this package stages next to it.
 set_target_properties(mujoco_nexus_studio PROPERTIES INSTALL_RPATH "$ORIGIN")
+# asset_probe stages the packaged web_client/index.html overlay over pip wasm.
+target_compile_definitions(mujoco_nexus_studio PRIVATE
+  ROS_1=1 ROS_2=2 MJR_ROS_VERSION=${ROS_VERSION}
+  MJR_WEB_CLIENT_INDEX_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/web_client/index.html"
+)
+if(ROS_VERSION EQUAL 1)
+  target_include_directories(mujoco_nexus_studio SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
+  target_link_libraries(mujoco_nexus_studio PRIVATE ${catkin_LIBRARIES})
+else()
+  target_link_libraries(mujoco_nexus_studio PRIVATE ament_index_cpp::ament_index_cpp)
+endif()
 
 # ROS-free Studio embed harness for in-process suites; built and installed only with the tests.
 if((ROS_VERSION EQUAL 1 AND CATKIN_ENABLE_TESTING) OR (ROS_VERSION EQUAL 2 AND BUILD_TESTING))
@@ -162,6 +173,7 @@ if(ROS_VERSION EQUAL 1)
   )
   install(DIRECTORY include/ DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION})
   install(DIRECTORY assets DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+  install(FILES web_client/index.html DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/web_client)
 
   if(CATKIN_ENABLE_TESTING)
     add_subdirectory(test)
@@ -175,6 +187,7 @@ else()
   )
   install(DIRECTORY include/ DESTINATION include)
   install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
+  install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
   install(FILES cmake/FindOSMesa.cmake DESTINATION share/${PROJECT_NAME}/cmake)
 
   if(BUILD_TESTING)

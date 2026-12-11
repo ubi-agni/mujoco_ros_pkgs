@@ -1305,7 +1305,7 @@ TEST(StudioViewerUiContext, QueuedWebUnloadIsDroppedWhenWebLosesActive)
 }
 
 // Web never reaches the host's dialogs, screenshot, config file, PiP or Graphics Mode, even when Active. The 3D
-// screenshot is not offered to a Web viewer: the host takes no still and the stock client has no capture.
+// screenshot is client-local in the browser overlay; the host takes no still and never opens zenity.
 TEST(StudioViewerUiContext, WebScreenshotDoesNotOpenHostFileDialog)
 {
 	Harness h;

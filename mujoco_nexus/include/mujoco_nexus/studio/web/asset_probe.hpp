@@ -26,9 +26,11 @@ struct ClientAssets
  *
  * An empty override runs `python3` from `PATH` once to print the pip package's directory and version
  * (`mujoco_studio_wasm.DIST_DIR`; the `mujoco.studio` package dir plus `/assets`), which must be kWebClientVersion.
- * A non-empty override is used as is. Either way the dist dir must hold index.html and web_client.wasm, and the
- * assets dir every file the dist index.html lists in `assetsToPrefetch`. Throws std::runtime_error otherwise; errors
- * about a missing or wrong package carry the pip install hint.
+ * When the packaged `web_client/index.html` overlay is present (or `MUJOCO_ROS_WEB_CLIENT_INDEX` points at one), the
+ * pip dist is staged into a cache dir with that overlay so browsers get client-local screenshot without forking wasm.
+ * A non-empty override is used as is (caller owns the full tree; no overlay). Either way the dist dir must hold
+ * index.html and web_client.wasm, and the assets dir every file the dist index.html lists in `assetsToPrefetch`.
+ * Throws std::runtime_error otherwise; errors about a missing or wrong package carry the pip install hint.
  */
 ClientAssets ResolveClientAssets(const std::string &dist_override, const std::string &assets_override);
 

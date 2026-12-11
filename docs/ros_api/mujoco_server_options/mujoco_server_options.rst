@@ -311,9 +311,10 @@ one viewer at a time. By default a browser may become Active. With
   viewer, so a Passive browser cannot change them.
 * A browser never gets the picture-in-picture window, the graphics mode menu,
   host file dialogs, or the host's Studio config files (save, reset and the
-  automatic save). Its display preferences stay in the browser. The
-  browser UI has no screenshot action, and the host never sends a still image.
-  Use the browser or the operating system to capture the view.
+  automatic save). Its display preferences stay in the browser. Active and
+  Passive browsers can **Save Screenshot** of the local 3D canvas (on-page
+  control or Ctrl+P). The host never opens a file dialog for that capture and
+  never sends a still image to the browser.
 * Only the Active UI holder can drop files on the page. The drop follows the
   stock viewer's rules: it picks the root model among ``.xml``, ``.urdf``,
   ``.mjb``, ``.mjz`` and ``.zip`` files, and the server loads it as a hand-load.
