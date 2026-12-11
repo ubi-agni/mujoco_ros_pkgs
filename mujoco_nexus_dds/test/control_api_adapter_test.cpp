@@ -68,9 +68,7 @@ protected:
 	void SetUp() override
 	{
 		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
-		StudioHostHarnessOptions options;
-		options.modelfile = TEST_MODEL_FILE;
-		harness_.Start(options);
+		harness_.Start(HarnessOptions());
 		server_participant_ = CreateParticipant();
 		client_participant_ = CreateParticipant();
 		ControlApiAdapterOptions adapter_options;
@@ -88,6 +86,13 @@ protected:
 		DeleteParticipant(client_participant_);
 		DeleteParticipant(server_participant_);
 		harness_.Shutdown();
+	}
+
+	virtual StudioHostHarnessOptions HarnessOptions() const
+	{
+		StudioHostHarnessOptions options;
+		options.modelfile = TEST_MODEL_FILE;
+		return options;
 	}
 
 	mujoco_nexus::middleware::MiddlewareCore &core() { return harness_.handle().core(); }
@@ -188,6 +193,60 @@ TEST_F(ControlApiAdapterTest, AdapterRuntimeOptionsApplyIsOneTransaction)
 	EXPECT_DOUBLE_EQ(after->effective()->timestep(), 0.004);
 	EXPECT_EQ(after->effective()->iterations(), before->effective()->iterations());
 	EXPECT_EQ(after->epoch(), applied->epoch());
+}
+
+class ControlApiAdapterEvalTest : public ControlApiAdapterTest
+{
+protected:
+	static constexpr const char *kAdminHash = "secret";
+
+	StudioHostHarnessOptions HarnessOptions() const override
+	{
+		auto options       = ControlApiAdapterTest::HarnessOptions();
+		options.eval_mode  = true;
+		options.admin_hash = kAdminHash;
+		return options;
+	}
+};
+
+TEST_F(ControlApiAdapterEvalTest, AdapterApplyRuntimeOptionsEvalGate)
+{
+	using mujoco_nexus::dds::ApplyRuntimeOptionsReplyPubSubType;
+	using mujoco_nexus::dds::ApplyRuntimeOptionsRequestPubSubType;
+	using mujoco_nexus::dds::GetRuntimeOptionsReplyPubSubType;
+	using mujoco_nexus::dds::GetRuntimeOptionsRequestPubSubType;
+	RpcTestClient<ApplyRuntimeOptionsRequestPubSubType, ApplyRuntimeOptionsReplyPubSubType> apply(
+	    *client_participant_, namespace_ + "apply_runtime_options");
+	RpcTestClient<GetRuntimeOptionsRequestPubSubType, GetRuntimeOptionsReplyPubSubType> get(
+	    *client_participant_, namespace_ + "get_runtime_options");
+	ASSERT_TRUE(apply.WaitForServer(kCallTimeout));
+	ASSERT_TRUE(get.WaitForServer(kCallTimeout));
+	ASSERT_TRUE(core().eval_mode());
+
+	const auto before = get.Call(mujoco_nexus::dds::GetRuntimeOptionsRequest(), kCallTimeout);
+	ASSERT_TRUE(before.has_value());
+	ASSERT_TRUE(before->ok() && before->effective().has_value()) << before->message();
+
+	mujoco_nexus::dds::ApplyRuntimeOptionsRequest request;
+	request.patch().timestep(0.004);
+	request.admin_hash("wrong");
+	const auto refused = apply.Call(request, kCallTimeout);
+	ASSERT_TRUE(refused.has_value());
+	EXPECT_FALSE(refused->ok());
+
+	const auto unchanged = get.Call(mujoco_nexus::dds::GetRuntimeOptionsRequest(), kCallTimeout);
+	ASSERT_TRUE(unchanged.has_value());
+	ASSERT_TRUE(unchanged->ok() && unchanged->effective().has_value()) << unchanged->message();
+	EXPECT_EQ(unchanged->epoch(), before->epoch()) << "a wrong admin_hash moved the epoch";
+	EXPECT_DOUBLE_EQ(unchanged->effective()->timestep(), before->effective()->timestep());
+
+	request.admin_hash(kAdminHash);
+	const auto applied = apply.Call(request, kCallTimeout);
+	ASSERT_TRUE(applied.has_value());
+	ASSERT_TRUE(applied->ok()) << applied->field() << ": " << applied->message();
+	EXPECT_EQ(applied->epoch(), before->epoch() + 1);
+	ASSERT_TRUE(applied->effective().has_value());
+	EXPECT_DOUBLE_EQ(applied->effective()->timestep(), 0.004);
 }
 
 TEST_F(ControlApiAdapterTest, AdapterServesTheInScopeControlApi)
