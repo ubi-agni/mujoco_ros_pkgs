@@ -3,10 +3,12 @@
 #include <mujoco_nexus/core_log.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_nexus/runtime_options.hpp>
+#include <mujoco_nexus/studio/attach_detach_service.hpp>
 #include <mujoco_nexus/studio/control_api_service.hpp>
 
 #include <mujoco_nexus_dds_msgs/ControlPubSubTypes.hpp>
 #include <mujoco_nexus_dds_msgs/RuntimeOptionsPubSubTypes.hpp>
+#include <mujoco_nexus_dds_msgs/StepPubSubTypes.hpp>
 
 #include <fastdds/dds/core/ReturnCode.hpp>
 #include <fastdds/dds/core/condition/GuardCondition.hpp>
@@ -27,15 +29,22 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <exception>
+#include <functional>
+#include <list>
 #include <locale>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace mujoco_nexus::dds {
 
@@ -100,7 +109,8 @@ class Service final : public Endpoint
 public:
 	using Request = typename RequestType::type;
 	using Reply   = typename ReplyType::type;
-	using Handler = std::function<void(const Request &, Reply &)>;
+	/// True answers now; false keeps the request open, and whoever ends it writes its reply through Write.
+	using Handler = std::function<bool(const Request &, Reply &)>;
 
 	Service(Entities &entities, std::string name, Handler handler)
 	    : entities_(entities), name_(std::move(name)), handler_(std::move(handler))
@@ -147,15 +157,24 @@ public:
 			}
 			Reply reply;
 			reply.header(request.header());
+			bool answer = true;
 			try {
-				handler_(request, reply);
+				answer = handler_(request, reply);
 			} catch (const std::exception &e) {
 				// Still answered: the default reply reads as a failure, and the client must not wait for a timeout.
 				CoreLog(CoreLogLevel::Warn, "[mujoco_nexus_dds] " + name_ + " failed: " + e.what());
 			}
-			if (writer_->write(&reply) != fdds::RETCODE_OK) {
-				CoreLog(CoreLogLevel::Warn, "[mujoco_nexus_dds] cannot write the " + name_ + " reply");
+			if (answer) {
+				Write(reply);
 			}
+		}
+	}
+
+	/// Any thread: a deferred reply is written by the thread that ends its request.
+	void Write(const Reply &reply)
+	{
+		if (writer_->write(&reply) != fdds::RETCODE_OK) {
+			CoreLog(CoreLogLevel::Warn, "[mujoco_nexus_dds] cannot write the " + name_ + " reply");
 		}
 	}
 
@@ -191,6 +210,156 @@ private:
 	fdds::DataWriter *writer_       = nullptr;
 	fdds::ReadCondition *condition_ = nullptr;
 };
+
+// A plain topic on `<namespace><name>`: the step feedback.
+template <class PubSubType>
+class TopicWriter
+{
+public:
+	TopicWriter(Entities &entities, const std::string &name, const fdds::DataWriterQos &qos) : entities_(entities)
+	{
+		fdds::TypeSupport type(new PubSubType());
+		const std::string topic_name = entities_.topic_namespace + name;
+		if (type.register_type(&entities_.participant) == fdds::RETCODE_OK) {
+			topic_ = entities_.participant.create_topic(topic_name, type.get_type_name(), fdds::TOPIC_QOS_DEFAULT);
+		}
+		if (topic_ != nullptr) {
+			writer_ = entities_.publisher.create_datawriter(topic_, qos);
+		}
+		if (writer_ == nullptr) {
+			Destroy();
+			throw std::runtime_error("cannot create the DDS writer of " + topic_name);
+		}
+	}
+
+	~TopicWriter() { Destroy(); }
+	TopicWriter(const TopicWriter &)            = delete;
+	TopicWriter &operator=(const TopicWriter &) = delete;
+
+	void Write(const typename PubSubType::type &sample)
+	{
+		if (writer_->write(&sample) != fdds::RETCODE_OK) {
+			CoreLog(CoreLogLevel::Warn, "[mujoco_nexus_dds] cannot write on " + topic_->get_name());
+		}
+	}
+
+private:
+	void Destroy()
+	{
+		if (writer_ != nullptr) {
+			entities_.publisher.delete_datawriter(writer_);
+			writer_ = nullptr;
+		}
+		if (topic_ != nullptr) {
+			entities_.participant.delete_topic(topic_);
+			topic_ = nullptr;
+		}
+	}
+
+	Entities &entities_;
+	fdds::Topic *topic_       = nullptr;
+	fdds::DataWriter *writer_ = nullptr;
+};
+
+fdds::DataWriterQos StepFeedbackQos()
+{
+	fdds::DataWriterQos qos = fdds::DATAWRITER_QOS_DEFAULT;
+	qos.reliability().kind  = fdds::RELIABLE_RELIABILITY_QOS;
+	qos.durability().kind   = fdds::VOLATILE_DURABILITY_QOS;
+	qos.history().kind      = fdds::KEEP_LAST_HISTORY_QOS;
+	qos.history().depth     = 32;
+	return qos;
+}
+
+// Runs step goals off the dispatcher thread: a goal lasts until its steps are done, and the dispatcher must stay
+// free to serve the cancel, the unpause or the reset that ends it early.
+class StepWorkers
+{
+public:
+	~StepWorkers() { Join(); }
+
+	/// False once joined: the adapter is going away and starts no more work.
+	bool Start(std::function<void()> work)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (closed_) {
+			return false;
+		}
+		for (auto it = workers_.begin(); it != workers_.end();) {
+			if (it->done->load()) {
+				it->thread.join();
+				it = workers_.erase(it);
+			} else {
+				++it;
+			}
+		}
+		auto done = std::make_shared<std::atomic<bool>>(false);
+		workers_.push_back(Worker{ std::thread([work = std::move(work), done] {
+			                           work();
+			                           done->store(true);
+		                           }),
+		                           done });
+		return true;
+	}
+
+	void Join()
+	{
+		std::list<Worker> workers;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			closed_ = true;
+			workers.swap(workers_);
+		}
+		for (auto &worker : workers) {
+			worker.thread.join();
+		}
+	}
+
+private:
+	struct Worker
+	{
+		std::thread thread;
+		std::shared_ptr<std::atomic<bool>> done;
+	};
+
+	std::mutex mutex_;
+	bool closed_ = false;
+	std::list<Worker> workers_;
+};
+
+using GoalId = std::array<std::uint8_t, 16>;
+
+// One step goal from acceptance to its result. The result requests that arrive before it ends wait here.
+struct StepGoal
+{
+	StepGoal(const GoalId &goal_id, unsigned steps) : id(goal_id), num_steps(steps), steps_left(steps) {}
+
+	const GoalId id;
+	const unsigned num_steps;
+	std::atomic<bool> cancel_requested{ false };
+
+	std::mutex mutex;
+	std::condition_variable changed;
+	/// Set by the first feedback (the host admitted the steps), or false when the goal ended without one.
+	std::optional<bool> admitted;
+	bool finished = false;
+	studio::StepResult result;
+	unsigned steps_left;
+	std::vector<RequestHeader> waiting_results;
+};
+
+// With the goal's mutex held.
+void FillStepResult(const StepGoal &goal, StepResultReply &reply)
+{
+	reply.success(goal.result.status == studio::StepResult::Status::kSucceeded);
+	reply.steps_left(static_cast<std::uint16_t>(goal.steps_left));
+	reply.status_message(goal.result.message);
+}
+
+// Admission is one call into the host; this only bounds a host that does not answer.
+constexpr std::chrono::seconds kStepAdmissionTimeout{ 5 };
+// Ended goals kept for late result and cancel requests.
+constexpr std::size_t kRememberedStepGoals = 32;
 
 // Replies without a status_message field: the refusal still reaches the host log.
 bool Report(const char *service, const ServiceOutcome &outcome)
@@ -435,7 +604,7 @@ RuntimeOptionsOutcome RuntimeOptionsCall(Fn &&fn)
 struct ControlApiAdapter::Impl
 {
 	Impl(fdds::DomainParticipant &participant, MiddlewareCore &core, ControlApiAdapterOptions adapter_options)
-	    : gate(core), options(std::move(adapter_options))
+	    : gate(core), attach_gate(core), options(std::move(adapter_options))
 	{
 		if (!options.topic_namespace.empty() && options.topic_namespace.back() != '/') {
 			options.topic_namespace += '/';
@@ -454,6 +623,8 @@ struct ControlApiAdapter::Impl
 		entities = std::make_unique<Entities>(Entities{ participant, *publisher, *subscriber, options.topic_namespace });
 		try {
 			RegisterServices();
+			RegisterAttachDetach();
+			RegisterStep();
 			for (auto &service : services) {
 				waitset.attach_condition(service->condition());
 				by_condition.emplace(&service->condition(), service.get());
@@ -473,6 +644,9 @@ struct ControlApiAdapter::Impl
 		if (worker.joinable()) {
 			worker.join();
 		}
+		// The goal threads write feedback and result replies, so they end before the writers go.
+		draining.store(true);
+		step_workers.Join();
 		DeleteEntities();
 	}
 
@@ -482,7 +656,9 @@ struct ControlApiAdapter::Impl
 			waitset.detach_condition(service->condition());
 		}
 		waitset.detach_condition(stop_condition);
+		step_result = nullptr;
 		services.clear();
+		step_feedback.reset();
 		entities->participant.delete_publisher(&entities->publisher);
 		entities->participant.delete_subscriber(&entities->subscriber);
 	}
@@ -504,15 +680,36 @@ struct ControlApiAdapter::Impl
 		}
 	}
 
+	/// `handler(request, reply)` answers when it returns void or true; see Service::Handler.
 	template <class RequestType, class ReplyType, class Handler>
-	void Add(const char *name, Handler handler)
+	Service<RequestType, ReplyType> &Add(const char *name, Handler handler)
 	{
-		services.push_back(std::make_unique<Service<RequestType, ReplyType>>(*entities, name, std::move(handler)));
+		using ServiceType = Service<RequestType, ReplyType>;
+		using Request     = typename ServiceType::Request;
+		using Reply       = typename ServiceType::Reply;
+		auto service      = std::make_unique<ServiceType>(
+          *entities, name, [handler = std::move(handler)](const Request &request, Reply &reply) {
+             if constexpr (std::is_same_v<std::invoke_result_t<const Handler &, const Request &, Reply &>, bool>) {
+                return handler(request, reply);
+             } else {
+                handler(request, reply);
+                return true;
+             }
+          });
+		auto &added = *service;
+		services.push_back(std::move(service));
+		return added;
 	}
 
 	void RegisterServices();
+	void RegisterAttachDetach();
+	void RegisterStep();
+	void RunStepGoal(StepGoal &goal);
+	/// With step_mutex held.
+	std::shared_ptr<StepGoal> FindStepGoal(const GoalId &id) const;
 
 	studio::RosApiGate gate;
+	studio::AttachDetachGate attach_gate;
 	ControlApiAdapterOptions options;
 	std::unique_ptr<Entities> entities;
 	std::vector<std::unique_ptr<Endpoint>> services;
@@ -521,6 +718,16 @@ struct ControlApiAdapter::Impl
 	fdds::GuardCondition stop_condition;
 	std::atomic<bool> stopping{ false };
 	std::thread worker;
+
+	// Step action. step_mutex orders before a goal's own mutex.
+	std::unique_ptr<TopicWriter<StepFeedbackPubSubType>> step_feedback;
+	Service<StepResultRequestPubSubType, StepResultReplyPubSubType> *step_result = nullptr;
+	std::mutex step_mutex;
+	std::shared_ptr<StepGoal> active_step_goal;
+	std::deque<std::shared_ptr<StepGoal>> step_goals;
+	/// Set by Drain: running goals are canceled and no new goal starts.
+	std::atomic<bool> draining{ false };
+	StepWorkers step_workers;
 };
 
 void ControlApiAdapter::Impl::RegisterServices()
@@ -754,6 +961,165 @@ void ControlApiAdapter::Impl::RegisterServices()
 	    });
 }
 
+// The ROS attach_model / detach_body gate: it checks the payload and the hash, and blocks until the host's edit is
+// done.
+void ControlApiAdapter::Impl::RegisterAttachDetach()
+{
+	Add<AttachModelRequestPubSubType, AttachModelReplyPubSubType>(
+	    "attach_model", [this](const AttachModelRequest &req, AttachModelReply &res) {
+		    const auto out = attach_gate.AttachModel(req.admin_hash(), req.parent_name(), req.mjcf(), req.model_path());
+		    res.success(out.success);
+		    res.status_message(out.status_message);
+		    res.attached_body_name(out.attached_body_name);
+	    });
+	Add<DetachBodyRequestPubSubType, DetachBodyReplyPubSubType>(
+	    "detach_body", [this](const DetachBodyRequest &req, DetachBodyReply &res) {
+		    const auto out = attach_gate.DetachBody(req.admin_hash(), req.body_name());
+		    res.success(out.success);
+		    res.status_message(out.status_message);
+	    });
+}
+
+// The ROS step action as goal, result and cancel requests plus a feedback topic. The goal reply waits only for the
+// host's admission; the steps run on a goal thread, and a result request is answered once the goal has ended.
+void ControlApiAdapter::Impl::RegisterStep()
+{
+	step_feedback = std::make_unique<TopicWriter<StepFeedbackPubSubType>>(*entities, "step/feedback", StepFeedbackQos());
+	Add<StepGoalRequestPubSubType, StepGoalReplyPubSubType>(
+	    "step/goal", [this](const StepGoalRequest &req, StepGoalReply &res) {
+		    const auto refuse = [&res](const std::string &message) {
+			    CoreLog(CoreLogLevel::Warn, "[mujoco_nexus_dds] step goal was refused: " + message);
+			    res.accepted(false);
+			    res.status_message(message);
+		    };
+		    std::shared_ptr<StepGoal> goal;
+		    {
+			    std::lock_guard<std::mutex> lock(step_mutex);
+			    if (draining.load()) {
+				    return refuse(studio::kRosApiClosedMessage);
+			    }
+			    if (active_step_goal != nullptr) {
+				    std::lock_guard<std::mutex> active_lock(active_step_goal->mutex);
+				    if (!active_step_goal->finished) {
+					    return refuse("Another step goal is running");
+				    }
+			    }
+			    if (FindStepGoal(req.goal_id()) != nullptr) {
+				    return refuse("The goal_id is already taken");
+			    }
+			    goal = std::make_shared<StepGoal>(req.goal_id(), req.num_steps());
+			    if (!step_workers.Start([this, goal] { RunStepGoal(*goal); })) {
+				    return refuse(studio::kRosApiClosedMessage);
+			    }
+			    active_step_goal = goal;
+			    step_goals.push_back(goal);
+			    if (step_goals.size() > kRememberedStepGoals) {
+				    step_goals.pop_front();
+			    }
+		    }
+		    std::unique_lock<std::mutex> lock(goal->mutex);
+		    if (!goal->changed.wait_for(lock, kStepAdmissionTimeout, [&] { return goal->admitted.has_value(); })) {
+			    goal->cancel_requested.store(true);
+			    lock.unlock();
+			    return refuse("The host did not admit the steps in time; the goal was canceled");
+		    }
+		    if (!*goal->admitted) {
+			    const std::string message = goal->result.message;
+			    lock.unlock();
+			    return refuse(message);
+		    }
+		    res.accepted(true);
+	    });
+	step_result = &Add<StepResultRequestPubSubType, StepResultReplyPubSubType>(
+	    "step/result", [this](const StepResultRequest &req, StepResultReply &res) {
+		    std::shared_ptr<StepGoal> goal;
+		    {
+			    std::lock_guard<std::mutex> lock(step_mutex);
+			    goal = FindStepGoal(req.goal_id());
+		    }
+		    if (goal == nullptr) {
+			    res.success(false);
+			    res.status_message("Unknown step goal");
+			    return true;
+		    }
+		    std::lock_guard<std::mutex> lock(goal->mutex);
+		    if (!goal->finished) {
+			    goal->waiting_results.push_back(req.header());
+			    return false;
+		    }
+		    FillStepResult(*goal, res);
+		    return true;
+	    });
+	Add<StepCancelRequestPubSubType, StepCancelReplyPubSubType>(
+	    "step/cancel", [this](const StepCancelRequest &req, StepCancelReply &res) {
+		    std::shared_ptr<StepGoal> goal;
+		    {
+			    std::lock_guard<std::mutex> lock(step_mutex);
+			    goal = FindStepGoal(req.goal_id());
+		    }
+		    if (goal == nullptr) {
+			    res.canceled(false);
+			    return;
+		    }
+		    std::lock_guard<std::mutex> lock(goal->mutex);
+		    res.canceled(!goal->finished);
+		    if (!goal->finished) {
+			    goal->cancel_requested.store(true);
+		    }
+	    });
+}
+
+void ControlApiAdapter::Impl::RunStepGoal(StepGoal &goal)
+{
+	// Unpause, reset, reload and shutdown cancel the host's pending steps, so they preempt the goal as on ROS.
+	const auto out = gate.Run([&](MiddlewareCore &core) {
+		return studio::HandleStep(
+		    core, goal.num_steps, [&] { return goal.cancel_requested.load() || draining.load(); },
+		    [&](unsigned left) {
+			    {
+				    std::lock_guard<std::mutex> lock(goal.mutex);
+				    goal.steps_left = left;
+				    if (!goal.admitted.has_value()) {
+					    goal.admitted = true;
+					    goal.changed.notify_all();
+				    }
+			    }
+			    StepFeedback feedback;
+			    feedback.goal_id(goal.id);
+			    feedback.steps_left(static_cast<std::uint16_t>(left));
+			    step_feedback->Write(feedback);
+		    });
+	});
+	StepResultReply reply;
+	std::vector<RequestHeader> waiting;
+	{
+		std::lock_guard<std::mutex> lock(goal.mutex);
+		if (!goal.admitted.has_value()) {
+			goal.admitted = false;
+		}
+		goal.finished   = true;
+		goal.result     = out;
+		goal.steps_left = *goal.admitted ? out.steps_left : goal.num_steps;
+		FillStepResult(goal, reply);
+		waiting.swap(goal.waiting_results);
+		goal.changed.notify_all();
+	}
+	for (const auto &header : waiting) {
+		reply.header(header);
+		step_result->Write(reply);
+	}
+}
+
+std::shared_ptr<StepGoal> ControlApiAdapter::Impl::FindStepGoal(const GoalId &id) const
+{
+	for (const auto &goal : step_goals) {
+		if (goal->id == id) {
+			return goal;
+		}
+	}
+	return nullptr;
+}
+
 ControlApiAdapter::ControlApiAdapter(fdds::DomainParticipant &participant, MiddlewareCore &core,
                                      ControlApiAdapterOptions options)
     : impl_(std::make_unique<Impl>(participant, core, std::move(options)))
@@ -764,7 +1130,14 @@ ControlApiAdapter::~ControlApiAdapter() = default;
 
 bool ControlApiAdapter::Drain(std::chrono::milliseconds timeout)
 {
-	return impl_->gate.Close(timeout);
+	impl_->draining.store(true);
+	const bool control_drained = impl_->gate.Close(timeout);
+	const bool attach_drained  = impl_->attach_gate.Close(timeout);
+	// A goal thread ends with its gate call, so it is joined only once the gate has drained.
+	if (control_drained) {
+		impl_->step_workers.Join();
+	}
+	return control_drained && attach_drained;
 }
 
 std::vector<std::string> ControlApiAdapter::ServiceNames() const

@@ -63,9 +63,18 @@ if(BUILD_FASTDDS)
       "${MJR_DDS_FASTDDS_LIB_DIR};$<TARGET_FILE_DIR:mujoco_nexus::mujoco_nexus_studio>;${CMAKE_INSTALL_PREFIX}/lib"
     BUILD_RPATH "${MJR_DDS_FASTDDS_LIB_DIR}")
 
+  # A client with plain FastDDS and the generated types only: what a non-ROS, non-Nexus program needs.
+  add_executable(mujoco_nexus_dds_client src/mujoco_nexus_dds_client.cpp)
+  target_link_libraries(mujoco_nexus_dds_client PRIVATE mujoco_nexus_dds_msgs::mujoco_nexus_dds_msgs fastdds fastcdr)
+  target_compile_options(mujoco_nexus_dds_client PRIVATE ${MJR_DDS_WARNINGS})
+  target_link_options(mujoco_nexus_dds_client PRIVATE ${MJR_DDS_LINK_OPTIONS})
+  set_target_properties(mujoco_nexus_dds_client PROPERTIES
+    INSTALL_RPATH "${MJR_DDS_FASTDDS_LIB_DIR}"
+    BUILD_RPATH "${MJR_DDS_FASTDDS_LIB_DIR}")
+
   install(DIRECTORY include/ DESTINATION include)
   install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME} LIBRARY DESTINATION lib)
-  install(TARGETS mujoco_nexus_dds_server RUNTIME DESTINATION lib/${PROJECT_NAME})
+  install(TARGETS mujoco_nexus_dds_server mujoco_nexus_dds_client RUNTIME DESTINATION lib/${PROJECT_NAME})
 
   if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
@@ -74,7 +83,8 @@ if(BUILD_FASTDDS)
       COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/check_no_ros_fastrtps.sh
         ${MJR_DDS_FASTDDS_LIB_DIR}
         $<TARGET_FILE:mujoco_nexus_dds_server>
-        $<TARGET_FILE:${PROJECT_NAME}>)
+        $<TARGET_FILE:${PROJECT_NAME}>
+        $<TARGET_FILE:mujoco_nexus_dds_client>)
     set_tests_properties(DdsTargetDoesNotLinkRmwFastrtps PROPERTIES TIMEOUT 30)
 
     # Studio host tests below need an X display (or Xvfb).
@@ -86,6 +96,13 @@ if(BUILD_FASTDDS)
       COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/server_smoke_test.sh
         $<TARGET_FILE:mujoco_nexus_dds_server> ${MJR_DDS_TEST_MODEL})
     set_tests_properties(mujoco_nexus_dds_server_smoke PROPERTIES
+      TIMEOUT 120
+      ENVIRONMENT "HOME=${MJR_DDS_TEST_HOME}")
+
+    add_test(NAME InteropClientGetSimInfo
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/interop_client_test.sh
+        $<TARGET_FILE:mujoco_nexus_dds_server> $<TARGET_FILE:mujoco_nexus_dds_client> ${MJR_DDS_TEST_MODEL})
+    set_tests_properties(InteropClientGetSimInfo PROPERTIES
       TIMEOUT 120
       ENVIRONMENT "HOME=${MJR_DDS_TEST_HOME}")
 

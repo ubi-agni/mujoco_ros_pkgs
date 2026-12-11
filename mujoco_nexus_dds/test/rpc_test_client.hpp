@@ -138,4 +138,83 @@ private:
 	std::uint64_t sequence_ = 0;
 };
 
+/// A plain topic reader (the step feedback): RELIABLE, VOLATILE, KEEP_LAST(32).
+template <class PubSubType>
+class TopicTestReader
+{
+public:
+	using Sample = typename PubSubType::type;
+
+	TopicTestReader(eprosima::fastdds::dds::DomainParticipant &participant, const std::string &topic_name)
+	    : participant_(participant)
+	{
+		namespace fdds = eprosima::fastdds::dds;
+		fdds::TypeSupport type(new PubSubType());
+		type.register_type(&participant_);
+		topic_      = participant_.create_topic(topic_name, type.get_type_name(), fdds::TOPIC_QOS_DEFAULT);
+		subscriber_ = participant_.create_subscriber(fdds::SUBSCRIBER_QOS_DEFAULT);
+		if (topic_ == nullptr || subscriber_ == nullptr) {
+			throw std::runtime_error("cannot create the reader entities of " + topic_name);
+		}
+		fdds::DataReaderQos qos = fdds::DATAREADER_QOS_DEFAULT;
+		qos.reliability().kind  = fdds::RELIABLE_RELIABILITY_QOS;
+		qos.durability().kind   = fdds::VOLATILE_DURABILITY_QOS;
+		qos.history().kind      = fdds::KEEP_LAST_HISTORY_QOS;
+		qos.history().depth     = 32;
+		reader_                 = subscriber_->create_datareader(topic_, qos);
+		if (reader_ == nullptr) {
+			throw std::runtime_error("cannot create the reader of " + topic_name);
+		}
+	}
+
+	~TopicTestReader()
+	{
+		subscriber_->delete_datareader(reader_);
+		participant_.delete_subscriber(subscriber_);
+		participant_.delete_topic(topic_);
+	}
+
+	TopicTestReader(const TopicTestReader &)            = delete;
+	TopicTestReader &operator=(const TopicTestReader &) = delete;
+
+	bool WaitForWriter(std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline) {
+			eprosima::fastdds::dds::SubscriptionMatchedStatus status;
+			reader_->get_subscription_matched_status(status);
+			if (status.current_count > 0) {
+				return true;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		return false;
+	}
+
+	/// The first sample taken from now on for which `accept` holds. nullopt when none came in time.
+	template <class Predicate>
+	std::optional<Sample> WaitFor(Predicate accept, std::chrono::milliseconds timeout)
+	{
+		namespace fdds      = eprosima::fastdds::dds;
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline) {
+			Sample sample;
+			fdds::SampleInfo info;
+			while (reader_->take_next_sample(&sample, &info) == fdds::RETCODE_OK) {
+				if (info.valid_data && accept(sample)) {
+					return sample;
+				}
+			}
+			reader_->wait_for_unread_message(fdds::Duration_t(0, 50000000));
+		}
+		return std::nullopt;
+	}
+
+private:
+	eprosima::fastdds::dds::DomainParticipant &participant_;
+	eprosima::fastdds::dds::Topic *topic_           = nullptr;
+	eprosima::fastdds::dds::Subscriber *subscriber_ = nullptr;
+	eprosima::fastdds::dds::DataReader *reader_     = nullptr;
+};
+
 } // namespace mujoco_nexus::dds::testing

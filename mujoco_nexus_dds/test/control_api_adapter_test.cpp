@@ -8,6 +8,7 @@
 
 #include <mujoco_nexus_dds_msgs/ControlPubSubTypes.hpp>
 #include <mujoco_nexus_dds_msgs/RuntimeOptionsPubSubTypes.hpp>
+#include <mujoco_nexus_dds_msgs/StepPubSubTypes.hpp>
 
 #include "rpc_test_client.hpp"
 
@@ -19,9 +20,13 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -30,6 +35,7 @@ namespace fdds = eprosima::fastdds::dds;
 using mujoco_nexus::dds::ControlApiAdapter;
 using mujoco_nexus::dds::ControlApiAdapterOptions;
 using mujoco_nexus::dds::testing::RpcTestClient;
+using mujoco_nexus::dds::testing::TopicTestReader;
 using mujoco_nexus::studio::HandleGetSimInfo;
 using mujoco_nexus::studio::testing::StudioHostHarness;
 using mujoco_nexus::studio::testing::StudioHostHarnessOptions;
@@ -96,6 +102,53 @@ protected:
 	}
 
 	mujoco_nexus::middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+
+	/// One request on a client of its own. nullopt when the server was not found or did not reply in time.
+	template <class RequestType, class ReplyType>
+	std::optional<typename ReplyType::type> CallOnce(const std::string &service, typename RequestType::type request)
+	{
+		RpcTestClient<RequestType, ReplyType> client(*client_participant_, namespace_ + service);
+		if (!client.WaitForServer(kCallTimeout)) {
+			ADD_FAILURE() << "no " << service << " server on " << namespace_;
+			return std::nullopt;
+		}
+		return client.Call(std::move(request), kCallTimeout);
+	}
+
+	std::optional<mujoco_nexus::dds::SetPauseReply> SetPause(bool paused, const std::string &admin_hash = "")
+	{
+		mujoco_nexus::dds::SetPauseRequest request;
+		request.paused(paused);
+		request.admin_hash(admin_hash);
+		return CallOnce<mujoco_nexus::dds::SetPauseRequestPubSubType, mujoco_nexus::dds::SetPauseReplyPubSubType>(
+		    "set_pause", request);
+	}
+
+	std::optional<mujoco_nexus::dds::ShutdownReply> Shutdown(const std::string &admin_hash)
+	{
+		mujoco_nexus::dds::ShutdownRequest request;
+		request.admin_hash(admin_hash);
+		return CallOnce<mujoco_nexus::dds::ShutdownRequestPubSubType, mujoco_nexus::dds::ShutdownReplyPubSubType>(
+		    "shutdown", request);
+	}
+
+	std::optional<mujoco_nexus::dds::ResetReply> Reset(const std::string &admin_hash)
+	{
+		mujoco_nexus::dds::ResetRequest request;
+		request.admin_hash(admin_hash);
+		return CallOnce<mujoco_nexus::dds::ResetRequestPubSubType, mujoco_nexus::dds::ResetReplyPubSubType>("reset",
+		                                                                                                    request);
+	}
+
+	/// True once the Studio server has ended on its own (an accepted shutdown).
+	bool WaitForHostExit(std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (harness_.ready() && std::chrono::steady_clock::now() < deadline) {
+			std::this_thread::sleep_for(20ms);
+		}
+		return !harness_.ready();
+	}
 
 	StudioHostHarness harness_;
 	fdds::DomainParticipant *server_participant_ = nullptr;
@@ -272,8 +325,353 @@ TEST_F(ControlApiAdapterTest, AdapterServesTheInScopeControlApi)
 		"get_plugin_stats",
 		"get_runtime_options",
 		"apply_runtime_options",
+		"attach_model",
+		"detach_body",
+		"step/goal",
+		"step/result",
+		"step/cancel",
 	};
 	EXPECT_EQ(adapter_->ServiceNames(), expected);
+}
+
+// --- step action ---
+
+using GoalId = std::array<std::uint8_t, 16>;
+
+GoalId NewGoalId()
+{
+	static std::uint8_t next = 0;
+	GoalId id{};
+	id[0]  = ++next;
+	id[15] = static_cast<std::uint8_t>(getpid());
+	return id;
+}
+
+// The step action as a DDS client drives it: goal, result and cancel calls plus the feedback topic.
+class StepClient
+{
+public:
+	StepClient(fdds::DomainParticipant &participant, const std::string &topic_namespace)
+	    : goal_(participant, topic_namespace + "step/goal")
+	    , result_(participant, topic_namespace + "step/result")
+	    , cancel_(participant, topic_namespace + "step/cancel")
+	    , feedback_(participant, topic_namespace + "step/feedback")
+	{
+	}
+
+	bool WaitForServer()
+	{
+		return goal_.WaitForServer(kCallTimeout) && result_.WaitForServer(kCallTimeout) &&
+		       cancel_.WaitForServer(kCallTimeout) && feedback_.WaitForWriter(kCallTimeout);
+	}
+
+	std::optional<mujoco_nexus::dds::StepGoalReply> Goal(const GoalId &id, std::uint16_t num_steps)
+	{
+		mujoco_nexus::dds::StepGoalRequest request;
+		request.goal_id(id);
+		request.num_steps(num_steps);
+		return goal_.Call(request, kCallTimeout);
+	}
+
+	/// Waits for the goal to end, as the result call answers only then.
+	std::optional<mujoco_nexus::dds::StepResultReply> Result(const GoalId &id)
+	{
+		mujoco_nexus::dds::StepResultRequest request;
+		request.goal_id(id);
+		return result_.Call(request, 30s);
+	}
+
+	std::optional<mujoco_nexus::dds::StepCancelReply> Cancel(const GoalId &id)
+	{
+		mujoco_nexus::dds::StepCancelRequest request;
+		request.goal_id(id);
+		return cancel_.Call(request, kCallTimeout);
+	}
+
+	/// The first feedback of goal `id` with fewer than `steps_left` steps left.
+	std::optional<mujoco_nexus::dds::StepFeedback> FeedbackBelow(const GoalId &id, unsigned steps_left)
+	{
+		return feedback_.WaitFor(
+		    [&](const mujoco_nexus::dds::StepFeedback &sample) {
+			    return sample.goal_id() == id && sample.steps_left() < steps_left;
+		    },
+		    kCallTimeout);
+	}
+
+private:
+	RpcTestClient<mujoco_nexus::dds::StepGoalRequestPubSubType, mujoco_nexus::dds::StepGoalReplyPubSubType> goal_;
+	RpcTestClient<mujoco_nexus::dds::StepResultRequestPubSubType, mujoco_nexus::dds::StepResultReplyPubSubType> result_;
+	RpcTestClient<mujoco_nexus::dds::StepCancelRequestPubSubType, mujoco_nexus::dds::StepCancelReplyPubSubType> cancel_;
+	TopicTestReader<mujoco_nexus::dds::StepFeedbackPubSubType> feedback_;
+};
+
+// Studio runs one manual step per frame, so this many steps are still pending when the client acts.
+constexpr std::uint16_t kLongGoal = 2000;
+
+TEST_F(ControlApiAdapterTest, StepGoalOnlyWhenPaused)
+{
+	StepClient step(*client_participant_, namespace_);
+	ASSERT_TRUE(step.WaitForServer()) << "no step action on " << namespace_;
+
+	ASSERT_TRUE(HandleGetSimInfo(core()).info.paused) << "the harness starts paused";
+	const GoalId paused_goal = NewGoalId();
+	const auto accepted      = step.Goal(paused_goal, 5);
+	ASSERT_TRUE(accepted.has_value()) << "no reply to the step goal";
+	ASSERT_TRUE(accepted->accepted()) << accepted->status_message();
+	const auto result = step.Result(paused_goal);
+	ASSERT_TRUE(result.has_value()) << "no step result";
+	EXPECT_TRUE(result->success()) << result->status_message();
+	EXPECT_EQ(result->steps_left(), 0u);
+	EXPECT_TRUE(step.FeedbackBelow(paused_goal, 1).has_value()) << "no feedback with no steps left";
+	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused) << "stepping must leave the simulation paused";
+
+	const auto unpaused = SetPause(false);
+	ASSERT_TRUE(unpaused.has_value() && unpaused->success());
+	const GoalId running_goal = NewGoalId();
+	const auto refused        = step.Goal(running_goal, 5);
+	ASSERT_TRUE(refused.has_value()) << "no reply to the step goal";
+	EXPECT_FALSE(refused->accepted()) << "a running simulation took a step goal";
+	EXPECT_FALSE(refused->status_message().empty());
+	const auto refused_result = step.Result(running_goal);
+	ASSERT_TRUE(refused_result.has_value());
+	EXPECT_FALSE(refused_result->success()) << "a refused goal has a successful result";
+}
+
+TEST_F(ControlApiAdapterTest, StepSecondGoalRefusedWhileOneRuns)
+{
+	StepClient step(*client_participant_, namespace_);
+	ASSERT_TRUE(step.WaitForServer()) << "no step action on " << namespace_;
+
+	const GoalId first = NewGoalId();
+	const auto running = step.Goal(first, kLongGoal);
+	ASSERT_TRUE(running.has_value() && running->accepted());
+	const auto second = step.Goal(NewGoalId(), 5);
+	ASSERT_TRUE(second.has_value());
+	EXPECT_FALSE(second->accepted()) << "two step goals ran at once";
+	const auto reused = step.Goal(first, 5);
+	ASSERT_TRUE(reused.has_value());
+	EXPECT_FALSE(reused->accepted()) << "a goal_id was taken twice";
+
+	const auto canceled = step.Cancel(first);
+	ASSERT_TRUE(canceled.has_value() && canceled->canceled());
+	const auto result = step.Result(first);
+	ASSERT_TRUE(result.has_value());
+	EXPECT_FALSE(result->success());
+}
+
+TEST_F(ControlApiAdapterTest, StepCancelPreempts)
+{
+	StepClient step(*client_participant_, namespace_);
+	ASSERT_TRUE(step.WaitForServer()) << "no step action on " << namespace_;
+
+	// The client's cancel.
+	const GoalId canceled_goal = NewGoalId();
+	const auto accepted        = step.Goal(canceled_goal, kLongGoal);
+	ASSERT_TRUE(accepted.has_value() && accepted->accepted()) << (accepted ? accepted->status_message() : "no reply");
+	ASSERT_TRUE(step.FeedbackBelow(canceled_goal, kLongGoal).has_value()) << "the goal made no progress";
+	const auto canceled = step.Cancel(canceled_goal);
+	ASSERT_TRUE(canceled.has_value()) << "no reply to the cancel";
+	EXPECT_TRUE(canceled->canceled());
+	const auto result = step.Result(canceled_goal);
+	ASSERT_TRUE(result.has_value()) << "no step result after the cancel";
+	EXPECT_FALSE(result->success()) << "a canceled goal reported success";
+	EXPECT_GT(result->steps_left(), 0u);
+	EXPECT_FALSE(result->status_message().empty());
+	const auto again = step.Cancel(canceled_goal);
+	ASSERT_TRUE(again.has_value());
+	EXPECT_FALSE(again->canceled()) << "an ended goal was canceled again";
+	const auto unknown = step.Cancel(NewGoalId());
+	ASSERT_TRUE(unknown.has_value());
+	EXPECT_FALSE(unknown->canceled()) << "an unknown goal was canceled";
+
+	// Unpause preempts too, as on ROS.
+	const GoalId preempted_goal = NewGoalId();
+	const auto next             = step.Goal(preempted_goal, kLongGoal);
+	ASSERT_TRUE(next.has_value() && next->accepted()) << (next ? next->status_message() : "no reply");
+	ASSERT_TRUE(step.FeedbackBelow(preempted_goal, kLongGoal).has_value()) << "the goal made no progress";
+	const auto unpaused = SetPause(false);
+	ASSERT_TRUE(unpaused.has_value() && unpaused->success());
+	const auto preempted = step.Result(preempted_goal);
+	ASSERT_TRUE(preempted.has_value()) << "no step result after the unpause";
+	EXPECT_FALSE(preempted->success()) << "an unpause did not preempt the goal";
+	EXPECT_GT(preempted->steps_left(), 0u);
+}
+
+// --- admin hash matrix: Shutdown, Reset and SetPause carry the request hash into the Core's gate ---
+
+TEST_F(ControlApiAdapterEvalTest, DdsShutdownRefusedBadHashInEval)
+{
+	for (const std::string hash : { "wrong", "" }) {
+		const auto refused = Shutdown(hash);
+		ASSERT_TRUE(refused.has_value()) << "no reply to shutdown with hash '" << hash << "'";
+		EXPECT_FALSE(refused->success()) << "eval mode shut down on hash '" << hash << "'";
+		EXPECT_FALSE(refused->status_message().empty());
+	}
+	std::this_thread::sleep_for(300ms);
+	ASSERT_TRUE(harness_.ready()) << "a refused shutdown ended the host";
+	ASSERT_TRUE(HandleGetSimInfo(core()).success);
+
+	// The right hash goes through, so the refusals above came from the hash.
+	const auto accepted = Shutdown(kAdminHash);
+	ASSERT_TRUE(accepted.has_value());
+	EXPECT_TRUE(accepted->success()) << accepted->status_message();
+	EXPECT_TRUE(WaitForHostExit(kCallTimeout)) << "the host did not shut down";
+}
+
+TEST_F(ControlApiAdapterTest, DdsShutdownEmptyHashOkWhenNotEval)
+{
+	ASSERT_FALSE(core().eval_mode());
+	const auto accepted = Shutdown("");
+	ASSERT_TRUE(accepted.has_value()) << "no reply to shutdown";
+	EXPECT_TRUE(accepted->success()) << accepted->status_message();
+	EXPECT_TRUE(WaitForHostExit(kCallTimeout)) << "the host did not shut down";
+}
+
+TEST_F(ControlApiAdapterEvalTest, DdsResetRefusedBadHashInEval)
+{
+	for (const std::string hash : { "wrong", "" }) {
+		const auto refused = Reset(hash);
+		ASSERT_TRUE(refused.has_value()) << "no reply to reset with hash '" << hash << "'";
+		EXPECT_FALSE(refused->success()) << "eval mode reset on hash '" << hash << "'";
+		EXPECT_FALSE(refused->status_message().empty());
+	}
+	const auto accepted = Reset(kAdminHash);
+	ASSERT_TRUE(accepted.has_value());
+	EXPECT_TRUE(accepted->success()) << accepted->status_message();
+}
+
+TEST_F(ControlApiAdapterTest, DdsResetEmptyHashOkWhenNotEval)
+{
+	const auto accepted = Reset("");
+	ASSERT_TRUE(accepted.has_value()) << "no reply to reset";
+	EXPECT_TRUE(accepted->success()) << accepted->status_message();
+}
+
+// Only pausing is gated, as on ROS: anyone may let the simulation run, only the admin may stop it.
+TEST_F(ControlApiAdapterEvalTest, DdsSetPauseHashGatesPausingInEval)
+{
+	ASSERT_TRUE(HandleGetSimInfo(core()).info.paused) << "the harness starts paused";
+	const auto unpaused = SetPause(false, "");
+	ASSERT_TRUE(unpaused.has_value());
+	EXPECT_TRUE(unpaused->success()) << "an unpause needs no hash";
+	ASSERT_FALSE(HandleGetSimInfo(core()).info.paused);
+
+	for (const std::string hash : { "wrong", "" }) {
+		const auto refused = SetPause(true, hash);
+		ASSERT_TRUE(refused.has_value()) << "no reply to set_pause with hash '" << hash << "'";
+		EXPECT_FALSE(refused->success()) << "eval mode paused on hash '" << hash << "'";
+		EXPECT_FALSE(HandleGetSimInfo(core()).info.paused) << "a refused pause paused the host";
+	}
+	const auto paused = SetPause(true, kAdminHash);
+	ASSERT_TRUE(paused.has_value());
+	EXPECT_TRUE(paused->success());
+	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused);
+}
+
+TEST_F(ControlApiAdapterTest, DdsSetPauseEmptyHashOkWhenNotEval)
+{
+	const auto unpaused = SetPause(false, "");
+	ASSERT_TRUE(unpaused.has_value() && unpaused->success());
+	const auto paused = SetPause(true, "");
+	ASSERT_TRUE(paused.has_value());
+	EXPECT_TRUE(paused->success());
+	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused);
+}
+
+// --- attach / detach ---
+
+constexpr char kSphereXml[] = R"(<mujoco><worldbody>
+<body name="dds_sphere" pos="0 0 2"><freejoint/><geom name="dds_sphere_geom" type="sphere" size="0.1"/></body>
+</worldbody></mujoco>)";
+
+std::optional<mujoco_nexus::dds::GetBodyStateReply>
+GetBodyState(RpcTestClient<mujoco_nexus::dds::GetBodyStateRequestPubSubType,
+                           mujoco_nexus::dds::GetBodyStateReplyPubSubType> &client,
+             const std::string &name)
+{
+	mujoco_nexus::dds::GetBodyStateRequest request;
+	request.name(name);
+	return client.Call(request, kCallTimeout);
+}
+
+TEST_F(ControlApiAdapterTest, AttachModelRoundTrip)
+{
+	RpcTestClient<mujoco_nexus::dds::AttachModelRequestPubSubType, mujoco_nexus::dds::AttachModelReplyPubSubType> attach(
+	    *client_participant_, namespace_ + "attach_model");
+	RpcTestClient<mujoco_nexus::dds::DetachBodyRequestPubSubType, mujoco_nexus::dds::DetachBodyReplyPubSubType> detach(
+	    *client_participant_, namespace_ + "detach_body");
+	RpcTestClient<mujoco_nexus::dds::GetBodyStateRequestPubSubType, mujoco_nexus::dds::GetBodyStateReplyPubSubType> body(
+	    *client_participant_, namespace_ + "get_body_state");
+	ASSERT_TRUE(attach.WaitForServer(kCallTimeout)) << "no attach_model server on " << namespace_;
+	ASSERT_TRUE(detach.WaitForServer(kCallTimeout)) << "no detach_body server on " << namespace_;
+	ASSERT_TRUE(body.WaitForServer(kCallTimeout));
+
+	mujoco_nexus::dds::AttachModelRequest request;
+	request.parent_name("world");
+	request.mjcf(kSphereXml);
+	const auto attached = attach.Call(request, kCallTimeout);
+	ASSERT_TRUE(attached.has_value()) << "no reply to attach_model";
+	ASSERT_TRUE(attached->success()) << attached->status_message();
+	const std::string name = attached->attached_body_name();
+	ASSERT_FALSE(name.empty());
+	const auto present = GetBodyState(body, name);
+	ASSERT_TRUE(present.has_value());
+	EXPECT_TRUE(present->success()) << "the attached body " << name << " is not in the model";
+
+	mujoco_nexus::dds::DetachBodyRequest detach_request;
+	detach_request.body_name(name);
+	const auto detached = detach.Call(detach_request, kCallTimeout);
+	ASSERT_TRUE(detached.has_value()) << "no reply to detach_body";
+	EXPECT_TRUE(detached->success()) << detached->status_message();
+	const auto gone = GetBodyState(body, name);
+	ASSERT_TRUE(gone.has_value());
+	EXPECT_FALSE(gone->success()) << "the detached body " << name << " is still in the model";
+
+	// The gate's payload rules hold on DDS too.
+	mujoco_nexus::dds::AttachModelRequest both = request;
+	both.model_path("/tmp/model.xml");
+	const auto refused = attach.Call(both, kCallTimeout);
+	ASSERT_TRUE(refused.has_value());
+	EXPECT_FALSE(refused->success()) << "both an MJCF string and a path were taken";
+	EXPECT_FALSE(refused->status_message().empty());
+	const auto missing = detach.Call(detach_request, kCallTimeout);
+	ASSERT_TRUE(missing.has_value());
+	EXPECT_FALSE(missing->success()) << "a body that is gone was detached";
+}
+
+TEST_F(ControlApiAdapterEvalTest, AttachDetachRefusedBadHashInEval)
+{
+	mujoco_nexus::dds::AttachModelRequest attach;
+	attach.parent_name("world");
+	attach.mjcf(kSphereXml);
+	attach.admin_hash("wrong");
+	const auto refused =
+	    CallOnce<mujoco_nexus::dds::AttachModelRequestPubSubType, mujoco_nexus::dds::AttachModelReplyPubSubType>(
+	        "attach_model", attach);
+	ASSERT_TRUE(refused.has_value());
+	EXPECT_FALSE(refused->success()) << "eval mode attached on a wrong hash";
+
+	attach.admin_hash(kAdminHash);
+	const auto attached =
+	    CallOnce<mujoco_nexus::dds::AttachModelRequestPubSubType, mujoco_nexus::dds::AttachModelReplyPubSubType>(
+	        "attach_model", attach);
+	ASSERT_TRUE(attached.has_value());
+	ASSERT_TRUE(attached->success()) << attached->status_message();
+
+	mujoco_nexus::dds::DetachBodyRequest detach;
+	detach.body_name(attached->attached_body_name());
+	detach.admin_hash("wrong");
+	const auto kept =
+	    CallOnce<mujoco_nexus::dds::DetachBodyRequestPubSubType, mujoco_nexus::dds::DetachBodyReplyPubSubType>(
+	        "detach_body", detach);
+	ASSERT_TRUE(kept.has_value());
+	EXPECT_FALSE(kept->success()) << "eval mode detached on a wrong hash";
+	detach.admin_hash(kAdminHash);
+	const auto detached =
+	    CallOnce<mujoco_nexus::dds::DetachBodyRequestPubSubType, mujoco_nexus::dds::DetachBodyReplyPubSubType>(
+	        "detach_body", detach);
+	ASSERT_TRUE(detached.has_value());
+	EXPECT_TRUE(detached->success()) << detached->status_message();
 }
 
 } // namespace

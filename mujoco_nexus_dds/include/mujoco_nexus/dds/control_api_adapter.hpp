@@ -36,7 +36,13 @@ struct ControlApiAdapterOptions
  * thread of the adapter's own, never on a FastDDS listener thread.
  *
  * Shutdown and Reset take the admin hash of the request, unlike the ROS Empty services.
- * Not served here: sensors, cameras, pluginlib, mocap, the step action and attach/detach.
+ *
+ * The step action is `step/goal`, `step/result` and `step/cancel` plus the `<namespace>step/feedback` topic, keyed
+ * by goal_id. A goal is accepted only while paused and no other goal runs; it runs on a thread of its own, so the
+ * other requests are still served while it steps. A result request is answered once the goal has ended. Cancel,
+ * unpause, reset, reload and shutdown preempt a goal, as on ROS.
+ *
+ * Not served here: sensors, cameras, pluginlib and mocap.
  */
 class ControlApiAdapter
 {
@@ -50,10 +56,10 @@ public:
 	ControlApiAdapter(const ControlApiAdapter &)            = delete;
 	ControlApiAdapter &operator=(const ControlApiAdapter &) = delete;
 
-	/// See RosApiGate::Close: later requests are answered as refused without touching the Core. False when a request
-	/// was still running on the Core after `timeout`.
+	/// See RosApiGate::Close: later requests are answered as refused without touching the Core. A running step goal
+	/// is canceled. False when a request was still running on the Core after `timeout`.
 	bool Drain(std::chrono::milliseconds timeout);
-	/// The served service names, in the topic form (`set_pause`, ...).
+	/// The served service names, in the topic form (`set_pause`, ..., `step/goal`).
 	std::vector<std::string> ServiceNames() const;
 
 private:
