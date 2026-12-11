@@ -11,6 +11,8 @@
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
 #include <mujoco_nexus/studio/studio_adapter.hpp>
 #include <mujoco_nexus/studio/studio_control_backend.hpp>
+#include <mujoco_nexus/studio/web/model_store.hpp>
+#include <mujoco_nexus/studio/web/web_frame.hpp>
 #include <studio/app.h>
 #include <studio/hal/graphics_mode.h>
 #include <studio/io/resources.h>
@@ -512,6 +514,63 @@ TEST_F(SpecEditorCompile, ObjectLauncherExpiryKeepsSurvivorPose)
 	EXPECT_NEAR(data()->qpos[qadr_after + 0], 6.0, 1e-6) << "survivor x snapped on expiry recompile";
 	EXPECT_NEAR(data()->qpos[qadr_after + 1], 7.0, 1e-6) << "survivor y snapped on expiry recompile";
 	EXPECT_NEAR(data()->qpos[qadr_after + 2], 8.0, 1e-6) << "survivor z snapped on expiry recompile";
+}
+
+// ObjectLauncher uses App::RecompileModel, which must run post_editor_compile so the adapter rebinds plugins and
+// refreshes the Web publisher's model. Without that, Capture after Launch throws BuildStatePayload size mismatch.
+TEST_F(SpecEditorCompile, ObjectLauncherLaunchRefreshesWebPublisher)
+{
+	mujoco_nexus::studio::web::ModelStore store;
+	std::atomic<int> clients{ 1 };
+	std::mutex payloads_mutex;
+	std::vector<std::vector<std::byte>> payloads;
+	mujoco_nexus::studio::web::WebStatePublisher publisher({
+	    .set_model = [&](std::vector<std::byte> bundle) { return store.SetCurrent(std::move(bundle)); },
+	    .publish_state =
+	        [&](std::vector<std::byte> payload) {
+		        const std::lock_guard<std::mutex> lock(payloads_mutex);
+		        payloads.push_back(std::move(payload));
+	        },
+	    .client_count = [&] { return clients.load(); },
+	});
+	adapter_->AttachWebPublisher(publisher);
+	publisher.OnModelLoaded(model());
+
+	const int loads_before = plugin_loads.load();
+	const int nbody_before = model()->nbody;
+	bool armed             = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
+
+	Frames(5);
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+	EXPECT_EQ(model()->nbody, nbody_before + 1) << "the projectile was compiled in";
+	EXPECT_EQ(plugin_loads.load() - loads_before, 1) << "PostCompile rebinds plugins after ObjectLauncher Launch";
+	{
+		const std::lock_guard<std::mutex> lock(payloads_mutex);
+		EXPECT_FALSE(payloads.empty()) << "web state kept publishing after Launch";
+	}
+
+	publisher.Stop();
+	adapter_->DetachWebPublisher();
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
 }
 
 } // namespace

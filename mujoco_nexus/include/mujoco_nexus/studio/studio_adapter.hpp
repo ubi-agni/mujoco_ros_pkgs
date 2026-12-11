@@ -80,6 +80,8 @@ public:
 	void AttachSimControl(mujoco::studio::SimControl &port);
 	/// Before LaunchStudio; the publisher must outlive LaunchStudio.
 	void AttachWebPublisher(web::WebStatePublisher &publisher) { web_publisher_ = &publisher; }
+	/// Clears the publisher pointer so a local publisher can be destroyed before the adapter.
+	void DetachWebPublisher() { web_publisher_ = nullptr; }
 	void Shutdown();
 	/// The one registry for this host. The in-process Studio window registers as the native viewer at construction.
 	ViewerRegistry &Viewers() { return viewers_; }

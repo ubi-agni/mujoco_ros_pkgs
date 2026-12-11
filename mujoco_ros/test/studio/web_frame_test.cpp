@@ -758,6 +758,39 @@ TEST(WebFrame, ReloadPublishesNewBundleAndCrc)
 	}
 }
 
+// ObjectLauncher's RecompileModel path used to grow the live model without OnModelLoaded. The worker still held the
+// old bundle while Capture stamped a larger state under the same serial → BuildStatePayload threw and stopped the
+// publisher. Fail loud until the host reloads the web model.
+TEST(WebFrame, CaptureLargerModelWithoutOnModelLoadedFailsLoud)
+{
+	Sim one(kOneBody);
+	Sim two(kTwoBodies);
+	ASSERT_NE(mj_stateSize(one.model.get(), mjSTATE_INTEGRATION), mj_stateSize(two.model.get(), mjSTATE_INTEGRATION));
+	Recorder recorder;
+	WebStatePublisher publisher(recorder.Sink());
+	Clock::time_point now = kT0;
+
+	publisher.OnModelLoaded(one.model.get());
+	ASSERT_TRUE(WaitFor([&] {
+		now += 20ms;
+		publisher.Capture(*one.model, *one.data, now);
+		return recorder.PayloadCount() > 0;
+	}));
+
+	ASSERT_TRUE(WaitFor([&] {
+		now += 20ms;
+		publisher.Capture(*two.model, *two.data, now);
+		try {
+			publisher.ThrowIfFailed();
+			return false;
+		} catch (const std::invalid_argument &e) {
+			EXPECT_NE(std::string(e.what()).find("BuildStatePayload: the state does not fit the model"),
+			          std::string::npos);
+			return true;
+		}
+	})) << "publisher kept running after a size-changing capture without OnModelLoaded";
+}
+
 // ---- The Web viewer's UI frame in the LaunchStudio loop ----
 
 // Input: header, u64 keys_down[4], ..., f32 framebuffer_scale @296, f32 mouse_pos[2] @300, u16 screen_size[2] @324.

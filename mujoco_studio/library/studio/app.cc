@@ -1401,6 +1401,15 @@ bool App::BuildModel(const BuildModelInfo &info)
 			return false;
 		}
 		RefreshAfterModelSwap(saved_key);
+		// Same host notify as SpecEditor / Attach swaps: ObjectLauncher (and any other pre_compile
+		// recompile) must refresh plugins and the Web publisher's model copy. Without this, Capture
+		// after a size-changing Launch keeps the old serial against a new state and BuildStatePayload
+		// aborts the server.
+		ForEachPlugin<SpecEditorPlugin>([&](auto *plugin) {
+			if (plugin->post_editor_compile) {
+				plugin->post_editor_compile(plugin, spec(), model(), data());
+			}
+		});
 	} else if (std::holds_alternative<EmptyModel>(info)) {
 		model_holder_.reset();
 		native_ui_context_.curr_element = nullptr;
@@ -1855,7 +1864,8 @@ void App::HandleKeyboardEvents(ViewerUiContext &ctx)
 	// Vis hotkeys (F6/F7, flag/group/wireframe toggles) edit the shared vis options that Active /state follows.
 	// Passive viewers must not change them; every other key (free cam, panels, ...) keeps working, so the
 	// viz state is restored on exit when MutationAllowed(ctx.may_mutate) denies.
-	struct VizRestore {
+	struct VizRestore
+	{
 		ViewerUiContext &ctx;
 		mjvOption vis;
 		std::array<mjtByte, mjNRNDFLAG> render;
