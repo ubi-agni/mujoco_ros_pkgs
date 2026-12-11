@@ -35,6 +35,8 @@
   <arg name="srdf_path"            default="" description="SRDF file path when srdf_source:=file." />
   <arg name="srdf_topic"           default="" description="Topic publishing SRDF as a latched std_msgs/String when srdf_source:=topic. Server defaults to robot_description_semantic if unset." />
   <arg name="convert_ascii_stl"    default="" description="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
+  <arg name="generate_actuators"   default="" description="Optional. 'true'/'false' for description.generate_actuators (native actuators from ros2_control command interfaces). Empty keeps the server default (false)." />
+  <arg name="base_mode"            default="" description="Optional. description.base_mode: 'auto', 'fixed', or 'free'. Empty keeps the server default (auto)." />
 
   <arg name="web_viewer"           default="false" description="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer.*)." />
   <arg name="web_viewer_port"      default=""      description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
@@ -90,6 +92,8 @@
       <param name="srdf.path"            value="$(var srdf_path)" />
       <param name="srdf.topic"           value="$(var srdf_topic)" />
       <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
+      <param name="description.generate_actuators" value="$(var generate_actuators)" />
+      <param name="description.base_mode" value="$(var base_mode)" />
       <param from="$(var initial_joint_states)" />
       <param from="$(var mujoco_plugin_config)" />
     </node>
@@ -122,6 +126,8 @@
       <param name="srdf.path"            value="$(var srdf_path)" />
       <param name="srdf.topic"           value="$(var srdf_topic)" />
       <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
+      <param name="description.generate_actuators" value="$(var generate_actuators)" />
+      <param name="description.base_mode" value="$(var base_mode)" />
       <param from="$(var initial_joint_states)" />
       <param from="$(var mujoco_plugin_config)" />
     </node>

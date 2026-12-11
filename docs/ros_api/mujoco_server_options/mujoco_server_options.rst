@@ -102,6 +102,16 @@ into the world given by ``modelfile`` (empty ``modelfile`` → built-in
   OBJ fallback (``<stem>.obj`` / ``<stem>_convex_hull.obj``) or fail with a
   hint naming this option.
 
+``generate_actuators``
+  Optional. Sets ``description.generate_actuators`` to ``true`` or ``false``.
+  When ``true``, the description converter adds native MuJoCo actuators from
+  ``ros2_control`` command interfaces. Empty keeps the server default
+  (``false``).
+
+``base_mode``
+  Optional. Sets ``description.base_mode`` to ``auto``, ``fixed``, or
+  ``free``. Empty keeps the server default (``auto``).
+
 Example (URDF-only, default world)::
 
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
@@ -119,6 +129,12 @@ Example (ASCII STL convert on)::
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
      urdf_source:=file urdf_path:=/path/to/robot.urdf \\
      convert_ascii_stl:=true
+
+Example (actuators + fixed base)::
+
+   roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
+     urdf_source:=file urdf_path:=/path/to/robot.urdf \\
+     generate_actuators:=true base_mode:=fixed
 
 Studio description load flow
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

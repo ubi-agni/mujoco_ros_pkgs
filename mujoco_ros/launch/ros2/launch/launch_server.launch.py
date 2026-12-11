@@ -66,6 +66,16 @@ def _launch_setup(context, *args, **kwargs):
         'description.convert_ascii_stl',
         LaunchConfiguration('convert_ascii_stl').perform(context),
     )
+    _maybe_set(
+        params,
+        'description.generate_actuators',
+        LaunchConfiguration('generate_actuators').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.base_mode',
+        LaunchConfiguration('base_mode').perform(context),
+    )
 
     param_files = [
         ParameterFile(LaunchConfiguration('initial_joint_states'), allow_substs=True),
@@ -275,6 +285,18 @@ def generate_launch_description():
                 default_value='',
                 description="Optional. 'true'/'false' for description.convert_ascii_stl "
                 '(ASCII STL → temp binary cache). Empty = false (OBJ fallback).',
+            ),
+            DeclareLaunchArgument(
+                'generate_actuators',
+                default_value='',
+                description="Optional. 'true'/'false' for description.generate_actuators "
+                '(native actuators from ros2_control command interfaces). Empty keeps the server default (false).',
+            ),
+            DeclareLaunchArgument(
+                'base_mode',
+                default_value='',
+                description="Optional. description.base_mode: 'auto', 'fixed', or 'free'. "
+                'Empty keeps the server default (auto).',
             ),
             DeclareLaunchArgument(
                 'web_viewer',

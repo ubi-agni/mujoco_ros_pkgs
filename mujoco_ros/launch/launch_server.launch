@@ -34,6 +34,8 @@
   <arg name="srdf_path"            default="" doc="SRDF file path when srdf_source:=file." />
   <arg name="srdf_topic"           default="" doc="Topic publishing SRDF as a latched std_msgs/String when srdf_source:=topic. Server defaults to robot_description_semantic if unset." />
   <arg name="convert_ascii_stl"    default="" doc="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
+  <arg name="generate_actuators"   default="" doc="Optional. 'true'/'false' for description.generate_actuators (native actuators from ros2_control command interfaces). Empty keeps the server default (false)." />
+  <arg name="base_mode"            default="" doc="Optional. description.base_mode: 'auto', 'fixed', or 'free'. Empty keeps the server default (auto)." />
 
   <arg name="web_viewer"           default="false" doc="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer/*)." />
   <arg name="web_viewer_port"      default=""      doc="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
@@ -80,6 +82,8 @@
     <param if="$(eval arg('srdf_path') != '')" name="srdf/path" value="$(arg srdf_path)" />
     <param if="$(eval arg('srdf_topic') != '')" name="srdf/topic" value="$(arg srdf_topic)" />
     <param if="$(eval arg('convert_ascii_stl') != '')" name="description/convert_ascii_stl" value="$(arg convert_ascii_stl)" />
+    <param if="$(eval arg('generate_actuators') != '')" name="description/generate_actuators" value="$(arg generate_actuators)" />
+    <param if="$(eval arg('base_mode') != '')" name="description/base_mode" value="$(arg base_mode)" />
     <rosparam file="$(arg initial_joint_states)" subst_value="true" />
   </node>
 
