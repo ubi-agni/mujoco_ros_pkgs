@@ -32,9 +32,10 @@ Active hybrid packages:
 
 | Package | Purpose |
 | --- | --- |
-| `mujoco_ros` | Core simulator wrapper, Studio-hosted server, rendering, plugin loading, ROS API |
+| `mujoco_nexus` | Transport-free core: Simulation Middleware Core, Studio host, robot description bundle, Control API handlers, web viewer listener (no ROS dependency; the only package that stages `libmujoco_studio.so`) |
+| `mujoco_ros` | ROS 1 / ROS 2 flavor built on `mujoco_nexus`: server node, ROS services and actions, pluginlib plugin loading, rendering and camera publishing, Python `mujoco_nexus.ros` bindings |
 | `mujoco_studio` | Owned MuJoCo Studio sources and `ConfigureStudio`, which builds `libmujoco_studio.so` at configure time (no ROS dependencies) |
-| `mujoco_sim` | Plain `mujoco_server` with ordered initial load (ROS-free / FastDDS path; still finds Studio via `mujoco_ros` until extract-studio-description-core) |
+| `mujoco_nexus_sim` | Plain `mujoco_server` with ordered initial load, built on `mujoco_nexus` only (ROS-free; opt in with `BUILD_MIDDLEWARE_FREE=ON`) |
 | `mujoco_ros_msgs` | Shared ROS 1 / ROS 2 messages, services, and actions |
 | `mujoco_ros_testing_utils` | Shared test fixtures and test assets |
 | `mujoco_ros_sensors` | MuJoCo native sensor publisher plugin |

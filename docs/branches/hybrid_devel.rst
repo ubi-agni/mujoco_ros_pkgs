@@ -41,9 +41,10 @@ Public headers are renamed to ``.hpp`` and include ROS-specific APIs through:
 Source files are split similarly:
 
 * Studio host package: ``mujoco_studio`` (``library/`` sources and ``ConfigureStudio``)
-* shared core: ``middleware/*`` (Simulation Control API, ``PluginHost``, ``RuntimeOptions``), ``studio/*`` (Studio server & adapter), ``rendering/*`` (``RenderCore``), ``offscreen_*``
+* shared core (package ``mujoco_nexus``): ``middleware/*`` (Simulation Control API, ``PluginHost``, ``RuntimeOptions``), ``studio/*`` (Studio server & adapter), ``rendering/*`` (``RenderCore``), ``offscreen_*``
 * test-only Studio ROS harness: ``test_support/*`` (``mujoco_ros_studio_test_support`` library; never linked in production)
-* plain server package: ``mujoco_sim`` (``mujoco_server`` entry point)
+* transport-free core package: ``mujoco_nexus`` (Middleware Core, Studio host, description bundle; sole stager of ``libmujoco_studio.so``)
+* plain server package: ``mujoco_nexus_sim`` (``mujoco_server`` entry point, ROS-free)
 * ROS 1 adapters under ``src/ros_one``
 * ROS 2 adapters under ``src/ros_two``
 
