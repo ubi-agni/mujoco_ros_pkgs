@@ -1,6 +1,6 @@
 # mujoco_nexus is the only package that installs libmujoco_studio.so and its assets, and the nexus libraries that link
 # Studio resolve the staged copy through their own RUNPATH, with LD_LIBRARY_PATH unset. Only the Studio dependency is
-# checked: libmujoco itself is still staged by mujoco_ros and found through the environment.
+# checked: libmujoco itself is staged by both mujoco_ros and mujoco_nexus (ConfigureStudio) and is not checked here.
 # Assumes isolated install prefixes; under --merge-install NEXUS_LIB_DIR and ROS_LIB_DIR are the same directory.
 # usage: cmake -DNEXUS_LIB_DIR=<mujoco_nexus lib dir> -DROS_LIB_DIR=<mujoco_ros lib dir> -P nexus_stages_studio_test.cmake
 foreach(_var NEXUS_LIB_DIR ROS_LIB_DIR)

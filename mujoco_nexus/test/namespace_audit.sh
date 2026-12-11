@@ -14,7 +14,7 @@ fi
 ROOT=$(cd "$ROOT" && pwd -P)
 
 PACKAGES="mujoco_nexus mujoco_ros mujoco_ros_sensors mujoco_ros_control mujoco_ros_laser mujoco_ros_mocap
-mujoco_ros_testing_utils mujoco_nexus_sim"
+mujoco_ros_testing_utils mujoco_nexus_sim mujoco_nexus_dds"
 # Patterns are assembled from fragments so this file does not match itself.
 OLD="mujoco""_ros"
 FAIL=0

@@ -37,7 +37,7 @@ module dds {
     Vec3 angular;
 };
 
-// Simulation time the server publishes on <ns>/clock, split like builtin_interfaces/Time.
+// Simulation time the server publishes on <ns>clock (<ns> ends in '/'), split like builtin_interfaces/Time.
 @appendable struct SimTime {
     int32 sec;
     uint32 nanosec;
