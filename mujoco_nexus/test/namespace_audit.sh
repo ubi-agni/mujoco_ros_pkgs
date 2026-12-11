@@ -30,14 +30,15 @@ for pkg in $PACKAGES; do
 done
 
 scan() {
+	# -R: free/DDS overlay workspaces symlink packages into src/; -r skips those trees.
 	# shellcheck disable=SC2086
-	grep -rnE "$1" $DIRS --exclude-dir=third_party --exclude-dir=build --exclude-dir=__pycache__ "${@:2}" || true
+	grep -RnE "$1" $DIRS --exclude-dir=third_party --exclude-dir=build --exclude-dir=__pycache__ "${@:2}" || true
 }
 CXX_INCLUDES=(--include='*.cpp' --include='*.hpp' --include='*.h' --include='*.cc' --include='*.hpp.in'
 	--include='*.h.in')
 
 # shellcheck disable=SC2086
-COUNT=$(find $DIRS -path '*/third_party' -prune -o -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \
+COUNT=$(find -L $DIRS -path '*/third_party' -prune -o -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \
 	-o -name '*.cc' \) -print | wc -l)
 if [ "$COUNT" -lt 100 ]; then
 	echo "FAIL: scanned only $COUNT C++ files under $ROOT; the package list or root is wrong"
