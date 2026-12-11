@@ -53,8 +53,9 @@ endif()
 
 if(PROJECT_NAME STREQUAL "mujoco_nexus")
   if(ROS_VERSION EQUAL "1")
+    # catkin_package already lists LIBRARIES. A separate install(EXPORT) that
+    # PUBLIC-links mujoco_nexus fails generate: nexus is not in that export set.
     install(TARGETS mujoco_ros_render_core
-      EXPORT mujoco_ros_render_coreTargets
       LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
       RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
       ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
@@ -72,34 +73,34 @@ if(PROJECT_NAME STREQUAL "mujoco_nexus")
       RUNTIME DESTINATION lib
       ARCHIVE DESTINATION lib
     )
-  endif()
 
-  include(CMakePackageConfigHelpers)
-  set(render_core_package_dir "lib/cmake/mujoco_ros_render_core")
-  configure_package_config_file(
-    ${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
-    INSTALL_DESTINATION ${render_core_package_dir}
-  )
-  write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
-  )
-  install(EXPORT mujoco_ros_render_coreTargets
-    FILE mujoco_ros_render_coreTargets.cmake
-    NAMESPACE mujoco_ros::
-    DESTINATION ${render_core_package_dir}
-  )
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
-    ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
-    DESTINATION ${render_core_package_dir}
-  )
-  if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA")
-    install(FILES ${CMAKE_CURRENT_LIST_DIR}/../cmake/FindOSMesa.cmake
+    include(CMakePackageConfigHelpers)
+    set(render_core_package_dir "lib/cmake/mujoco_ros_render_core")
+    configure_package_config_file(
+      ${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreConfig.cmake.in
+      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+      INSTALL_DESTINATION ${render_core_package_dir}
+    )
+    write_basic_package_version_file(
+      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+      VERSION ${PROJECT_VERSION}
+      COMPATIBILITY SameMajorVersion
+    )
+    install(EXPORT mujoco_ros_render_coreTargets
+      FILE mujoco_ros_render_coreTargets.cmake
+      NAMESPACE mujoco_ros::
       DESTINATION ${render_core_package_dir}
     )
+    install(FILES
+      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+      ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
+      DESTINATION ${render_core_package_dir}
+    )
+    if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA")
+      install(FILES ${CMAKE_CURRENT_LIST_DIR}/../cmake/FindOSMesa.cmake
+        DESTINATION ${render_core_package_dir}
+      )
+    endif()
   endif()
 endif()
