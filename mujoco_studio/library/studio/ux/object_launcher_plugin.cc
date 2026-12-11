@@ -85,6 +85,9 @@ public:
 
 	void OnModelLoaded(const mjModel *model)
 	{
+		// Process-global plugin: a new model must not inherit stale projectile names/body_ids.
+		objects_.clear();
+		counter_ = 0;
 		if (!model)
 			return;
 		// Geometric mean of two length estimates -- the mean geom size, and the
@@ -116,11 +119,17 @@ public:
 		// The host found no spec to attach (e.g. a hand-loaded .mjb); every mjs_* call below would dereference null.
 		if (!spec) {
 			objects_.clear(); // their bodies belong to a model that is gone
+			counter_ = 0;
 			if (active_) {
 				active_ = false;
 				mju_warning("ObjectLauncher: Launch ignored, this model has no mjSpec (loaded from a compiled model)");
 			}
 			return false;
+		}
+
+		// mj_recompile after mjs_delete drops survivor free-joint flight state; snapshot before any edit.
+		for (auto &object : objects_) {
+			SaveDynamics(object, model, data);
 		}
 
 		// Objects live on [creation_time, expiration]: drop them when the lifetime
@@ -171,6 +180,8 @@ public:
 		mjtNum dir[3];
 		mjv_cameraFrame(pos, dir, nullptr, nullptr, data, camera);
 		mjs_setName(body->element, object.name.c_str());
+		// Same name as body so free-joint state can be looked up after recompile.
+		mjs_setName(joint->element, object.name.c_str());
 
 		joint->type   = mjJNT_FREE;
 		body->mass    = mass_;
@@ -193,34 +204,42 @@ public:
 		return true;
 	}
 
-	void UpdateSpecPostCompile(const mjSpec *spec, const mjModel *model, mjData *data)
+	void UpdateSpecPostCompile(const mjSpec * /*spec*/, const mjModel *model, mjData *data)
 	{
-		if (objects_.empty()) {
-			return;
+		bool restored = false;
+		for (auto &object : objects_) {
+			const int body_id = mj_name2id(model, mjOBJ_BODY, object.name.c_str());
+			if (body_id < 0) {
+				continue;
+			}
+			int joint_id = mj_name2id(model, mjOBJ_JOINT, object.name.c_str());
+			if (joint_id < 0) {
+				joint_id = model->body_jntadr[body_id];
+			}
+			if (joint_id < 0 || model->jnt_type[joint_id] != mjJNT_FREE) {
+				continue;
+			}
+			const int qpos_addr = model->jnt_qposadr[joint_id];
+			const int qvel_addr = model->jnt_dofadr[joint_id];
+			if (qpos_addr < 0 || qvel_addr < 0) {
+				continue;
+			}
+			object.body_id = body_id;
+			if (object.has_dynamics) {
+				mju_copy(data->qpos + qpos_addr, object.qpos, 7);
+				mju_copy(data->qvel + qvel_addr, object.qvel, 6);
+				object.has_dynamics = false;
+				restored            = true;
+			} else if (!object.launched) {
+				data->qvel[qvel_addr + 0] = launch_vel_[0];
+				data->qvel[qvel_addr + 1] = launch_vel_[1];
+				data->qvel[qvel_addr + 2] = launch_vel_[2];
+			}
+			object.launched = true;
 		}
-
-		ObjectInfo &object = objects_.back();
-		if (object.launched) {
-			return;
+		if (restored) {
+			mj_forward(model, data);
 		}
-		object.launched = true;
-
-		const int body_id = mj_name2id(model, mjOBJ_BODY, object.name.c_str());
-		if (body_id < 0) {
-			return;
-		}
-		int joint_id = model->body_jntadr[body_id];
-		if (joint_id < 0 || model->jnt_type[joint_id] != mjJNT_FREE) {
-			return;
-		}
-		int qvel_addr = model->jnt_dofadr[joint_id];
-		if (qvel_addr < 0) {
-			return;
-		}
-		object.body_id            = body_id;
-		data->qvel[qvel_addr + 0] = launch_vel_[0];
-		data->qvel[qvel_addr + 1] = launch_vel_[1];
-		data->qvel[qvel_addr + 2] = launch_vel_[2];
 	}
 
 private:
@@ -241,7 +260,36 @@ private:
 		mjtNum creation_time = 0;
 		mjtNum expiration    = 0;
 		bool launched        = false;
+		bool has_dynamics    = false;
+		mjtNum qpos[7]       = {};
+		mjtNum qvel[6]       = {};
 	};
+
+	static void SaveDynamics(ObjectInfo &object, const mjModel *model, const mjData *data)
+	{
+		if (!object.launched || !model || !data) {
+			return;
+		}
+		int joint_id = mj_name2id(model, mjOBJ_JOINT, object.name.c_str());
+		if (joint_id < 0) {
+			const int body_id = mj_name2id(model, mjOBJ_BODY, object.name.c_str());
+			if (body_id < 0) {
+				return;
+			}
+			joint_id = model->body_jntadr[body_id];
+		}
+		if (joint_id < 0 || model->jnt_type[joint_id] != mjJNT_FREE) {
+			return;
+		}
+		const int qpos_addr = model->jnt_qposadr[joint_id];
+		const int qvel_addr = model->jnt_dofadr[joint_id];
+		if (qpos_addr < 0 || qvel_addr < 0) {
+			return;
+		}
+		mju_copy(object.qpos, data->qpos + qpos_addr, 7);
+		mju_copy(object.qvel, data->qvel + qvel_addr, 6);
+		object.has_dynamics = true;
+	}
 
 	std::mt19937 rng_;
 	int counter_          = 0;
@@ -296,9 +344,9 @@ mjPLUGIN_LIB_INIT(object_launcher)
 	mujoco::studio::RegisterPlugin(model_plugin);
 
 	mujoco::studio::SpecEditorPlugin spec_editor;
-	spec_editor.data        = &plugin;
-	spec_editor.name        = mujoco::studio::kObjectLauncherName;
-	spec_editor.wants_spec  = [](mujoco::studio::SpecEditorPlugin *self) {
+	spec_editor.data       = &plugin;
+	spec_editor.name       = mujoco::studio::kObjectLauncherName;
+	spec_editor.wants_spec = [](mujoco::studio::SpecEditorPlugin *self) {
 		return static_cast<mujoco::studio::ObjectLauncher *>(self->data)->WantsSpec();
 	};
 	spec_editor.pre_compile = [](mujoco::studio::SpecEditorPlugin *self, mjSpec *spec, const mjModel *model,

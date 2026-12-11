@@ -427,4 +427,91 @@ TEST_F(SpecEditorCompile, ObjectLauncherLaunchAddsProjectile)
 	});
 }
 
+static void PressObjectLauncherLaunch()
+{
+	bool armed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed);
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed);
+}
+
+static void CloseObjectLauncher()
+{
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
+}
+
+// A second Launch must not snap an already-flying projectile back to its Spec spawn (or swap free-joint qpos).
+TEST_F(SpecEditorCompile, ObjectLauncherSecondLaunchKeepsFirstProjectilePose)
+{
+	PressObjectLauncherLaunch();
+	Frames(2);
+	const int body0 = mj_name2id(model(), mjOBJ_BODY, "projectile0");
+	ASSERT_GE(body0, 0);
+	const int jnt0 = model()->body_jntadr[body0];
+	ASSERT_GE(jnt0, 0);
+	ASSERT_EQ(model()->jnt_type[jnt0], mjJNT_FREE);
+	const int qadr         = model()->jnt_qposadr[jnt0];
+	data()->qpos[qadr + 0] = 3.0;
+	data()->qpos[qadr + 1] = 4.0;
+	data()->qpos[qadr + 2] = 5.0;
+	mj_forward(model(), data());
+
+	PressObjectLauncherLaunch();
+	Frames(2);
+	ASSERT_GE(mj_name2id(model(), mjOBJ_BODY, "projectile1"), 0);
+	const int body0_after = mj_name2id(model(), mjOBJ_BODY, "projectile0");
+	ASSERT_EQ(body0_after, body0) << "projectile0 id should stay stable while only appending";
+	const int qadr_after = model()->jnt_qposadr[model()->body_jntadr[body0_after]];
+	EXPECT_NEAR(data()->qpos[qadr_after + 0], 3.0, 1e-6) << "first projectile x snapped after second Launch";
+	EXPECT_NEAR(data()->qpos[qadr_after + 1], 4.0, 1e-6) << "first projectile y snapped after second Launch";
+	EXPECT_NEAR(data()->qpos[qadr_after + 2], 5.0, 1e-6) << "first projectile z snapped after second Launch";
+	CloseObjectLauncher();
+}
+
+// Expiring an older projectile must keep a younger survivor's free-joint pose across RecompileModel.
+TEST_F(SpecEditorCompile, ObjectLauncherExpiryKeepsSurvivorPose)
+{
+	PressObjectLauncherLaunch();
+	Frames(2);
+	ASSERT_GE(mj_name2id(model(), mjOBJ_BODY, "projectile0"), 0);
+
+	data()->time = 1.5; // still inside projectile0's default 2s life
+	PressObjectLauncherLaunch();
+	Frames(2);
+	ASSERT_GE(mj_name2id(model(), mjOBJ_BODY, "projectile1"), 0);
+
+	const int body1         = mj_name2id(model(), mjOBJ_BODY, "projectile1");
+	const int qadr1         = model()->jnt_qposadr[model()->body_jntadr[body1]];
+	data()->qpos[qadr1 + 0] = 6.0;
+	data()->qpos[qadr1 + 1] = 7.0;
+	data()->qpos[qadr1 + 2] = 8.0;
+	data()->time            = 2.5; // projectile0 expired; projectile1 (created at 1.5, life 2) still live
+	mj_forward(model(), data());
+	Frames(3);
+
+	EXPECT_LT(mj_name2id(model(), mjOBJ_BODY, "projectile0"), 0) << "projectile0 should have expired";
+	const int body1_after = mj_name2id(model(), mjOBJ_BODY, "projectile1");
+	ASSERT_GE(body1_after, 0) << "projectile1 should survive";
+	const int qadr_after = model()->jnt_qposadr[model()->body_jntadr[body1_after]];
+	EXPECT_NEAR(data()->qpos[qadr_after + 0], 6.0, 1e-6) << "survivor x snapped on expiry recompile";
+	EXPECT_NEAR(data()->qpos[qadr_after + 1], 7.0, 1e-6) << "survivor y snapped on expiry recompile";
+	EXPECT_NEAR(data()->qpos[qadr_after + 2], 8.0, 1e-6) << "survivor z snapped on expiry recompile";
+}
+
 } // namespace
