@@ -53,7 +53,8 @@ starts with a `RequestHeader`: a 16-byte `requester_id`, random per client,
 and a `sequence_number` the client increments. The server copies the header
 into the reply and answers every request it receives. All clients share one
 reply topic, so a client reads it through a content filter on its own
-`requester_id` and matches the `sequence_number`.
+`requester_id`. The filter only saves bandwidth: the client must still check
+both the `requester_id` and the `sequence_number` of every reply it takes.
 
 Services: `set_pause`, `reset`, `shutdown`, `reload`, `reload_world`,
 `set_rt_factor`, `load_initial_joint_states`, `set_gravity`, `get_gravity`,

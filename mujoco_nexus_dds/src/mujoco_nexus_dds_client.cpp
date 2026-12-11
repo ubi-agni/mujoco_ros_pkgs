@@ -127,7 +127,7 @@ public:
 		if (request_topic_ == nullptr || reply_topic_ == nullptr || publisher_ == nullptr || subscriber_ == nullptr) {
 			throw std::runtime_error("cannot create the entities of " + service_topic);
 		}
-		// The reply topic carries every client's replies: the filter keeps this client's.
+		// The reply topic carries every client's replies: the filter asks the server to send only this client's.
 		std::string expression;
 		std::vector<std::string> parameters;
 		for (std::size_t i = 0; i < requester_id_.size(); ++i) {
@@ -199,8 +199,9 @@ public:
 			Reply reply;
 			fdds::SampleInfo info;
 			while (reader_->take_next_sample(&reply, &info) == fdds::RETCODE_OK) {
-				// The filter already matched the requester; an older reply of this client is dropped.
-				if (info.valid_data && reply.header().sequence_number() == sequence_) {
+				// The filter is only a bandwidth saving: a writer that ignores it still delivers other clients' replies.
+				if (info.valid_data && reply.header().requester_id() == requester_id_ &&
+				    reply.header().sequence_number() == sequence_) {
 					return reply;
 				}
 			}
