@@ -75,10 +75,12 @@ void StudioAdapter::RegisterWithStudio()
 	mujoco::studio::RegisterPlugin(model_plugin);
 
 	SpecEditorPlugin spec_editor;
-	spec_editor.name         = "mujoco_ros.spec_editor";
-	spec_editor.pre_compile  = &StudioAdapter::PreCompile;
-	spec_editor.post_compile = &StudioAdapter::PostCompile;
-	// The SpecEditor window's Compile shares both ends, so it rebinds exactly once per success.
+	spec_editor.name        = "mujoco_ros.spec_editor";
+	spec_editor.pre_compile = &StudioAdapter::PreCompile;
+	// RecompileModel (RequestRecompile / ObjectLauncher) already runs post_editor_compile inside BuildModel.
+	// Do not also set post_compile to PostCompile — that would AfterRecompile twice and bump generation by 2.
+	spec_editor.post_compile = nullptr;
+	// SpecEditor Compile and Attach/Detach swaps notify only through post_editor_compile.
 	spec_editor.pre_editor_compile  = &StudioAdapter::PreEditorCompile;
 	spec_editor.post_editor_compile = &StudioAdapter::PostCompile;
 	spec_editor.take_model_swap     = &StudioAdapter::TakeModelSwap;

@@ -44,9 +44,10 @@ class WebStatePublisher;
  * With a web publisher attached, post_model_loaded and the recompile hand it the model, and do_update, post_step and
  * post_reset hand it the live state (it copies and returns; it never waits on browsers).
  * The SpecEditorPlugin is the recompile hook, not a second editor: stock SpecEditor edits go through Studio's own
- * reload, which already ends in post_model_loaded. Only a recompile requested via RequestRecompile() runs
- * pre_compile -> MiddlewareCore::PrepareRecompile and post_compile -> new Model Generation, offscreen rebind and
- * MiddlewareCore::AfterRecompile.
+ * reload, which already ends in post_model_loaded. A recompile requested via RequestRecompile() (or ObjectLauncher)
+ * runs pre_compile -> PrepareSpec, then BuildModel(RecompileModel) which calls post_editor_compile -> new Model
+ * Generation, offscreen rebind and MiddlewareCore::AfterRecompile. post_compile stays unset so that path does not
+ * double-fire AfterRecompile.
  * Reload world uses the same preserve contract for a model composed outside Studio: the plugin's take_model_swap hook
  * polls StudioControlBackend::TakeWorldSwap and Studio installs the compiled model with the running dynamics, then
  * runs post_compile (new Model Generation, rebind). A swap that Studio refuses leaves the old model and generation;
