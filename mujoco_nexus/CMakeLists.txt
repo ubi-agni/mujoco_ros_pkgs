@@ -97,6 +97,8 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/
 # Extended Params public structs hold tinyxml2 documents and elements.
 target_link_libraries(${PROJECT_NAME} PUBLIC mujoco::mujoco tinyxml2::tinyxml2)
 target_compile_options(${PROJECT_NAME} PRIVATE ${MJR_NEXUS_WARNINGS})
+# Resolves the libmujoco.so this package stages next to it (see ConfigureStudio).
+set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "$ORIGIN")
 # Selects the package index that resolves package:// URIs.
 target_compile_definitions(${PROJECT_NAME} PRIVATE ROS_1=1 ROS_2=2 MJR_ROS_VERSION=${ROS_VERSION})
 if(ROS_VERSION EQUAL 1)

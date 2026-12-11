@@ -30,7 +30,7 @@ endif()
 
 file(WRITE "${_root}/fixture/CMakeLists.txt" "
 cmake_minimum_required(VERSION 3.16)
-project(mujoco_sim LANGUAGES NONE)
+project(mujoco_nexus_sim LANGUAGES NONE)
 add_library(mujoco::mujoco INTERFACE IMPORTED)
 find_package(mujoco_studio REQUIRED)
 include(ConfigureStudio)

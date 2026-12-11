@@ -32,7 +32,8 @@ if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
       studio_stamp_config
       studio_stage_owner
       studio_bindings_config
-      studio_package_layout)
+      studio_package_layout
+      nexus_sim_package)
     add_test(NAME ${_contract}_contract
       COMMAND ${CMAKE_COMMAND} -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/${_contract}_test.cmake

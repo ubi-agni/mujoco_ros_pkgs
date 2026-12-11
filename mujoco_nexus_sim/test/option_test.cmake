@@ -1,6 +1,6 @@
-# Configures mujoco_sim twice and checks that the plain mujoco_server target exists only with
+# Configures mujoco_nexus_sim twice and checks that the plain mujoco_server target exists only with
 # BUILD_MIDDLEWARE_FREE=ON, and that the option defaults to OFF.
-# usage: cmake -DSOURCE_DIR=<mujoco_sim> -DWORK_DIR=<scratch> -DCMAKE_PREFIX_PATH=<paths> -P option_test.cmake
+# usage: cmake -DSOURCE_DIR=<mujoco_nexus_sim> -DWORK_DIR=<scratch> -DCMAKE_PREFIX_PATH=<paths> -P option_test.cmake
 
 function(configure_and_list_targets name option out_targets out_cache)
   set(build "${WORK_DIR}/${name}")

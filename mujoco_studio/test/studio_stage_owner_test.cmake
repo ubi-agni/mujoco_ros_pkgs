@@ -44,6 +44,6 @@ endfunction()
 
 run_case(owner_default mujoco_nexus ON)
 run_case(ros_default mujoco_ros OFF)
-run_case(consumer_default mujoco_sim OFF)
+run_case(consumer_default mujoco_nexus_sim OFF)
 run_case(owner_off mujoco_nexus OFF -DMJR_STAGE_STUDIO_LIBRARY=OFF)
-run_case(consumer_on mujoco_sim ON -DMJR_STAGE_STUDIO_LIBRARY=ON)
+run_case(consumer_on mujoco_nexus_sim ON -DMJR_STAGE_STUDIO_LIBRARY=ON)

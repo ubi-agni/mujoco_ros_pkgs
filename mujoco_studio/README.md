@@ -13,7 +13,7 @@ and links it against the MuJoCo release in `MUJOCO_DIR` (imported
 
 The package itself compiles nothing and depends on no ROS client library. Its
 colcon build installs the tree and the `ConfigureStudio` CMake module that
-consumers (`mujoco_ros`, `mujoco_sim`) use to build, verify, and link the
+consumers (`mujoco_ros`, `mujoco_nexus_sim`) use to build, verify, and link the
 library. Not to be confused with `mujoco_ros_studio`, the
 `mujoco_ros` library that hosts the ROS server on Studio.
 
@@ -192,7 +192,7 @@ needs another tree sets `-DMJR_STUDIO_SOURCE_DIR=<dir>`.
 `mujoco_nexus` builds the Studio host library `mujoco_nexus_studio` and is the
 only package that stages `libmujoco_studio.so` into its install space
 (`MJR_STAGE_STUDIO_LIBRARY`). `mujoco_ros` adds the ROS flavor
-`mujoco_ros_studio` on top of it. The `mujoco_sim` package builds the plain
+`mujoco_ros_studio` on top of it. The `mujoco_nexus_sim` package builds the plain
 `mujoco_server` against it when configured with `-DBUILD_MIDDLEWARE_FREE=ON`.
 Build the packages that include `ConfigureStudio` one after another, not in
 parallel, so two configures never rebuild the same `MUJOCO_DIR` at once.
@@ -200,10 +200,10 @@ parallel, so two configures never rebuild the same `MUJOCO_DIR` at once.
 ## ROS-free use
 
 In a ROS workspace only `mujoco_nexus` stages `libmujoco_studio.so`. The plain
-`mujoco_server` (`mujoco_sim` with `-DBUILD_MIDDLEWARE_FREE=ON`) belongs in a
+`mujoco_server` (`mujoco_nexus_sim` with `-DBUILD_MIDDLEWARE_FREE=ON`) belongs in a
 separate workspace; do not enable it in the same overlay as a ROS
-`mujoco_ros` build. It links `mujoco_nexus` but still depends on package
-`mujoco_ros`, so a pure ROS-free install root is not available yet.
+`mujoco_ros` build. `mujoco_nexus_sim` depends only on `mujoco_nexus` and
+`mujoco_studio`, so a ROS-free overlay needs just those three packages.
 
 ## Using the port
 

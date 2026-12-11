@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>mujoco_sim</name>
+  <name>mujoco_nexus_sim</name>
   <version>2.2.0</version>
   <description>Middleware-free MuJoCo Studio simulation server (opt-in via BUILD_MIDDLEWARE_FREE).</description>
 
@@ -15,7 +15,6 @@
   <buildtool_depend condition="$ROS_VERSION == 1">catkin</buildtool_depend>
   <buildtool_depend condition="$ROS_VERSION == 2">ament_cmake</buildtool_depend>
 
-  <depend>mujoco_ros</depend>
   <depend>mujoco_nexus</depend>
   <depend>mujoco_studio</depend>
 

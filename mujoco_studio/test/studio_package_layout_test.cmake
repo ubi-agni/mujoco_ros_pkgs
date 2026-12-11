@@ -34,7 +34,7 @@ foreach(_ros_dep roscpp rclcpp rospy rclpy _msgs)
   endif()
 endforeach()
 
-foreach(_consumer mujoco_ros mujoco_sim)
+foreach(_consumer mujoco_ros mujoco_nexus_sim)
   file(READ "${_repo}/${_consumer}/package.xml" _manifest)
   if(NOT _manifest MATCHES "<depend>mujoco_studio</depend>")
     message(FATAL_ERROR "${_consumer}/package.xml must depend on mujoco_studio")

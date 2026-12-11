@@ -121,9 +121,12 @@ if(MJR_STAGE_STUDIO_LIBRARY)
   # Lands next to the stager's libraries, which resolve it through RUNPATH $ORIGIN; Studio resolves its assets
   # relative to libmujoco_studio.so. install(CODE) because ament symlink-install rewrites install(FILES) to the
   # package's original install prefix and ignores `cmake --install --prefix`.
+  # The MuJoCo runtime it links goes next to it, so an install of the stager alone loads without LD_LIBRARY_PATH.
   install(CODE
     "
     file(COPY \"${MUJOCO_STUDIO_LIBRARY}\" \"${MUJOCO_DIR}/lib/assets\"
+         DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib\")
+    file(COPY \"${MUJOCO_DIR}/lib/libmujoco.so.${MJR_MUJOCO_PIN}\"
          DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib\")
     "
   )
