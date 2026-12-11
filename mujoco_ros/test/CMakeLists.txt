@@ -209,8 +209,8 @@ if(TARGET render_core_test)
 endif()
 
 set(MJR_PRODUCTION_BINARIES $<TARGET_FILE:${PROJECT_NAME}> $<TARGET_FILE:mujoco_ros_studio> $<TARGET_FILE:mujoco_server>)
-if(TARGET pymujoco_ros)
-  list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:pymujoco_ros>)
+if(TARGET _mujoco_nexus_ros)
+  list(APPEND MJR_PRODUCTION_BINARIES $<TARGET_FILE:_mujoco_nexus_ros>)
 endif()
 add_test(NAME production_has_no_mujoco_env_owner
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/studio/production_owner_audit.sh
@@ -867,13 +867,13 @@ if(BUILD_PYTHON_BINDINGS)
         TARGET ${PY_TEST}_test
         ARGS
           "test_script:=${CMAKE_CURRENT_SOURCE_DIR}/python/${PY_TEST}_test.py"
-          "python_module_path:=$<TARGET_FILE_DIR:pymujoco_ros>"
+          "python_module_path:=$<TARGET_FILE_DIR:_mujoco_nexus_ros>"
           "python_package_path:=${PROJECT_SOURCE_DIR}/python/src"
           "studio_home:=${MJR_STUDIO_TEST_HOME}"
         TIMEOUT 120
       )
       if(TARGET ${PY_TEST}_test)
-        add_dependencies(${PY_TEST}_test pymujoco_ros mujoco_testplugin)
+        add_dependencies(${PY_TEST}_test _mujoco_nexus_ros mujoco_testplugin)
       endif()
     endforeach()
   endif()

@@ -1,10 +1,10 @@
-"""MuJoCo Studio's window is the viewer of a :class:`mujoco_ros.MujocoEnv`.
+"""MuJoCo Studio's window is the viewer of a :class:`mujoco_nexus.ros.MujocoEnv`.
 
 Construct the MujocoEnv with ``headless=False`` to see it; the GLFW viewer of earlier releases is gone.
 """
 
 _NO_VIEWER = (
-    "mujoco_ros.viewer.{} is not available: MuJoCo Studio owns the simulation and its window is the viewer. "
+    "mujoco_nexus.ros.viewer.{} is not available: MuJoCo Studio owns the simulation and its window is the viewer. "
     "Construct the MujocoEnv with headless=False instead."
 )
 

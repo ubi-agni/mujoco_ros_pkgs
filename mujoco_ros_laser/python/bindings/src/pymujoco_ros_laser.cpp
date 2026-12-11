@@ -66,7 +66,7 @@ std::shared_ptr<LaserPluginHandle> Bind(const py::object &plugin)
 
 PYBIND11_MODULE(pymujoco_ros_laser, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 	py::module_::import("pymujoco_ros_sensors");
 
 	py::class_<mujoco_nexus::ros::sensors::laser::LaserConfig, mujoco_nexus::ros::sensors::SensorConfig>(module,

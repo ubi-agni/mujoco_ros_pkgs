@@ -11,9 +11,9 @@ import sys
 import tempfile
 import time
 
-from pymujoco_ros import _StudioHost
-from pymujoco_ros import __mujoco_version__
-from pymujoco_ros import __ros_version__
+from _mujoco_nexus_ros import _StudioHost
+from _mujoco_nexus_ros import __mujoco_version__
+from _mujoco_nexus_ros import __ros_version__
 
 from .ros_context import RosCore
 from .ros_context import ensure_ros_initialized
@@ -23,12 +23,12 @@ import mujoco
 
 if mujoco.__version__ != __mujoco_version__:
     raise Exception(
-        f"mujoco_ros ({__mujoco_version__}) and mujoco (python module: {mujoco.__version__}) version mismatch!"
+        f"mujoco_nexus ({__mujoco_version__}) and mujoco (python module: {mujoco.__version__}) version mismatch!"
     )
 
 
 def _is_ros1():
-    # Compile-time ROS version of the pymujoco_ros binding is the source of truth.
+    # Compile-time ROS version of the _mujoco_nexus_ros binding is the source of truth.
     return __ros_version__ == 1
 
 
@@ -77,7 +77,7 @@ def _apply_ros1_log_levels(log_levels):
     # roscpp has no --log-level CLI equivalent, so loggers are reconfigured after roscpp is initialized.
     if not log_levels:
         return
-    from pymujoco_ros import set_ros1_logger_level
+    from _mujoco_nexus_ros import set_ros1_logger_level
 
     for name, level in log_levels.items():
         set_ros1_logger_level(name, level)

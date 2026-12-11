@@ -35,7 +35,7 @@
 
 /* Authors: David P. Leins*/
 
-#include "pymujoco_ros.hpp"
+#include "bindings.hpp"
 
 #include <mujoco_nexus/plugin_adapter.hpp>
 #include <mujoco_nexus/runtime_options.hpp>

@@ -10,8 +10,8 @@ import unittest
 from ament_index_python.packages import get_package_share_directory
 
 import mujoco_ros_sensors  # noqa: F401  (registers the plugin binding)
-from mujoco_ros import MujocoEnv
-from mujoco_ros.plugins import bind_plugin
+from mujoco_nexus.ros import MujocoEnv
+from mujoco_nexus.ros.plugins import bind_plugin
 
 PLUGIN = {"name": "mujoco_ros_sensors", "type": "mujoco_ros_sensors/MujocoRosSensorsPlugin"}
 MODEL = Path(get_package_share_directory("mujoco_ros_sensors")) / "test" / "sensors_world.xml"

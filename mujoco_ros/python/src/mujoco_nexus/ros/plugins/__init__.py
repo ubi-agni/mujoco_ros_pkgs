@@ -5,7 +5,7 @@ import re
 import sys
 import types
 
-_ENTRY_POINT_GROUP = "mujoco_ros.plugins"
+_ENTRY_POINT_GROUP = "mujoco_nexus.ros.plugins"
 _REGISTRY = {}
 
 

@@ -72,7 +72,7 @@ std::shared_ptr<ControlPluginHandle> Bind(const py::object &plugin)
 
 PYBIND11_MODULE(pymujoco_ros_control, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 
 	py::class_<ControlPluginHandle, std::shared_ptr<ControlPluginHandle>> cls(module, "MujocoRosControlPlugin");
 

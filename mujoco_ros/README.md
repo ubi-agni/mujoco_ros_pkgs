@@ -40,7 +40,7 @@ automatically.
 
 The Python bindings run a Studio-hosted Simulation Server in-process. Studio
 owns the model, the physics loop, and the window. The Python `MujocoEnv` class
-(and `pymujoco_ros`) attaches to that host; it does not own a model or a physics
+(and its `_mujoco_nexus_ros` extension, imported as `mujoco_nexus.ros`) attaches to that host; it does not own a model or a physics
 loop. `env.model` / `env.data` are live write-gated views (reads copy under a
 short physics hold; stores need `lock()` or `batch_edit()`). `reset()`,
 `reload()`, and `reload_world()` go through the Control API. Owner-only

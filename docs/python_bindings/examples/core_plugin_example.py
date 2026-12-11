@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
 
 
 def package_share(package_name):

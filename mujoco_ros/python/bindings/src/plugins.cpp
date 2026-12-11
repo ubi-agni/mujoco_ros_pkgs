@@ -34,7 +34,7 @@
 
 /* Authors: David P. Leins*/
 
-#include "pymujoco_ros.hpp"
+#include "bindings.hpp"
 
 #include <mujoco_nexus/ros/ros_version.hpp>
 

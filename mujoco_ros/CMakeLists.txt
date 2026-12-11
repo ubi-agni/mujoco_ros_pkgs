@@ -430,7 +430,7 @@ else()
     DESTINATION share/${PROJECT_NAME}
   )
 
-  ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR python/src/${PROJECT_NAME})
+  ament_python_install_package(mujoco_nexus PACKAGE_DIR python/src/mujoco_nexus)
 
   install(PROGRAMS
     test/python/python_bindings_test.py

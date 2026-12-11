@@ -34,7 +34,7 @@
 
 /* Authors: David P. Leins*/
 
-#include "pymujoco_ros.hpp"
+#include "bindings.hpp"
 
 #include <mujoco/mujoco.h>
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
@@ -42,7 +42,7 @@
 
 namespace mujoco_nexus::ros::python {
 
-PYBIND11_MODULE(pymujoco_ros, module)
+PYBIND11_MODULE(_mujoco_nexus_ros, module)
 {
 	module.attr("__mujoco_version__") = mj_versionString();
 	module.attr("__ros_version__")    = MJR_ROS_VERSION; // 1 or 2

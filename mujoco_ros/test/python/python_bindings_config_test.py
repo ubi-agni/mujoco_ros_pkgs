@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
 
 
 def get_package_share_directory(package_name):

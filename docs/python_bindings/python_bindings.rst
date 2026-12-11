@@ -1,7 +1,7 @@
 Python Bindings
 ===============
 
-The ``mujoco_ros`` Python bindings run a Simulation Server inside the Python process. MuJoCo Studio owns the
+The ``mujoco_nexus`` Python bindings (built by package ``mujoco_ros``; ROS flavor in ``mujoco_nexus.ros``) run a Simulation Server inside the Python process. MuJoCo Studio owns the
 model, the physics loop and the window; the Middleware Core adds the ROS interface, plugins and Runtime Options.
 ``MujocoEnv`` attaches to both. It never owns a model or a physics loop of its own.
 The bindings build in both ROS 1 and ROS 2 workspaces with ``BUILD_PYTHON_BINDINGS=ON``; the Studio host they run on is part of every ``mujoco_ros`` build.
@@ -13,7 +13,7 @@ Basic Use
 
    from pathlib import Path
 
-   from mujoco_ros import MujocoEnv
+   from mujoco_nexus.ros import MujocoEnv
 
    model_path = Path("/absolute/path/to/model.xml")
 
@@ -49,7 +49,7 @@ Loading A URDF/SRDF Description Bundle
 
    from pathlib import Path
 
-   from mujoco_ros import MujocoEnv
+   from mujoco_nexus.ros import MujocoEnv
 
    with MujocoEnv.from_description(
        urdf_path=Path("/absolute/path/to/robot.urdf"),
@@ -59,14 +59,14 @@ Loading A URDF/SRDF Description Bundle
        print(env.sim_info.model_path)
 
 The SRDF path may be an empty string when no SRDF is needed. The base is fixed, as with
-``pymujoco_ros.load_model_from_description``. ``generate_actuators`` and ``attach_prefix`` map to the
+``mujoco_nexus.ros.load_model_from_description``. ``generate_actuators`` and ``attach_prefix`` map to the
 ``description.*`` converter options.
 
 ``MujocoEnv.from_description_topic(urdf_topic, srdf_topic="", srdf_path="", timeout=5.0, ...)`` reads the URDF
 (and optionally the SRDF) from latched ``std_msgs/String`` topics, then starts like ``from_description``. A
 ``srdf_path`` wins over ``srdf_topic``. Missing publishers raise ``RuntimeError("Timed out ...")``.
 
-``pymujoco_ros.load_model_from_description(urdf_path, srdf_path)`` compiles a bundle into a pip
+``mujoco_nexus.ros.load_model_from_description(urdf_path, srdf_path)`` compiles a bundle into a pip
 ``mujoco.MjModel``/``MjData`` pair without starting a simulation.
 
 Model With Plugin Example
@@ -167,19 +167,19 @@ Each plugin exposes its name, type, load/reset timing, and callback timing EMAs.
 Plugin handles reacquire the host on every property or method access. A handle kept after ``shutdown()`` raises
 ``RuntimeError("plugin handle belongs to a destroyed Middleware Core")`` rather than returning stale backend state.
 
-Downstream packages can provide plugin-specific wrappers by registering with ``mujoco_ros.plugins`` when imported, or through entry points in the ``mujoco_ros.plugins`` group.
+Downstream packages can provide plugin-specific wrappers by registering with ``mujoco_nexus.ros.plugins`` when imported, or through entry points in the ``mujoco_nexus.ros.plugins`` group.
 Entry point names may match the plugin type suffix, the sanitized full plugin type, or the plugin instance name.
 The loaded object can be a callable wrapper class, or expose ``bind(plugin)`` / ``from_mujoco_plugin(plugin)``.
 
 .. code-block:: python
 
    entry_points={
-       "mujoco_ros.plugins": [
+       "mujoco_nexus.ros.plugins": [
            "MyPlugin = my_package.my_plugin:MyPlugin",
        ],
    }
 
-The same entry points are importable as dynamic submodules, for example ``import mujoco_ros.plugins.MyPlugin``.
+The same entry points are importable as dynamic submodules, for example ``import mujoco_nexus.ros.plugins.MyPlugin``.
 
 Plugin wrappers run their backend access on the Studio physics thread. Values they return are converted to Python
 objects after that access ends.
@@ -188,7 +188,7 @@ Viewer
 ------
 
 ``MujocoEnv(..., headless=False)`` shows Studio's window, which is the viewer. There is no separate Python viewer:
-``mujoco_ros.viewer.launch()`` and ``launch_passive()`` raise ``NotImplementedError``.
+``mujoco_nexus.ros.viewer.launch()`` and ``launch_passive()`` raise ``NotImplementedError``.
 
 Live Model And Data
 -------------------

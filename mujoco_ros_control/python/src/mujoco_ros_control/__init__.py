@@ -1,7 +1,7 @@
 from pymujoco_ros_control import MujocoRosControlPlugin
 from pymujoco_ros_control import bind
 
-from mujoco_ros.plugins import register_plugin_binding
+from mujoco_nexus.ros.plugins import register_plugin_binding
 
 register_plugin_binding("mujoco_ros_control/MujocoRosControlPlugin", bind)
 register_plugin_binding("MujocoRosControlPlugin", bind)

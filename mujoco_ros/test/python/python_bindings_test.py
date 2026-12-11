@@ -8,12 +8,11 @@ import threading
 import time
 import unittest
 
-import pymujoco_ros
 import yaml
 
-from mujoco_ros import MujocoEnv
-from mujoco_ros import RosCore
-from mujoco_ros import viewer
+from mujoco_nexus.ros import MujocoEnv
+from mujoco_nexus.ros import RosCore
+from mujoco_nexus.ros import viewer
 
 
 def get_package_share_directory(package_name):
@@ -116,8 +115,22 @@ class PythonBindingsTest(unittest.TestCase):
         for a, e in zip(actual, expected):
             self.assertAlmostEqual(a, e)
 
-    def test_native_module_exposes_version(self):
-        self.assertTrue(pymujoco_ros.__mujoco_version__)
+    def test_import_mujoco_nexus(self):
+        import mujoco_nexus
+        import mujoco_nexus.ros
+
+        self.assertEqual("mujoco_nexus.ros.mujoco_env", mujoco_nexus.ros.MujocoEnv.__module__)
+        self.assertTrue(mujoco_nexus.ros.__mujoco_version__)
+        for name in ("MujocoEnv", "RosCore", "viewer", "load_model_from_description"):
+            self.assertTrue(hasattr(mujoco_nexus.ros, name), name)
+
+    def test_old_pymujoco_ros_import_absent(self):
+        import importlib.util
+
+        self.assertIsNone(importlib.util.find_spec("pymujoco_ros"))
+        # ROS 1 dynamic_reconfigure still generates a mujoco_ros.cfg package; only the bindings must be gone.
+        with self.assertRaises(ImportError):
+            from mujoco_ros import MujocoEnv as _  # noqa: F401
 
     def test_existing_ros_context_is_accepted(self):
         with RosCore(managed=False) as core:

@@ -200,7 +200,7 @@ std::shared_ptr<SensorsPluginHandle> Bind(const py::object &plugin)
 
 PYBIND11_MODULE(pymujoco_ros_sensors, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 
 	py::class_<SensorMap, std::shared_ptr<SensorMap>>(module, "_SensorMap")
 	    .def("__getitem__",

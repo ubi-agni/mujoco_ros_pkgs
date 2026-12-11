@@ -37,7 +37,7 @@
 // The Python MujocoEnv attaches to a Studio-owned Simulation Server that runs on a worker thread of the
 // interpreter: Studio owns model, data and stepping, Python drives the lent Middleware Core.
 
-#include "pymujoco_ros.hpp"
+#include "bindings.hpp"
 #include "live_views.hpp"
 
 #include <mujoco_nexus/description_converter.hpp>
@@ -169,7 +169,7 @@ std::vector<std::string> GetPythonArgv()
 		args.clear();
 	}
 	if (args.empty()) {
-		args.emplace_back("pymujoco_ros");
+		args.emplace_back("_mujoco_nexus_ros");
 	}
 	return args;
 }

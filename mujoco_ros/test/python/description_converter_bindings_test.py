@@ -6,9 +6,8 @@ import tempfile
 import time
 import unittest
 
-import pymujoco_ros
-
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
+from mujoco_nexus.ros import load_model_from_description
 
 # Test resources (two_link_robot.urdf/.srdf) live alongside this test's
 # source tree, not under the installed package share directory -- mirrors
@@ -53,7 +52,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         urdf_path = self._resource("two_link_robot.urdf")
         srdf_path = self._resource("two_link_robot.srdf")
 
-        model, data = pymujoco_ros.load_model_from_description(urdf_path, srdf_path)
+        model, data = load_model_from_description(urdf_path, srdf_path)
 
         self.assertIsInstance(model, mujoco.MjModel)
         self.assertIsInstance(data, mujoco.MjData)
@@ -67,7 +66,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         require_python_mujoco()
         import mujoco
 
-        model, data = pymujoco_ros.load_model_from_description(
+        model, data = load_model_from_description(
             self._resource("ros2_control_robot.urdf"),
             "",
             generate_actuators=True,
@@ -83,7 +82,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         require_python_mujoco()
         import mujoco
 
-        model, data = pymujoco_ros.load_model_from_description(
+        model, data = load_model_from_description(
             self._resource("two_link_robot.urdf"),
             self._resource("two_link_robot.srdf"),
             attach_prefix="py_",
@@ -105,7 +104,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         sys.meta_path.insert(0, import_hook)
         try:
             with self.assertRaisesRegex(ImportError, "forced mujoco import failure"):
-                pymujoco_ros.load_model_from_description(
+                load_model_from_description(
                     self._resource("two_link_robot.urdf"),
                     self._resource("two_link_robot.srdf"),
                 )
@@ -126,7 +125,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         srdf_path = self._resource("two_link_robot.srdf")
 
         with self.assertRaises(RuntimeError):
-            pymujoco_ros.load_model_from_description(urdf_path, srdf_path)
+            load_model_from_description(urdf_path, srdf_path)
 
     def test_mujoco_env_from_description_loads_a_valid_model(self):
         require_python_mujoco()

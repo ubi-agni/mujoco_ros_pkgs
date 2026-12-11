@@ -5,8 +5,8 @@ import importlib
 import sys
 import unittest
 
-import mujoco_ros.plugins as plugin_bindings
-from mujoco_ros import MujocoEnv
+import mujoco_nexus.ros.plugins as plugin_bindings
+from mujoco_nexus.ros import MujocoEnv
 
 
 def get_package_share_directory(package_name):
@@ -84,12 +84,12 @@ class PythonBindingsPluginTest(unittest.TestCase):
             self.assertIsInstance(bound_plugin, BoundPlugin)
             self.assertEqual("mujoco_ros/TestPlugin", bound_plugin.plugin.type)
 
-            sys.modules.pop("mujoco_ros.plugins.TestPlugin", None)
-            imported = importlib.import_module("mujoco_ros.plugins.TestPlugin")
+            sys.modules.pop("mujoco_nexus.ros.plugins.TestPlugin", None)
+            imported = importlib.import_module("mujoco_nexus.ros.plugins.TestPlugin")
             self.assertIs(imported.TestPlugin, BoundPlugin)
         finally:
             plugin_bindings._entry_points = original_entry_points
-            sys.modules.pop("mujoco_ros.plugins.TestPlugin", None)
+            sys.modules.pop("mujoco_nexus.ros.plugins.TestPlugin", None)
 
     def test_plugin_registry_binding_contract(self):
         class GenericPlugin:
@@ -107,12 +107,12 @@ class PythonBindingsPluginTest(unittest.TestCase):
             self.assertIsInstance(bound_plugin, BoundPlugin)
             self.assertEqual("mujoco_ros/RegisteredPlugin", bound_plugin.plugin.type)
 
-            sys.modules.pop("mujoco_ros.plugins.RegisteredPlugin", None)
-            imported = importlib.import_module("mujoco_ros.plugins.RegisteredPlugin")
+            sys.modules.pop("mujoco_nexus.ros.plugins.RegisteredPlugin", None)
+            imported = importlib.import_module("mujoco_nexus.ros.plugins.RegisteredPlugin")
             self.assertIs(imported.RegisteredPlugin, BoundPlugin)
         finally:
             plugin_bindings.unregister_plugin_binding("RegisteredPlugin")
-            sys.modules.pop("mujoco_ros.plugins.RegisteredPlugin", None)
+            sys.modules.pop("mujoco_nexus.ros.plugins.RegisteredPlugin", None)
 
     def test_plugin_stats_are_exposed(self):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"

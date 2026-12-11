@@ -1,6 +1,6 @@
 # Python Bindings
 
-The `mujoco_ros` Python bindings run a Studio-hosted Simulation Server inside
+The `mujoco_nexus` Python bindings (ROS flavor in `mujoco_nexus.ros`) run a Studio-hosted Simulation Server inside
 the Python process. MuJoCo Studio owns the model, the physics loop and the
 window; the Middleware Core adds ROS, plugins and Runtime Options. `MujocoEnv`
 attaches to both and owns neither a model nor a physics loop. The full
@@ -23,7 +23,7 @@ stores its settings in `$HOME/.mujoco.ini`.
 ```python
 from pathlib import Path
 
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
 
 with MujocoEnv(model_path=Path("/path/to/model.xml")) as env:
     env.step(100)
@@ -43,7 +43,7 @@ script intentionally wants wall-clock ROS time.
 ## URDF/SRDF Descriptions
 
 ```python
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
 
 with MujocoEnv.from_description(
     urdf_path="/absolute/path/to/robot.urdf",
@@ -64,7 +64,7 @@ Standalone scripts can start `roscore` themselves or use the explicit managed
 context:
 
 ```python
-from mujoco_ros import MujocoEnv, RosCore
+from mujoco_nexus.ros import MujocoEnv, RosCore
 
 with RosCore(managed=True):
     with MujocoEnv(model_path="/path/to/model.xml") as env:
@@ -104,7 +104,7 @@ parameters.
 
 Showing Studio's window with `headless=False` replaces the former Python
 viewer. The owner-only surfaces (`load_*`, `attach_viewer()`,
-`mujoco_ros.viewer.launch*()`) raise `NotImplementedError`. `env.model` and
+`mujoco_nexus.ros.viewer.launch*()`) raise `NotImplementedError`. `env.model` and
 `env.data` are live views of Studio's model and data: each access
 reads the current Model Generation, so the same view objects survive recompiles
 and attaches. Each read takes the physics hold and returns a detached, read-only
@@ -143,8 +143,8 @@ timing, and callback timing EMAs. A handle kept after `shutdown()` raises
 `RuntimeError` instead of returning stale state.
 
 Downstream packages can provide richer Python plugin wrappers by calling
-`mujoco_ros.plugins.register_plugin_binding()` when imported, or through Python
-entry points in the `mujoco_ros.plugins` group. Entry point names may match the
+`mujoco_nexus.ros.plugins.register_plugin_binding()` when imported, or through Python
+entry points in the `mujoco_nexus.ros.plugins` group. Entry point names may match the
 plugin type suffix, the full plugin type with non-identifier characters
 sanitized, or the plugin instance name. Loaded objects can be a callable wrapper
 class, or expose `bind(plugin)` / `from_mujoco_plugin(plugin)`.
@@ -152,7 +152,7 @@ class, or expose `bind(plugin)` / `from_mujoco_plugin(plugin)`.
 ```python
 # setup.py / setup.cfg equivalent
 entry_points={
-    "mujoco_ros.plugins": [
+    "mujoco_nexus.ros.plugins": [
         "MyPlugin = my_package.my_plugin:MyPlugin",
     ],
 }

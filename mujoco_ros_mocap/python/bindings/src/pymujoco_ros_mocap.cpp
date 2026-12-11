@@ -75,7 +75,7 @@ void SetLastMocapState(MocapPluginHandle &handle, const mujoco_nexus::ros::mocap
 
 PYBIND11_MODULE(pymujoco_ros_mocap, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 
 	py::class_<MocapPluginHandle, std::shared_ptr<MocapPluginHandle>>(module, "MocapPlugin")
 	    .def("get_current_mocaps_as_msg",
