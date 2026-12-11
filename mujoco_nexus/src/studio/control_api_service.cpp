@@ -157,6 +157,26 @@ ServiceOutcome HandleShutdown(middleware::MiddlewareCore &core)
 	});
 }
 
+ServiceOutcome HandleReset(middleware::MiddlewareCore &core, const std::string &admin_hash)
+{
+	return Guarded([&] {
+		if (!Authorized(core, admin_hash)) {
+			return UnauthorizedOutcome("reset");
+		}
+		return core.RequestReset() ? Applied() : Refused("The reset request was refused by the host; see the host log");
+	});
+}
+
+ServiceOutcome HandleShutdown(middleware::MiddlewareCore &core, const std::string &admin_hash)
+{
+	return Guarded([&] {
+		if (!Authorized(core, admin_hash)) {
+			return UnauthorizedOutcome("shutdown");
+		}
+		return core.RequestShutdown(admin_hash) ? Applied() : Refused("The shutdown request was refused by the host");
+	});
+}
+
 ServiceOutcome HandleReload(middleware::MiddlewareCore &core, const std::string &model, const std::string &admin_hash)
 {
 	return Guarded([&] {

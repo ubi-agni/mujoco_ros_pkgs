@@ -119,6 +119,35 @@ TEST(RosApiService, ShutdownIsRefusedInEvalMode)
 	EXPECT_EQ(backend.shutdown_calls, 0);
 }
 
+TEST(RosApiService, HashedResetAndShutdownPassTheEvalGateOnlyWithTheRightHash)
+{
+	FakeControlBackend backend;
+	backend.eval_mode = true;
+	MiddlewareCore core(backend);
+
+	EXPECT_FALSE(HandleReset(core, "wrong").success);
+	EXPECT_FALSE(HandleReset(core, "").success);
+	EXPECT_FALSE(HandleShutdown(core, "wrong").success);
+	EXPECT_EQ(backend.reset_requests, 0);
+	EXPECT_EQ(backend.shutdown_calls, 0);
+
+	EXPECT_TRUE(HandleReset(core, backend.admin_hash).success);
+	EXPECT_TRUE(HandleShutdown(core, backend.admin_hash).success);
+	EXPECT_EQ(backend.reset_requests, 1);
+	EXPECT_EQ(backend.shutdown_calls, 1);
+}
+
+TEST(RosApiService, HashedResetAcceptsAnEmptyHashOutsideEvalMode)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+
+	const auto result = HandleReset(core, "");
+
+	EXPECT_TRUE(result.success) << result.message;
+	EXPECT_EQ(backend.reset_requests, 1);
+}
+
 // --- reload ---
 
 TEST(RosApiService, ReloadEmptyCallsRequestReload)

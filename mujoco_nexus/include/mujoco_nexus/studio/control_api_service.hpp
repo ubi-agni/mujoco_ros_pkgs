@@ -40,6 +40,10 @@ ServiceOutcome HandleSetPause(middleware::MiddlewareCore &core, bool paused, con
 /// refuses them.
 ServiceOutcome HandleReset(middleware::MiddlewareCore &core);
 ServiceOutcome HandleShutdown(middleware::MiddlewareCore &core);
+/// For request shapes that do carry an admin hash: the same gate as every other mutating request, so eval mode
+/// accepts the right hash.
+ServiceOutcome HandleReset(middleware::MiddlewareCore &core, const std::string &admin_hash);
+ServiceOutcome HandleShutdown(middleware::MiddlewareCore &core, const std::string &admin_hash);
 /// Empty `model` reloads what is loaded; otherwise `model` is MJCF text or a model path, loaded as a new model.
 ServiceOutcome HandleReload(middleware::MiddlewareCore &core, const std::string &model, const std::string &admin_hash);
 /// Empty `model` rebuilds the session's world; otherwise `model` is a world file path (not MJCF text) the session
