@@ -192,6 +192,8 @@ function(add_render_core_unit_test TEST_NAME TEST_SOURCE)
     )
     if(ROS_VERSION EQUAL 1)
       target_link_libraries(${TEST_NAME} gtest_main)
+      # ROS 1 imported extras do not carry PUBLIC MJR_BUILD_TESTING from render_core.
+      target_compile_definitions(${TEST_NAME} PRIVATE MJR_BUILD_TESTING=1)
     endif()
     target_link_libraries(${TEST_NAME}
       mujoco_nexus::mujoco_ros_render_core
