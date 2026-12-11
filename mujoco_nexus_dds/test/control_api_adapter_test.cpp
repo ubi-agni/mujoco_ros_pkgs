@@ -20,6 +20,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -637,6 +638,97 @@ TEST_F(ControlApiAdapterTest, AttachModelRoundTrip)
 	const auto missing = detach.Call(detach_request, kCallTimeout);
 	ASSERT_TRUE(missing.has_value());
 	EXPECT_FALSE(missing->success()) << "a body that is gone was detached";
+}
+
+// --- payload conversions: every DDS field lands in its own Core field, and comes back the same way ---
+
+TEST_F(ControlApiAdapterTest, BodyStateRoundTripKeepsEveryField)
+{
+	RpcTestClient<mujoco_nexus::dds::AttachModelRequestPubSubType, mujoco_nexus::dds::AttachModelReplyPubSubType> attach(
+	    *client_participant_, namespace_ + "attach_model");
+	RpcTestClient<mujoco_nexus::dds::SetBodyStateRequestPubSubType, mujoco_nexus::dds::SetBodyStateReplyPubSubType> set(
+	    *client_participant_, namespace_ + "set_body_state");
+	RpcTestClient<mujoco_nexus::dds::GetBodyStateRequestPubSubType, mujoco_nexus::dds::GetBodyStateReplyPubSubType> get(
+	    *client_participant_, namespace_ + "get_body_state");
+	ASSERT_TRUE(attach.WaitForServer(kCallTimeout));
+	ASSERT_TRUE(set.WaitForServer(kCallTimeout));
+	ASSERT_TRUE(get.WaitForServer(kCallTimeout));
+
+	mujoco_nexus::dds::AttachModelRequest attach_request;
+	attach_request.parent_name("world");
+	attach_request.mjcf(kSphereXml);
+	const auto attached = attach.Call(attach_request, kCallTimeout);
+	ASSERT_TRUE(attached.has_value() && attached->success()) << (attached ? attached->status_message() : "no reply");
+	const std::string name = attached->attached_body_name();
+
+	// Every component differs, so a swapped quaternion order or twist member cannot round-trip by accident.
+	const double norm = std::sqrt(30.0);
+	const std::array<double, 4> quat_xyzw{ 1.0 / norm, 2.0 / norm, 3.0 / norm, 4.0 / norm };
+	const std::array<double, 3> position{ 0.25, -0.5, 1.75 };
+	const std::array<double, 6> twist{ 0.1, -0.2, 0.3, -0.4, 0.5, -0.6 };
+	mujoco_nexus::dds::SetBodyStateRequest request;
+	request.state().name(name);
+	request.state().pose().position().x(position[0]);
+	request.state().pose().position().y(position[1]);
+	request.state().pose().position().z(position[2]);
+	request.state().pose().orientation().x(quat_xyzw[0]);
+	request.state().pose().orientation().y(quat_xyzw[1]);
+	request.state().pose().orientation().z(quat_xyzw[2]);
+	request.state().pose().orientation().w(quat_xyzw[3]);
+	request.state().twist().linear().x(twist[0]);
+	request.state().twist().linear().y(twist[1]);
+	request.state().twist().linear().z(twist[2]);
+	request.state().twist().angular().x(twist[3]);
+	request.state().twist().angular().y(twist[4]);
+	request.state().twist().angular().z(twist[5]);
+	request.state().mass(2.5f);
+	request.set_pose(true);
+	request.set_twist(true);
+	request.set_mass(true);
+	const auto applied = set.Call(request, kCallTimeout);
+	ASSERT_TRUE(applied.has_value()) << "no reply to set_body_state";
+	ASSERT_TRUE(applied->success()) << applied->status_message();
+
+	const auto reply = GetBodyState(get, name);
+	ASSERT_TRUE(reply.has_value()) << "no reply to get_body_state";
+	ASSERT_TRUE(reply->success()) << reply->status_message();
+	const auto &state = reply->state();
+	EXPECT_EQ(state.name(), name);
+	constexpr double kTol = 1e-12;
+	EXPECT_NEAR(state.pose().position().x(), position[0], kTol);
+	EXPECT_NEAR(state.pose().position().y(), position[1], kTol);
+	EXPECT_NEAR(state.pose().position().z(), position[2], kTol);
+	EXPECT_NEAR(state.pose().orientation().x(), quat_xyzw[0], kTol);
+	EXPECT_NEAR(state.pose().orientation().y(), quat_xyzw[1], kTol);
+	EXPECT_NEAR(state.pose().orientation().z(), quat_xyzw[2], kTol);
+	EXPECT_NEAR(state.pose().orientation().w(), quat_xyzw[3], kTol);
+	EXPECT_NEAR(state.twist().linear().x(), twist[0], kTol);
+	EXPECT_NEAR(state.twist().linear().y(), twist[1], kTol);
+	EXPECT_NEAR(state.twist().linear().z(), twist[2], kTol);
+	EXPECT_NEAR(state.twist().angular().x(), twist[3], kTol);
+	EXPECT_NEAR(state.twist().angular().y(), twist[4], kTol);
+	EXPECT_NEAR(state.twist().angular().z(), twist[5], kTol);
+	EXPECT_FLOAT_EQ(state.mass(), 2.5f);
+}
+
+TEST_F(ControlApiAdapterTest, GravityRoundTripKeepsEveryAxis)
+{
+	mujoco_nexus::dds::SetGravityRequest request;
+	request.gravity(std::array<double, 3>{ 0.125, -0.25, -3.71 });
+	const auto applied =
+	    CallOnce<mujoco_nexus::dds::SetGravityRequestPubSubType, mujoco_nexus::dds::SetGravityReplyPubSubType>(
+	        "set_gravity", request);
+	ASSERT_TRUE(applied.has_value()) << "no reply to set_gravity";
+	ASSERT_TRUE(applied->success()) << applied->status_message();
+
+	const auto reply =
+	    CallOnce<mujoco_nexus::dds::GetGravityRequestPubSubType, mujoco_nexus::dds::GetGravityReplyPubSubType>(
+	        "get_gravity", mujoco_nexus::dds::GetGravityRequest());
+	ASSERT_TRUE(reply.has_value()) << "no reply to get_gravity";
+	ASSERT_TRUE(reply->success()) << reply->status_message();
+	EXPECT_DOUBLE_EQ(reply->gravity()[0], 0.125);
+	EXPECT_DOUBLE_EQ(reply->gravity()[1], -0.25);
+	EXPECT_DOUBLE_EQ(reply->gravity()[2], -3.71);
 }
 
 TEST_F(ControlApiAdapterEvalTest, AttachDetachRefusedBadHashInEval)
