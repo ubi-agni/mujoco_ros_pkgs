@@ -33,18 +33,18 @@ The branch generates a ROS-version header from ``ROS_VERSION`` and uses it to se
 
 Public headers are renamed to ``.hpp`` and include ROS-specific APIs through:
 
-* ``mujoco_nexus/ros/ros_one/ros_api.hpp``
-* ``mujoco_nexus/ros/ros_two/ros_api.hpp``
+* ``mujoco_nexus/ros/ros_version.hpp`` (generated from ``ROS_VERSION``)
+* ``mujoco_nexus/ros/ros_one/server_context.hpp``
+* ``mujoco_nexus/ros/ros_two/server_context.hpp``
 * ``mujoco_nexus/ros/ros_one/plugin_utils.hpp``
 * ``mujoco_nexus/ros/ros_two/plugin_utils.hpp``
 
 Source files are split similarly:
 
 * Studio host package: ``mujoco_studio`` (``library/`` sources and ``ConfigureStudio``)
-* shared core (package ``mujoco_nexus``): ``middleware/*`` (Simulation Control API, ``PluginHost``, ``RuntimeOptions``), ``studio/*`` (Studio server & adapter), ``rendering/*`` (``RenderCore``), ``offscreen_*``
+* transport-free core package ``mujoco_nexus``: ``middleware/*`` (Simulation Control API, ``PluginHost``, ``RuntimeOptions``), ``studio/*`` (Studio server & adapter, Control API handlers), ``rendering/*`` (``RenderCore``), ``offscreen_*``, the description bundle; sole stager of ``libmujoco_studio.so``; no ROS middleware
 * test-only Studio ROS harness: ``test_support/*`` (``mujoco_ros_studio_test_support`` library; never linked in production)
-* transport-free core package: ``mujoco_nexus`` (Middleware Core, Studio host, description bundle; sole stager of ``libmujoco_studio.so``)
-* plain server package: ``mujoco_nexus_sim`` (``mujoco_server`` entry point, ROS-free)
+* plain server package: ``mujoco_nexus_sim`` (``mujoco_server`` entry point, no ROS middleware)
 * ROS 1 adapters under ``src/ros_one``
 * ROS 2 adapters under ``src/ros_two``
 

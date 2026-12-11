@@ -204,6 +204,10 @@ In a ROS workspace only `mujoco_nexus` stages `libmujoco_studio.so`. The plain
 separate workspace; do not enable it in the same overlay as a ROS
 `mujoco_ros` build. `mujoco_nexus_sim` depends only on `mujoco_nexus` and
 `mujoco_studio`, so a ROS-free overlay needs just those three packages.
+"ROS-free" here means no ROS middleware (`rclcpp`, `roscpp`, `rmw`,
+`pluginlib`). The packages still build with catkin or ament and need
+`ROS_VERSION`, and `mujoco_nexus` resolves `package://` URIs through `roslib`
+or `ament_index_cpp`.
 
 ## Using the port
 
