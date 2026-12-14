@@ -475,5 +475,3 @@ Workaround (by design):
 * ``/clock`` is still published every step for other processes.
 * If something sets ``use_sim_time=true`` on the server at runtime, the node
   logs an ERROR and reverts the parameter.
-
-Decision record: ``docs/adr/0036-sim-time-push-not-clock-wait.md``.
