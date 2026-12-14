@@ -15,8 +15,9 @@ The bindings are built as part of the `mujoco_ros` package with
 - ROS 1: `py_binding_tools` and `pybind11_catkin`
 - ROS 2: `py_binding_tools`, `ament_cmake_python`, and `pybind11_vendor`
 
-Studio needs an X display (for example `xvfb-run`), also when headless, and
-stores its settings in `$HOME/.mujoco.ini`.
+Headless Studio and offscreen rendering need no X display; they need a Vulkan
+loader and driver (for example `libvulkan1` and `mesa-vulkan-drivers`). A visible
+Studio window needs a display. Studio stores its settings in `$HOME/.mujoco.ini`.
 
 ## Minimal Usage
 

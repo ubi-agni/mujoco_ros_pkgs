@@ -82,7 +82,7 @@ RUN apt-get -q update && \
         # Studio rebuild toolchain and headers, needed when a change touches mujoco_studio/library/
         build-essential cmake ninja-build python3 \
         libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
-        libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev \
+        libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev libvulkan1 mesa-vulkan-drivers \
         curl git sudo python3-vcstool \
         $(test "${ROS_DISTRO}" = "noetic" && echo "python3-catkin-tools" || echo "python3-colcon-common-extensions") \
         clang clang-format clang-tidy clang-tools \

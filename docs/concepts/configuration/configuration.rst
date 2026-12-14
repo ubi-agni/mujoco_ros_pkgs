@@ -134,9 +134,12 @@ fails at configure time because OSMesa and the viewer's libGL conflict in one
 process; use ``EGL`` or ``ANY``. With ``WITH_GUI=OFF``, ``ANY`` prefers EGL,
 then OSMesa. With ``WITH_GUI=OFF``, when neither EGL nor OSMesa is available
 and ``DISABLE`` is not selected, offscreen rendering is disabled rather than
-silently falling back to another backend. Filament needs a display
-(``DISPLAY`` / Xvfb); without one, ``Initialize`` returns
-``kBackendUnavailable``.
+silently falling back to another backend. Offscreen rendering does not need
+a display server (``DISPLAY`` / Xvfb): it uses Vulkan, on a GPU when one is
+available and on a CPU software device otherwise. A Vulkan loader and at least
+one driver (for example ``libvulkan1`` and ``mesa-vulkan-drivers``) must be
+installed; if no usable device is found, ``Initialize`` returns
+``kBackendUnavailable``. A display is only needed for a visible UI.
 
 When the offscreen GL target is EGL, teardown destroys the EGL context and
 surface but does not call ``eglTerminate`` on the process display, so later
