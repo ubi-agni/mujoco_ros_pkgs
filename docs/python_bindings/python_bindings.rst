@@ -38,7 +38,9 @@ Lifetime
   load raises before the constructor returns. If Studio does not quit within 10 s, ``shutdown()`` raises and the
   process refuses further envs; restart the process.
 
-Studio needs an X display, also when ``headless=True``. It stores its settings in ``$HOME/.mujoco.ini``.
+A visible Studio (``headless=False``) needs a display. ``headless=True`` needs no display server: it uses Vulkan
+software rendering (a Vulkan loader and driver must be installed) and starts no render backend when no offscreen
+camera is requested. Studio stores its settings in ``$HOME/.mujoco.ini``.
 
 Loading A URDF/SRDF Description Bundle
 --------------------------------------
