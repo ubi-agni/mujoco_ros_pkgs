@@ -11,7 +11,7 @@ namespace mujoco_nexus::middleware {
  *
  * Mirrors the ROS 1 (`nh_->getParam`) / ROS 2 (`get_parameter`) reads performed during startup
  * (eval_mode, no_render, render_offscreen, headless, unpause, num_steps, num_mj_threads,
- * render_backpressure_policy, modelfile, wait_for_xml, mujoco_xml, realtime, plugin names, ...).
+ * modelfile, wait_for_xml, mujoco_xml, realtime, plugin names, ...).
  * No new config keys. An unset key returns std::nullopt. Flavor implementations stay private.
  */
 class IConfigSource

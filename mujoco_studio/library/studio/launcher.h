@@ -183,6 +183,9 @@ struct LauncherConfig
 	// When false, SDL installs no SIGINT/SIGTERM handlers, so the embedding
 	// process keeps its own signal handling and quits through quit_requested.
 	bool handle_signals = true;
+
+	// Host-requested MuJoCo engine threadpool size. Forwarded to App::Config::num_mj_threads.
+	std::optional<int> num_mj_threads;
 };
 
 // Runs the MuJoCo Studio application.

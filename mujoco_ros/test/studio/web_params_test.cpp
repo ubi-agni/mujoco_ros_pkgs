@@ -71,6 +71,15 @@ public:
 	{
 		return mujoco_nexus::ros::studio::ReadStudioServerOptions(Configure(params), "");
 	}
+	static mujoco_nexus::studio::StudioServerOptions ReadTopLevelServerOptions(std::initializer_list<Param> params)
+	{
+		::ros::NodeHandle nh("~");
+		nh.deleteParam("num_mj_threads");
+		for (const auto &[key, value] : params) {
+			std::visit([&](const auto &v) { nh.setParam(key, v); }, value);
+		}
+		return mujoco_nexus::ros::studio::ReadStudioServerOptions(nh, "");
+	}
 #else
 	static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
 	static void TearDownTestSuite() { rclcpp::shutdown(); }
@@ -95,6 +104,16 @@ public:
 	static mujoco_nexus::studio::StudioServerOptions ReadServerOptions(std::initializer_list<Param> params)
 	{
 		return mujoco_nexus::ros::studio::ReadStudioServerOptions(*Configure(params), "");
+	}
+	static mujoco_nexus::studio::StudioServerOptions ReadTopLevelServerOptions(std::initializer_list<Param> params)
+	{
+		rclcpp::NodeOptions node_options;
+		node_options.automatically_declare_parameters_from_overrides(true);
+		for (const auto &[key, value] : params) {
+			std::visit([&](const auto &v) { node_options.append_parameter_override(key, v); }, value);
+		}
+		return mujoco_nexus::ros::studio::ReadStudioServerOptions(
+		    *std::make_shared<rclcpp::Node>("web_params_toplevel", node_options), "");
 	}
 #endif
 };
@@ -199,6 +218,20 @@ TEST_F(WebParams, ServerOptionsOptOutKeepsWebPassive)
 	EXPECT_TRUE(options.web_viewer->enable);
 	mujoco_nexus::studio::ViewerRegistry registry(options.allow_web_active);
 	EXPECT_EQ(registry.Register(1, mujoco_nexus::studio::ViewerKind::Web), mujoco_nexus::studio::ViewerRole::Passive);
+}
+
+TEST_F(WebParams, ServerOptionsForwardNumMjThreads)
+{
+	const auto options = ReadTopLevelServerOptions({ { "num_mj_threads", 4 } });
+	ASSERT_TRUE(options.num_mj_threads.has_value());
+	EXPECT_EQ(*options.num_mj_threads, 4);
+}
+
+TEST_F(WebParams, ServerOptionsDefaultNumMjThreads)
+{
+	const auto options = ReadTopLevelServerOptions({});
+	ASSERT_TRUE(options.num_mj_threads.has_value());
+	EXPECT_EQ(*options.num_mj_threads, 1);
 }
 
 TEST_F(WebParams, AllowWebActiveWrongTypeThrows)

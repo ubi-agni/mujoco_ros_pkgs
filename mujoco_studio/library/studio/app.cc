@@ -214,6 +214,17 @@ App::App(Config config)
 
 	LoadSettings();
 
+	// Host param (ROS num_mj_threads) wins over ini: same as the old Env owner.
+	if (config.num_mj_threads.has_value()) {
+		const int available = std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - 1);
+		int n               = std::min(*config.num_mj_threads, available);
+		if (n < 2) {
+			n = 0;
+		}
+		ui_.nthread            = n;
+		tmp_.update_threadpool = true;
+	}
+
 #ifndef __EMSCRIPTEN__
 	physics_thread_ = std::thread(&App::PhysicsThreadLoop, this);
 #endif

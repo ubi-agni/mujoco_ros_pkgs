@@ -206,6 +206,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.gfx_mode       = options.gfx_mode;
 	config.model_file     = load.model_file;
 	config.handle_signals = options.handle_signals;
+	config.num_mj_threads = options.num_mj_threads;
 	// A plugin's RequestShutdown only flags the backend; the host must read it or it keeps running.
 	config.quit_requested = [&backend, &options] {
 		return backend.ShutdownRequested() || (options.quit_requested && options.quit_requested());

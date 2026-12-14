@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cfloat>
 #include <chrono>
@@ -735,6 +736,27 @@ TEST(StudioViewerUiContext, WebCameraResetsWhereNativeDoes)
 		EXPECT_NE(h.web.camera->lookat[0], 12.5) << "a model load resets the camera";
 		EXPECT_EQ(h.web.perturb->select, 0);
 	});
+}
+
+TEST(StudioViewerUiContext, HostNumMjThreadsOverridesIni)
+{
+	Harness h;
+	h.native_allowed = true;
+	mujoco::studio::RegisterProviders();
+	App::Config config;
+	config.width          = 640;
+	config.height         = 480;
+	config.ini_path       = h.ini.string();
+	config.gfx_mode       = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+	config.hide_window    = true;
+	config.may_mutate     = [&] { return h.native_allowed.load(); };
+	config.viewer_role    = [&] { return ViewerRoleStatus{ .active = h.native_allowed.load(), .slot_vacant = false }; };
+	config.num_mj_threads = 4;
+	h.app                 = std::make_unique<App>(std::move(config));
+	const int available   = std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - 1);
+	const int expected    = available >= 4 ? 4 : (available >= 2 ? available : 0);
+	EXPECT_EQ(AppTestPeer::ThreadCount(*h.app), expected);
+	EXPECT_TRUE(AppTestPeer::ThreadPoolUpdatePending(*h.app));
 }
 
 TEST(StudioViewerUiContext, HeadlessWindowStaysHiddenAfterPresent)

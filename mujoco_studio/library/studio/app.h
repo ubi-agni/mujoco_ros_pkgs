@@ -105,6 +105,10 @@ public:
 
 		// Optional verbose breadcrumb sink (empty: silent).
 		std::function<void(const std::string &)> log_debug;
+
+		// Host-requested MuJoCo engine threadpool size. Applied after LoadSettings so it overrides ini `nthread`.
+		// Unset: keep Studio's default / ini. Values below 2 run single-threaded (nthread 0).
+		std::optional<int> num_mj_threads;
 	};
 
 	explicit App(Config config);

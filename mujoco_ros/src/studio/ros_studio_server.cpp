@@ -118,6 +118,7 @@ struct ServerParams
 	bool render_offscreen = false;
 	bool sim_time_rewind  = false;
 	int num_steps         = -1;
+	int num_mj_threads    = 1;
 	std::optional<double> realtime;
 	std::string modelfile;
 	std::map<std::string, std::string> bundle;
@@ -294,9 +295,21 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 	options.sim_time_rewind       = params.sim_time_rewind;
 	options.web_viewer            = params.web_viewer;
 	options.allow_web_active      = params.allow_web_active;
+	options.num_mj_threads        = params.num_mj_threads;
 	options.log_debug             = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
 	options.web_viewer->log_debug = options.log_debug;
 	return options;
+}
+
+void WarnNumMjThreads(int num_mj_threads)
+{
+	MJR_WARN("The 'num_mj_threads' parameter, exposed by the 'mujoco_threads' launch argument, is deprecated. "
+	         "It only sizes MuJoCo's internal engine threadpool (mju_threadpool); plugins, e.g. the laser, run "
+	         "serially.");
+	if (num_mj_threads > 1) {
+		MJR_WARN("Using more than one MuJoCo thread can increase CPU usage because MuJoCo worker threads "
+		         "busy-wait. See https://github.com/google-deepmind/mujoco/pull/2746");
+	}
 }
 
 // `factory` is set by the plugin factory builder, which runs before on_ready.
@@ -985,6 +998,7 @@ ServerParams ReadParams(const ::ros::NodeHandle &nh)
 	nh.param("wait_for_xml", p.wait_for_xml, p.wait_for_xml);
 	nh.param("render_offscreen", p.render_offscreen, p.render_offscreen);
 	nh.param("num_steps", p.num_steps, p.num_steps);
+	nh.param("num_mj_threads", p.num_mj_threads, p.num_mj_threads);
 	nh.param("modelfile", p.modelfile, p.modelfile);
 	// nh.param would keep the default for a mistyped value and hide the configured time policy.
 	if (nh.hasParam("sim_time_rewind") && !nh.getParam("sim_time_rewind", p.sim_time_rewind)) {
@@ -1022,6 +1036,7 @@ int RunRosStudioServer(::ros::NodeHandle &nh, const std::string &admin_hash, con
 	const CoreLogToRos core_log;
 	const ServerParams params = ReadParams(nh);
 	RejectUnsupported(params);
+	WarnNumMjThreads(params.num_mj_threads);
 	ros_one::RosConfigSource config(nh);
 	ClockPublisher clock(nh);
 	ServerPluginFactory *factory = nullptr;
@@ -1293,6 +1308,7 @@ ServerParams ReadParams(const rclcpp::Node &node)
 	ReadParam(node, "wait_for_xml", p.wait_for_xml);
 	ReadParam(node, "render_offscreen", p.render_offscreen);
 	ReadParam(node, "num_steps", p.num_steps);
+	ReadParam(node, "num_mj_threads", p.num_mj_threads);
 	ReadParam(node, "modelfile", p.modelfile);
 	ReadParam(node, "sim_time_rewind", p.sim_time_rewind);
 	if (node.has_parameter("realtime")) {
@@ -1328,6 +1344,7 @@ int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_pt
 	const CoreLogToRos core_log;
 	const ServerParams params = ReadParams(*node);
 	RejectUnsupported(params);
+	WarnNumMjThreads(params.num_mj_threads);
 	ros_two::RosConfigSource config(*node);
 	ClockPublisher clock(*node);
 	ServerPluginFactory *factory = nullptr;

@@ -90,6 +90,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	    .ensure_live_spec       = std::move(config.ensure_live_spec),
 	    .web_offer_download     = config.web_ui.enable ? config.web_ui.offer_download : nullptr,
 	    .log_debug              = config.log_debug,
+	    .num_mj_threads         = config.num_mj_threads,
 	});
 
 	if (config.on_app_created) {
