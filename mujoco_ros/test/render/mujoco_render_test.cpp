@@ -143,10 +143,12 @@ protected:
 	}
 
 	/// Starts the server paused, with the host publishing cameras. `cam_config` entries are `cam_config.<camera>.<key>`.
-	void StartServer(Params extra = {}, const std::string &model = CameraWorld(), bool render_offscreen = true)
+	void StartServer(Params extra = {}, const std::string &model = CameraWorld(), bool render_offscreen = true,
+	                 bool headless = true)
 	{
 		StudioRosHarnessOptions options;
 		options.modelfile = model;
+		options.headless  = headless;
 		options.param_overrides.emplace_back("render_offscreen", rclcpp::ParameterValue(render_offscreen));
 		for (auto &param : extra) {
 			options.param_overrides.push_back(std::move(param));
@@ -503,6 +505,26 @@ TEST_F(StudioCameraTest, PlaneStartsWhenItsSubscriberAppears)
 	auto depth = SubscribeImage(ServerTopic("cameras/test_cam/depth/image_raw"));
 	ASSERT_TRUE(StepUntil([&] { return depth->size() >= 1; })) << "the depth plane did not start for a new subscriber";
 	EXPECT_EQ(depth->Snapshot().front().encoding, sensor_msgs::image_encodings::TYPE_32FC1);
+}
+
+// The common desktop path (launch default): a visible Studio window (OpenGL UI context on the X display) beside the
+// host's Vulkan offscreen context in one process. Needs an X display; CI exports DISPLAY and runs Xvfb on test legs.
+TEST_F(StudioCameraTest, VisibleStudioWithOffscreenPublishesImages)
+{
+	const char *display = std::getenv("DISPLAY");
+	if (display == nullptr || *display == '\0') {
+		GTEST_SKIP() << "a visible Studio needs an X display (run under Xvfb)";
+	}
+	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB) }, CameraWorld(),
+	            /*render_offscreen=*/true, /*headless=*/false);
+	const std::string topic = ServerTopic("cameras/test_cam/rgb/image_raw");
+	ASSERT_TRUE(WaitForTopic(topic));
+	auto rgb = SubscribeImage(topic);
+	ASSERT_TRUE(StepUntil([&] { return rgb->size() >= 2; }, 20s)) << "no offscreen frames beside a visible UI";
+	const Image first = rgb->Snapshot().front();
+	EXPECT_EQ(first.width, kWidth);
+	EXPECT_EQ(first.height, kHeight);
+	EXPECT_EQ(first.encoding, sensor_msgs::image_encodings::RGB8);
 }
 
 TEST_F(StudioCameraTest, OffscreenDisabledPublishesNoCameras)

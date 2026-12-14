@@ -43,6 +43,9 @@ bool IsVulkan(GraphicsMode gfx_mode);
 bool IsWebGl(GraphicsMode gfx_mode);
 bool IsHeadless(GraphicsMode gfx_mode);
 bool IsSoftware(GraphicsMode gfx_mode);
+// True when the live UI may offer `gfx_mode` in its Graphics Mode menu. A headless mode hides the window, so the menu
+// that picked it would vanish with no way back; WebGl is the browser's, not the native window's.
+bool GraphicsModeOfferedInVisibleMenu(GraphicsMode gfx_mode);
 
 GraphicsMode GraphicsModeFromString(std::string_view str, GraphicsMode default_mode);
 std::string_view GraphicsModeToString(GraphicsMode gfx_mode);

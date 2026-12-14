@@ -95,6 +95,10 @@ struct AppTestPeer
 	{
 		app.step_control_.SetPauseState(mujoco::studio::StepControl::PauseState::kNormalPaused);
 	}
+	static void RenderToTexture(App &app, mjvCamera *camera, int width, int height)
+	{
+		(void)app.RenderToTexture(camera, width, height);
+	}
 	static bool SdlWindowHidden(App &app) { return app.window_ && app.window_->IsSdlHidden(); }
 };
 
@@ -773,6 +777,80 @@ TEST(StudioViewerUiContext, HeadlessGraphicsModesResolveToVulkanSoftware)
 	EXPECT_EQ(mujoco::studio::GraphicsModeToString(GraphicsMode::FilamentVulkanSoftware), "vulkan_software");
 	EXPECT_FALSE(mujoco::studio::IsHeadless(GraphicsMode::FilamentOpenGl));
 	EXPECT_FALSE(mujoco::studio::IsHeadless(GraphicsMode::FilamentVulkan));
+}
+
+// Fail-loud guarantees of a host without a render backend: a visible mode is refused before any window exists, and no
+// image is ever handed out. None of this needs a display or a Vulkan driver.
+TEST(StudioViewerUiContext, NoRenderBackendRefusesVisibleGraphicsModeInApp)
+{
+	Harness h;
+	mujoco::studio::RegisterProviders();
+	for (const auto mode :
+	     { mujoco::studio::GraphicsMode::FilamentOpenGl, mujoco::studio::GraphicsMode::FilamentVulkan }) {
+		App::Config config;
+		config.width          = 640;
+		config.height         = 480;
+		config.ini_path       = h.ini.string();
+		config.gfx_mode       = mode;
+		config.hide_window    = false;
+		config.render_backend = false;
+		EXPECT_THROW(App app(std::move(config)), std::invalid_argument) << mujoco::studio::GraphicsModeToString(mode);
+	}
+}
+
+TEST(StudioViewerUiContext, NoRenderBackendRefusesVisibleGraphicsModeInLaunchStudio)
+{
+	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+	mujoco::studio::LauncherConfig config;
+	config.window_width   = 320;
+	config.window_height  = 240;
+	config.model_file     = TEST_MODEL_FILE;
+	config.gfx_mode       = "opengl";
+	config.may_mutate     = [] { return false; };
+	config.viewer_role    = PassiveRole;
+	config.render_backend = false;
+	char arg0[]           = "studio_viewer_ui_context_test";
+	char *argv[]          = { arg0, nullptr };
+	EXPECT_THROW(mujoco::studio::LaunchStudio(1, argv, config), std::invalid_argument);
+}
+
+TEST(StudioViewerUiContext, RenderToTextureThrowsWithoutRenderBackend)
+{
+	Harness h;
+	mujoco::studio::RegisterProviders();
+	App::Config config;
+	config.width          = 640;
+	config.height         = 480;
+	config.ini_path       = h.ini.string();
+	config.gfx_mode       = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
+	config.hide_window    = true;
+	config.render_backend = false;
+	App app(std::move(config));
+	mjvCamera camera;
+	mjv_defaultCamera(&camera);
+	EXPECT_THROW(AppTestPeer::RenderToTexture(app, &camera, 8, 8), std::logic_error);
+}
+
+// A headless mode hides the native window, so the menu that picked it would vanish with no way back.
+TEST(StudioViewerUiContext, GraphicsModeMenuNeverOffersAModeThatHidesTheWindow)
+{
+	using mujoco::studio::GraphicsMode;
+	EXPECT_TRUE(mujoco::studio::GraphicsModeOfferedInVisibleMenu(GraphicsMode::FilamentOpenGl));
+	EXPECT_TRUE(mujoco::studio::GraphicsModeOfferedInVisibleMenu(GraphicsMode::FilamentVulkan));
+	EXPECT_FALSE(mujoco::studio::GraphicsModeOfferedInVisibleMenu(GraphicsMode::FilamentVulkanSoftware));
+	EXPECT_FALSE(mujoco::studio::GraphicsModeOfferedInVisibleMenu(GraphicsMode::FilamentWebGl));
+
+	// The menu must route every entry through that predicate.
+	std::ifstream in(TEST_APP_SOURCE);
+	ASSERT_TRUE(in) << TEST_APP_SOURCE;
+	const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const std::size_t menu = src.find("BeginMenu(\"Graphics Mode (Experimental)\")");
+	ASSERT_NE(menu, std::string::npos);
+	const std::size_t end = src.find("EndMenu()", menu);
+	ASSERT_NE(end, std::string::npos);
+	const std::string body = src.substr(menu, end - menu);
+	EXPECT_NE(body.find("GraphicsModeOfferedInVisibleMenu"), std::string::npos);
+	EXPECT_EQ(body.find("\"Filament Vulkan Software\""), std::string::npos);
 }
 
 TEST(StudioViewerUiContext, HeadlessWindowStaysHiddenAfterPresent)

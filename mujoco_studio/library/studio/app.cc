@@ -3428,17 +3428,16 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 #ifdef __linux__
 			if (native && ImGui::BeginMenu("Graphics Mode (Experimental)")) {
 				std::optional<GraphicsMode> mode;
-				if (ImGui::MenuItem("Filament OpenGL", nullptr,
-				                    window_->GetGraphicsMode() == GraphicsMode::FilamentOpenGl)) {
-					mode = GraphicsMode::FilamentOpenGl;
-				}
-				if (ImGui::MenuItem("Filament Vulkan", nullptr,
-				                    window_->GetGraphicsMode() == GraphicsMode::FilamentVulkan)) {
-					mode = GraphicsMode::FilamentVulkan;
-				}
-				if (ImGui::MenuItem("Filament Vulkan Software", nullptr,
-				                    window_->GetGraphicsMode() == GraphicsMode::FilamentVulkanSoftware)) {
-					mode = GraphicsMode::FilamentVulkanSoftware;
+				// Only modes that keep this window visible: a headless mode would hide it and take the menu with it.
+				for (const GraphicsMode candidate :
+				     { GraphicsMode::FilamentOpenGl, GraphicsMode::FilamentVulkan, GraphicsMode::FilamentVulkanSoftware }) {
+					if (!GraphicsModeOfferedInVisibleMenu(candidate)) {
+						continue;
+					}
+					const char *label = candidate == GraphicsMode::FilamentOpenGl ? "Filament OpenGL" : "Filament Vulkan";
+					if (ImGui::MenuItem(label, nullptr, window_->GetGraphicsMode() == candidate)) {
+						mode = candidate;
+					}
 				}
 				if (mode.has_value()) {
 					pending_op_ = [=, this]() {

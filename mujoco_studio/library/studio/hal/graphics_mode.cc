@@ -51,6 +51,11 @@ bool IsSoftware(GraphicsMode gfx_mode)
 	return gfx_mode == GraphicsMode::FilamentVulkanSoftware;
 }
 
+bool GraphicsModeOfferedInVisibleMenu(GraphicsMode gfx_mode)
+{
+	return !IsHeadless(gfx_mode) && !IsWebGl(gfx_mode);
+}
+
 GraphicsMode GraphicsModeFromString(std::string_view str, GraphicsMode default_mode)
 {
 	if (str == "opengl") {
