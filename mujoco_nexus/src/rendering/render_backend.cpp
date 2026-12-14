@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -11,6 +10,7 @@
 #include <mujoco/mjrfilament.h>
 #include <mujoco/mujoco.h>
 #include <render/filament/support/mjrf_ptr.h>
+#include <studio/hal/vulkan_probe.h>
 #include <studio/io/resources.h>
 #include <studio/render/model_scene.h>
 
@@ -45,18 +45,17 @@ public:
 		}
 		stop_requested_ = false;
 		if (context_ == nullptr) {
-			// Without an X display Filament aborts the process; report it as a failure instead.
-			const char *display = std::getenv("DISPLAY");
-			if (display == nullptr || display[0] == '\0') {
+			// Filament terminates the process when Vulkan has no device, so check first and report it instead.
+			if (const std::string &reason = mujoco::studio::VulkanUnavailableReason(); !reason.empty()) {
 				return RenderStatus::Failure(RenderStatusCode::kBackendUnavailable,
-				                             "offscreen rendering needs an X display (DISPLAY is not set)");
+				                             "offscreen rendering needs a Vulkan device: " + reason);
 			}
 			mujoco::studio::RegisterProviders();
 			mjrfContextConfig context_config;
 			mjrf_defaultContextConfig(&context_config);
 			context_config.native_window = nullptr;
-			// The default API resolves to Vulkan, which aborts where no Vulkan instance can be created.
-			context_config.graphics_api = mjGRAPHICS_API_OPENGL;
+			// Vulkan with no native window needs no display server; Filament OpenGL here is GLX and exits without X.
+			context_config.graphics_api = mjGRAPHICS_API_VULKAN;
 			context_                    = mujoco::CreateContext(context_config);
 			if (context_ == nullptr) {
 				return RenderStatus::Failure(RenderStatusCode::kBackendFailure, "mjrf context creation failed");

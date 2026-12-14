@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <mujoco_nexus/render_backend.hpp>
 
 #include <algorithm>
@@ -8,12 +11,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -454,6 +460,86 @@ TEST(RenderBackend, CreateRenderBackendReturnsMjrf)
 	const auto initialized     = backend->Initialize(*model, configuration);
 	EXPECT_EQ(initialized.message.find("disabled"), std::string::npos) << initialized.message;
 	backend->ShutdownOnRenderThread();
+#endif
+}
+
+// Restores DISPLAY on scope exit, including when an ASSERT returns early.
+class ScopedNoDisplay
+{
+public:
+	ScopedNoDisplay()
+	{
+		if (const char *display = std::getenv("DISPLAY"); display != nullptr) {
+			saved_ = display;
+		}
+		unsetenv("DISPLAY");
+	}
+	~ScopedNoDisplay()
+	{
+		if (saved_.has_value()) {
+			setenv("DISPLAY", saved_->c_str(), 1);
+		}
+	}
+	ScopedNoDisplay(const ScopedNoDisplay &)            = delete;
+	ScopedNoDisplay &operator=(const ScopedNoDisplay &) = delete;
+
+private:
+	std::optional<std::string> saved_;
+};
+
+// Offscreen rendering must not need a display server. A missing Vulkan device is a packaging failure and
+// fails here instead of skipping, so a host without an ICD cannot pass this silently.
+TEST(RenderBackend, OffscreenInitializeWithoutDisplay)
+{
+#if OFFSCREEN_RENDER_BACKEND == NO_BACKEND
+	GTEST_SKIP() << "offscreen rendering is disabled in this build";
+#else
+	ScopedNoDisplay no_display;
+	ASSERT_EQ(std::getenv("DISPLAY"), nullptr);
+
+	const auto model = ColoredGeometryModel();
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(16, 16);
+	auto backend               = CreateRenderBackend();
+	const auto initialized     = backend->Initialize(*model, configuration);
+	backend->ShutdownOnRenderThread();
+
+	EXPECT_EQ(initialized.message.find("needs an X display"), std::string::npos) << initialized.message;
+	EXPECT_TRUE(initialized.ok()) << initialized.message;
+#endif
+}
+
+// Filament ends the process when no Vulkan device exists, and the probe result is cached per process, so the missing
+// ICD case runs the test above in a child process whose loader finds no driver. The child must fail through the
+// backend status (gtest exit code 1, probe reason printed), not by an abort or segfault.
+TEST(RenderBackend, OffscreenInitializeFailsLoudWithoutVulkanIcd)
+{
+#if OFFSCREEN_RENDER_BACKEND == NO_BACKEND
+	GTEST_SKIP() << "offscreen rendering is disabled in this build";
+#else
+	char self[4096]      = {};
+	const ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	ASSERT_GT(length, 0);
+	const std::string command =
+	    "VK_ICD_FILENAMES=/nonexistent/no_vulkan_icd.json VK_DRIVER_FILES=/nonexistent/no_vulkan_icd.json '" +
+	    std::string(self, static_cast<std::size_t>(length)) +
+	    "' --gtest_filter=RenderBackend.OffscreenInitializeWithoutDisplay 2>&1";
+	FILE *pipe = popen(command.c_str(), "r");
+	ASSERT_NE(pipe, nullptr);
+	std::string output;
+	char buffer[512];
+	while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+		output += buffer;
+	}
+	const int status = pclose(pipe);
+
+	ASSERT_TRUE(WIFEXITED(status)) << "the child was killed by a signal (Filament abort?):\n" << output;
+	EXPECT_EQ(WEXITSTATUS(status), 1) << output;
+	EXPECT_NE(output.find("offscreen rendering needs a Vulkan device: "), std::string::npos) << output;
+	EXPECT_NE(output.find("no Vulkan ICD is installed"), std::string::npos) << output;
+	EXPECT_EQ(output.find("FEngine"), std::string::npos) << "Filament started although no Vulkan device exists:\n"
+	                                                     << output;
 #endif
 }
 
