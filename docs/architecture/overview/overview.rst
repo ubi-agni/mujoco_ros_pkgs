@@ -1,13 +1,25 @@
 Overview
 ========
 
-The core server is built around one rule: ``MujocoEnv`` is the only simulation owner. Everything else that used to be entangled with it — runtime option mutation, plugin lifecycle, offscreen rendering — is now a focused module behind a synchronized entry point. None of those modules is allowed to become a second owner of the model, the data, or the simulation lifecycle.
+The production server is built around one rule: the **Studio App** is the only
+simulation physics owner. Simulation Middleware (ROS 1 / ROS 2 / plain DDS)
+reacts to Studio — runtime option mutation, plugin lifecycle, offscreen
+consumers — through focused modules behind synchronized entry points. None of
+those modules is allowed to become a second owner of the model, the data, or
+the step loop. The legacy C++ ``MujocoEnv`` owner is gone; extension e2e
+suites run against the Studio host in-process.
 
 Ownership map
 -------------
 
-``MujocoEnv``
-  Owns ``mjModel`` and ``mjData``, the simulation lifecycle, physics stepping, model loading and replacement, and the coordination that keeps the other modules in step with all of that.
+``Studio App``
+  Owns ``mjSpec`` / ``mjModel`` / ``mjData``, physics stepping, model load and
+  replacement, and interactive Studio viewers.
+
+``Simulation Middleware`` / Simulation Server
+  Composes a middleware flavor with Studio: clock and observation surfaces,
+  plugin loading, Runtime Options, and the Simulation Control API. It does not
+  own the step loop.
 
 ``Runtime Options`` (``runtime_options.hpp``)
   Owns the typed ``RuntimeOptionsSnapshot``/``RuntimeOptionsPatch`` contract, field validation, and the mapping to and from ``mjOption``. It does not own ``mjModel``, ``mjData``, or a persistent copy of the active options — every read goes back to the live model.
@@ -16,16 +28,21 @@ Ownership map
   Owns the set of loaded plugin adapters, callback dispatch, reset and geometry notifications, statistics, and reload ordering for that set. It does not own ``mjModel``, ``mjData``, or physics stepping.
 
 ``RenderCore`` (``rendering/render_core.hpp``)
-  Owns camera descriptors, render-backend lifecycle and thread affinity, copied render snapshots, frame storage and leases, and publication-demand scheduling. It does not own ``MujocoEnv``, ROS nodes, ROS message types, or transport timestamps.
+  Owns camera descriptors, render-backend lifecycle and thread affinity, copied render snapshots, frame storage and leases, and publication-demand scheduling. It does not own Studio, ROS nodes, ROS message types, or transport timestamps.
 
 Transport adapters (ROS 1, ROS 2, Python)
   Own parameter/message parsing, pluginlib construction, ROS node setup, and transport-specific timestamps. They translate at the boundary; they do not parse, validate, or mutate core state directly.
 
+``MujocoEnv`` (Python)
+  The Python ``MujocoEnv`` binding is an in-process attach handle to a Studio-owned host. The earlier C++ owner of the same name no longer exists.
+
 .. figure:: images/ownership-map.svg
-   :alt: ROS 1, ROS 2, and Python each translate at the boundary into MujocoEnv, which owns mjModel and mjData directly and orchestrates three focused modules -- Runtime Options, Plugin Host, and RenderCore.
+   :alt: Historical ownership map with MujocoEnv as owner; production now uses Studio App as physics owner with Middleware modules below it.
    :width: 100%
 
-   Every transport translates into ``MujocoEnv``, which is the only thing that owns the model and orchestrates the three focused modules below it.
+   Historical figure (pre-Studio ownership). Treat the prose above as current:
+   Studio owns physics; Middleware modules react and must not become a second
+   owner. See the glossary entries for Studio App and MujocoEnv.
 
 See :doc:`../render_core/render_core`, :doc:`../plugin_host/plugin_host`, and :doc:`../runtime_options/runtime_options` for how each of these actually works.
 
@@ -57,7 +74,8 @@ In particular, once render or publication work has released ``physics_thread_mut
 Reload touches all three modules, in this order
 ------------------------------------------------
 
-A model reload is the one operation that has to coordinate ``PluginHost`` and ``RenderCore`` together under ``MujocoEnv``. At a glance:
+A model reload is the one operation that has to coordinate ``PluginHost`` and
+``RenderCore`` together under the Studio-owned physics lock. At a glance:
 
 .. code-block:: text
 
@@ -77,7 +95,11 @@ A model reload is the one operation that has to coordinate ``PluginHost`` and ``
 
 The callback-free window is not incidental: it stops an old plugin instance from ever observing the new model/data pair. :doc:`../plugin_host/plugin_host` covers why that window exists and how it is enforced. :doc:`../render_core/render_core` covers the corresponding render-core lifecycle in the same detail.
 
-Env teardown (destroy, not reload) drains consumers and joins ``RenderCore`` before ``PluginHost`` and the rest of ``MujocoEnv`` tear down — see :doc:`../render_core/render_core` ("How env teardown joins RenderCore"). That path is separate from reload and must not leave a live render thread across executor/TF destruction.
+Host teardown (destroy, not reload) drains consumers and joins ``RenderCore``
+before ``PluginHost`` and the rest of the Studio host tear down — see
+:doc:`../render_core/render_core` ("How env teardown joins RenderCore"). That
+path is separate from reload and must not leave a live render thread across
+executor/TF destruction.
 
 Studio viewer roles
 -------------------

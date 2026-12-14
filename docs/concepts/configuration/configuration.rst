@@ -162,15 +162,13 @@ leases block reconfiguration). These are not collapsed into
 ``kTerminalError``; rendering may remain unavailable until leases release and
 the caller retries.
 
-The ``render_backpressure_policy`` setting controls what happens when a
-capture cannot obtain its bounded frame capacity. It defaults to ``drop``,
-which keeps physics submission non-blocking. ``wait_for_slot`` is opt-in:
-the physics-side submission waits until capacity is available, while the
-RenderCore render thread remains non-blocking. The wait is outside
-``physics_thread_mutex_`` and is interrupted by cancellation, reload,
-shutdown, or changing the policy back to ``drop``. ROS 1 dynamic reconfigure,
-ROS 2 parameters, and Python accept exactly ``drop`` and ``wait_for_slot``;
-invalid values are rejected without changing the effective policy.
+On the Studio host, offscreen submit waits for the in-flight render turn (at
+most one turn; due captures are never dropped). That host-level wait is not
+selected by ``render_backpressure_policy``.
+
+``render_backpressure_policy`` has no effect: only the test-only C++ ``MujocoEnv``
+path read it, and that path no longer exists. No host reads it now. The knob is
+also gone from ``SimParams.cfg``. The Python Studio bindings do not expose it.
 
 Backend and graphics-context integrity failures are terminal. Examples include
 ``render backend is disabled``, ``backend is not initialized``, and
