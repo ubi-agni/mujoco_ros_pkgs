@@ -3,6 +3,7 @@
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_nexus/studio/control_api_service.hpp>
 #include <mujoco_nexus/studio/studio_host_harness.hpp>
+#include <mujoco_nexus/studio/studio_server.hpp>
 
 #include <gtest/gtest.h>
 
@@ -37,6 +38,30 @@ protected:
 
 	StudioHostHarness harness_;
 };
+
+// Flavors without camera planes (DDS, the plain server) derive render_backend from this.
+TEST(StudioHostGfxMode, HeadlessNamesAreWindowless)
+{
+	using mujoco_nexus::studio::IsHeadlessGfxMode;
+	EXPECT_TRUE(IsHeadlessGfxMode("vulkan_software"));
+	EXPECT_TRUE(IsHeadlessGfxMode("opengl_headless"));
+	EXPECT_TRUE(IsHeadlessGfxMode("opengl_software"));
+	EXPECT_FALSE(IsHeadlessGfxMode("vulkan"));
+	EXPECT_FALSE(IsHeadlessGfxMode("opengl"));
+	EXPECT_FALSE(IsHeadlessGfxMode(""));
+}
+
+// A headless host without camera planes creates no renderer, so it starts with no display and no Vulkan driver at
+// all. The loader sees no ICD (set before anything loads it); a Filament start would fail the Vulkan probe.
+TEST_F(StudioHostHarnessTest, HeadlessStartsWithoutDisplayAndWithoutVulkanIcd)
+{
+	ASSERT_EQ(setenv("VK_ICD_FILENAMES", "/nonexistent/no_vulkan_icd.json", 1), 0);
+	ASSERT_EQ(setenv("VK_DRIVER_FILES", "/nonexistent/no_vulkan_icd.json", 1), 0);
+	ASSERT_EQ(unsetenv("DISPLAY"), 0);
+	ASSERT_EQ(unsetenv("WAYLAND_DISPLAY"), 0);
+	harness_.Start(DefaultWorldOptions());
+	EXPECT_TRUE(harness_.ready());
+}
 
 TEST_F(StudioHostHarnessTest, HandleSetPauseDrivesTheLiveHost)
 {

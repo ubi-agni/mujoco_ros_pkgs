@@ -106,16 +106,18 @@ void StudioHostHarness::Start(StudioHostHarnessOptions options)
 
 	StudioServerOptions &server = impl.server_options;
 	server                      = {};
-	server.gfx_mode             = options.headless ? "vulkan_software" : "";
-	server.modelfile            = options.modelfile;
-	server.start_paused         = options.start_paused;
-	server.eval_mode            = options.eval_mode;
-	server.admin_hash           = options.admin_hash;
-	server.config_source        = &impl.config;
-	server.time_publisher       = &impl.clock;
-	server.handle_signals       = false;
-	server.quit_requested       = [&impl] { return impl.quit.load() && (!impl.quit_gate || impl.quit_gate->load()); };
-	server.on_ready             = [&impl](StudioServerHandle &handle) {
+	// The harness has no camera planes, so headless (render_backend off) creates no Filament and needs no Vulkan driver.
+	server.gfx_mode       = options.headless ? "vulkan_software" : "";
+	server.render_backend = !options.headless;
+	server.modelfile      = options.modelfile;
+	server.start_paused   = options.start_paused;
+	server.eval_mode      = options.eval_mode;
+	server.admin_hash     = options.admin_hash;
+	server.config_source  = &impl.config;
+	server.time_publisher = &impl.clock;
+	server.handle_signals = false;
+	server.quit_requested = [&impl] { return impl.quit.load() && (!impl.quit_gate || impl.quit_gate->load()); };
+	server.on_ready       = [&impl](StudioServerHandle &handle) {
       impl.handle = &handle;
       impl.app_ready.store(true);
 	};

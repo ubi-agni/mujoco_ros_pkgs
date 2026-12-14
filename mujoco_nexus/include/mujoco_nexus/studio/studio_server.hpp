@@ -79,6 +79,10 @@ struct StudioServerOptions
 {
 	/// Studio graphics mode; empty selects Studio's default.
 	std::string gfx_mode;
+	/// False starts a headless host with no Filament renderer: no Vulkan or display driver is needed and no frame is
+	/// drawn, so only physics, the Control API and web viewers run. Needs a headless `gfx_mode`; Studio refuses to
+	/// start otherwise. True (default) creates the renderer.
+	bool render_backend = true;
 	/// Initial load inputs, resolved by ResolveInitialLoad unless `resolve_initial_load` is set.
 	std::string modelfile;
 	std::optional<DescriptionBundle> bundle;
@@ -135,5 +139,10 @@ struct StudioServerOptions
  * Returns non-zero, without "ready", when the initial load fails; nothing falls back to an empty scene.
  */
 int RunStudioServer(const StudioServerOptions &options);
+
+/// True when `gfx_mode` names a windowless Studio mode (`vulkan_software` and its `opengl_headless` / `opengl_software`
+/// aliases). A flavor with no camera planes uses it to set `render_backend = false`: headless without offscreen
+/// cameras needs no renderer.
+bool IsHeadlessGfxMode(const std::string &gfx_mode);
 
 } // namespace mujoco_nexus::studio

@@ -80,6 +80,10 @@ public:
 		GraphicsMode gfx_mode = GraphicsMode::FilamentVulkan;
 		bool hide_window      = false;
 
+		// False creates no Filament renderer, so no Vulkan or display driver is needed; only valid with a headless
+		// gfx_mode. Render, RenderToTexture and the scene stay inert, and the host only steps the simulation.
+		bool render_backend = true;
+
 		// The initial GUI theme. If set, overrides the default (kLight).
 		std::optional<GuiTheme> initial_theme;
 
@@ -478,6 +482,7 @@ private:
 	std::string app_title_;
 	std::string ini_path_;
 	bool hide_window_;
+	bool render_backend_;
 
 	ModelKind model_kind_ = kEmptyModel;
 	std::string model_path_;

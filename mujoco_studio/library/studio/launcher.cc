@@ -65,6 +65,10 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	}
 	// Headless never shows a UI (including auto-fallback). hide_window follows the final gfx mode.
 	const bool hide_window = IsHeadless(gfx_mode);
+	if (!config.render_backend && !hide_window) {
+		throw std::invalid_argument("LaunchStudio: render_backend=false needs a headless gfx mode, got '" +
+		                            std::string(GraphicsModeToString(gfx_mode)) + "'");
+	}
 	if (config.log_debug) {
 		config.log_debug("Studio launch: gfx_mode=" + std::string(GraphicsModeToString(gfx_mode)) +
 		                 ", hide_window=" + (hide_window ? "true" : "false") + (fallback ? " (auto offscreen)" : ""));
@@ -81,6 +85,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	    .ini_path               = ini_path,
 	    .gfx_mode               = gfx_mode,
 	    .hide_window            = hide_window,
+	    .render_backend         = config.render_backend,
 	    .title                  = config.title,
 	    .may_mutate             = std::move(config.may_mutate),
 	    .viewer_role            = std::move(config.viewer_role),

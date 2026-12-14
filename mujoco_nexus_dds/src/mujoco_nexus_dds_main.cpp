@@ -53,7 +53,7 @@ void PrintUsage(const char *exe)
 	    "  /Reply; <prefix> defaults to mujoco/<sim_name>/ and <sim_name> to mujoco_server. Sim time is published\n"
 	    "  on <prefix>clock. The simulation starts paused unless --unpause is given.\n"
 	    "  gfx modes: opengl, vulkan, vulkan_software (opengl_headless and opengl_software are aliases of it);\n"
-	    "  --headless picks vulkan_software, which needs no display server but a Vulkan driver (GPU or lavapipe).\n",
+	    "  --headless picks vulkan_software: no display server, and no renderer or Vulkan driver (no camera planes).\n",
 	    exe);
 }
 
@@ -198,6 +198,8 @@ int main(int argc, char **argv)
 		mujoco_nexus::studio::StudioServerOptions server;
 		server.gfx_mode =
 		    config.GetString("gfx").value_or(config.GetBool("headless").value_or(false) ? "vulkan_software" : "");
+		// The Control API has no camera planes, so a headless host has no frame consumer: no Filament, no Vulkan driver.
+		server.render_backend  = !mujoco_nexus::studio::IsHeadlessGfxMode(server.gfx_mode);
 		server.modelfile       = config.GetString("model_file").value_or("");
 		server.start_paused    = !config.GetBool("unpause").value_or(false);
 		server.eval_mode       = eval_mode;

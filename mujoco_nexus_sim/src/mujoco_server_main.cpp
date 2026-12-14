@@ -28,16 +28,18 @@ struct Options
 
 void PrintUsage(const char *exe)
 {
-	std::printf("usage: %s [--gfx=<mode>] [--model_file=<path> | <path>] [--urdf=<path> [--srdf=<path>]]\n"
-	            "          [--convert_ascii_stl] [--generate_actuators] [--attach_prefix=<prefix>]\n"
-	            "          [--base_mode=auto|fixed|free] [--sim_time_rewind]\n"
-	            "  gfx modes: opengl, vulkan, vulkan_software (opengl_headless and opengl_software are aliases of it);\n"
-	            "  vulkan_software needs no display server but a Vulkan driver (GPU or lavapipe)\n"
-	            "  --urdf converts a robot description and composes it into --model_file, or into the built-in\n"
-	            "  default world when no model file is given. Without --urdf and a model file an empty scene opens.\n"
-	            "  --sim_time_rewind lets sim time follow the state backwards on reload and history scrub; without\n"
-	            "  it sim time never decreases.\n",
-	            exe);
+	std::printf(
+	    "usage: %s [--gfx=<mode>] [--model_file=<path> | <path>] [--urdf=<path> [--srdf=<path>]]\n"
+	    "          [--convert_ascii_stl] [--generate_actuators] [--attach_prefix=<prefix>]\n"
+	    "          [--base_mode=auto|fixed|free] [--sim_time_rewind]\n"
+	    "  gfx modes: opengl, vulkan, vulkan_software (opengl_headless and opengl_software are aliases of it);\n"
+	    "  vulkan_software is windowless: it needs no display server, and since this server has no camera planes it\n"
+	    "  creates no renderer, so no Vulkan driver either\n"
+	    "  --urdf converts a robot description and composes it into --model_file, or into the built-in\n"
+	    "  default world when no model file is given. Without --urdf and a model file an empty scene opens.\n"
+	    "  --sim_time_rewind lets sim time follow the state backwards on reload and history scrub; without\n"
+	    "  it sim time never decreases.\n",
+	    exe);
 }
 
 // Returns false (after printing) on a malformed command line.
@@ -126,6 +128,8 @@ int main(int argc, char **argv)
 	server.config_source   = &config;
 	server.time_publisher  = &clock;
 	server.log_prefix      = kLogPrefix;
+	// No camera planes here, so a headless host has no frame consumer: no Filament, no Vulkan driver.
+	server.render_backend = !mujoco_nexus::studio::IsHeadlessGfxMode(options.gfx_mode);
 	try {
 		server.bundle = mujoco_nexus::TryParseDescriptionBundleFromMap(options.description);
 	} catch (const std::exception &e) {

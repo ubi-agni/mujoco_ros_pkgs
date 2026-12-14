@@ -155,6 +155,7 @@ App::App(Config config)
     : app_title_(std::move(config.title))
     , ini_path_(std::move(config.ini_path))
     , hide_window_(config.hide_window)
+    , render_backend_(config.render_backend)
     , may_mutate_(std::move(config.may_mutate))
     , reload_world_available_(std::move(config.reload_world_available))
     , reload_world_(std::move(config.reload_world))
@@ -276,8 +277,13 @@ static void BindFilamentEditorScene(mjrfScene *scene)
 
 void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 {
-	// Before anything is torn down: Filament cannot report a missing Vulkan device, it ends the process.
-	if (IsVulkan(mode)) {
+	if (!render_backend_ && !IsHeadless(mode)) {
+		throw std::invalid_argument("App: a host without a render backend must be headless, not '" +
+		                            std::string(GraphicsModeToString(mode)) + "'");
+	}
+	// Before anything is torn down: Filament cannot report a missing Vulkan device, it ends the process. A host
+	// without a render backend creates no Filament, so it needs no Vulkan device either.
+	if (render_backend_ && IsVulkan(mode)) {
 		if (const std::string &reason = VulkanUnavailableReason(); !reason.empty()) {
 			throw std::runtime_error("Vulkan rendering is unavailable: " + reason);
 		}
@@ -293,29 +299,33 @@ void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 	window_config.hide_window = hide_window_;
 	window_                   = std::make_unique<Window>(app_title_, width, height, window_config);
 
-	mjrfContextConfig renderer_config;
-	mjrf_defaultContextConfig(&renderer_config);
-	renderer_config.native_window      = window_->GetNativeWindowHandle();
-	renderer_config.software_rendering = IsSoftware(mode);
-	renderer_config.graphics_api       = IsOpenGl(mode) || IsWebGl(mode) ? mjGRAPHICS_API_OPENGL : mjGRAPHICS_API_VULKAN;
-	renderer_                          = std::make_unique<Renderer>(renderer_config);
-	if (log_debug_) {
-		const char *env = std::getenv("MUJOCO_FILAMENT_FEATURE_LEVEL");
-		log_debug_("Filament tier chosen: active=FEATURE_LEVEL_" + std::to_string(renderer_->GetFeatureLevel()) +
-		           " (MUJOCO_FILAMENT_FEATURE_LEVEL=" + (env && *env ? env : "unset") + ")");
+	// No render backend: no renderer and no ImGui bridge, so Render() and the scene stay inert. The native Dear ImGui
+	// context still builds frames without drawing them; its font texture is never serviced, which Dear ImGui allows.
+	if (render_backend_) {
+		mjrfContextConfig renderer_config;
+		mjrf_defaultContextConfig(&renderer_config);
+		renderer_config.native_window      = window_->GetNativeWindowHandle();
+		renderer_config.software_rendering = IsSoftware(mode);
+		renderer_config.graphics_api = IsOpenGl(mode) || IsWebGl(mode) ? mjGRAPHICS_API_OPENGL : mjGRAPHICS_API_VULKAN;
+		renderer_                    = std::make_unique<Renderer>(renderer_config);
+		if (log_debug_) {
+			const char *env = std::getenv("MUJOCO_FILAMENT_FEATURE_LEVEL");
+			log_debug_("Filament tier chosen: active=FEATURE_LEVEL_" + std::to_string(renderer_->GetFeatureLevel()) +
+			           " (MUJOCO_FILAMENT_FEATURE_LEVEL=" + (env && *env ? env : "unset") + ")");
+		}
+
+		// Define two render targets: one for rendering to the window, and one for
+		// RenderToTexture.
+		mjrfRenderTargetConfig config;
+		mjrf_defaultRenderTargetConfig(&config);
+		config.color_format = mjPIXEL_FORMAT_RGB8;
+		config.depth_format = mjPIXEL_FORMAT_DEPTH32F;
+		renderer_->CreateRenderTarget("pixels", config);
+		renderer_->CreateRenderTarget("tmp", config);
+		BindFilamentEditorScene(renderer_->GetScene("studio"));
+
+		imgui_bridge_ = std::make_unique<ImguiBridge>(renderer_->GetContext(), renderer_->GetScene("ux"));
 	}
-
-	// Define two render targets: one for rendering to the window, and one for
-	// RenderToTexture.
-	mjrfRenderTargetConfig config;
-	mjrf_defaultRenderTargetConfig(&config);
-	config.color_format = mjPIXEL_FORMAT_RGB8;
-	config.depth_format = mjPIXEL_FORMAT_DEPTH32F;
-	renderer_->CreateRenderTarget("pixels", config);
-	renderer_->CreateRenderTarget("tmp", config);
-	BindFilamentEditorScene(renderer_->GetScene("studio"));
-
-	imgui_bridge_ = std::make_unique<ImguiBridge>(renderer_->GetContext(), renderer_->GetScene("ux"));
 
 	// TODO: Figure out why this breaks on some platforms.
 	// LoadSettings();
@@ -978,6 +988,12 @@ void App::Render()
 	const float scale      = window_->GetScale();
 	const mjrRect viewport = { 0, 0, static_cast<int>(width * scale), static_cast<int>(height * scale) };
 
+	if (!renderer_) {
+		// No render backend: nothing to draw or present, but the frame still ends.
+		window_->EndFrame();
+		return;
+	}
+
 	if (model_scene_) {
 		// Finish the prior onscreen GPU frame before mutating Filament scene objects.
 		renderer_->WaitForPendingGpuWork();
@@ -1005,6 +1021,10 @@ void App::Render()
 
 std::span<const std::byte> App::RenderToTexture(mjvCamera *camera, int width, int height)
 {
+	if (!renderer_) {
+		// An empty image must never pass for a rendered one.
+		throw std::logic_error("App::RenderToTexture: this host has no render backend");
+	}
 	auto target = renderer_->GetRenderTargetHandle("tmp");
 	renderer_->ResizeRenderTarget(target, width, height);
 
@@ -1584,7 +1604,7 @@ void App::InitModelScene()
 {
 	// Ensure all entities in the scene are removed before populating it again.
 	model_scene_.reset();
-	if (has_model()) {
+	if (has_model() && renderer_) {
 		mjrfContext *ctx = renderer_->GetContext();
 		mjrfScene *scene = renderer_->GetScene("studio");
 		model_scene_     = std::make_unique<ModelScene>(ctx, scene, model(), DrawTextAt);
@@ -2349,6 +2369,10 @@ void App::BuildUi(ViewerUiContext &ctx)
 		ImGui::End();
 	}
 
+	if (!renderer_) {
+		// A persisted PiP setting cannot draw without a render backend.
+		tmp_.picture_in_picture = false;
+	}
 	if (native && tmp_.picture_in_picture) {
 		if (ImGui::Begin("Picture-in-Picture", &tmp_.picture_in_picture)) {
 			auto render_cb = [this](const PipState &pip, int width, int height) {
@@ -2422,7 +2446,7 @@ void App::BuildUi(ViewerUiContext &ctx)
 		const float scale = ImGui::GetWindowDpiScale();
 		if (BeginOverlay("Info", OverlayPos::kBottomLeft, workspace_rect, 180.0f * scale)) {
 			InfoGui(model(), data(), step_control_.GetPauseState() == PauseState::kNormalPaused, fps_,
-			        renderer_->GetGpuFrameMs(), timer_prev_.data());
+			        renderer_ ? renderer_->GetGpuFrameMs() : 0.0f, timer_prev_.data());
 		}
 		EndOverlay();
 	}
@@ -3529,6 +3553,10 @@ void App::FileDialogGui(ViewerUiContext &ctx)
 				case FileDialog_SaveScreenshot: {
 					if (!MutationAllowed(ctx.may_mutate)) {
 						WarnMutationDenied("screenshot");
+						break;
+					}
+					if (!renderer_) {
+						mju_warning("Save Screenshot ignored: this host has no render backend");
 						break;
 					}
 					const int width  = window_->GetWidth();

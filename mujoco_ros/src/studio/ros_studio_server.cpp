@@ -281,9 +281,12 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 {
 	StudioServerOptions options;
 	// Headless uses Vulkan without a window, so it needs no display server but a Vulkan driver (GPU or lavapipe).
-	options.gfx_mode  = params.headless || params.no_render ? "vulkan_software" : "";
-	options.modelfile = params.modelfile;
-	options.bundle    = TryParseDescriptionBundleFromMap(params.bundle);
+	const bool headless = params.headless || params.no_render;
+	options.gfx_mode    = headless ? "vulkan_software" : "";
+	// Headless without camera planes has no frame consumer: no Filament, no Vulkan driver.
+	options.render_backend = !headless || PublishesCameras(params);
+	options.modelfile      = params.modelfile;
+	options.bundle         = TryParseDescriptionBundleFromMap(params.bundle);
 	if (options.bundle.has_value()) {
 		options.resolve_initial_load = [modelfile = params.modelfile, bundle = *options.bundle] {
 			return ResolveBundleLoad(modelfile, bundle);

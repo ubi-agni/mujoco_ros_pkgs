@@ -186,8 +186,9 @@ private:
 	std::vector<std::pair<std::string, std::optional<std::string>>> saved_;
 };
 
-// Product headless must not need a display server. A missing Vulkan ICD fails this test on purpose: the image has to
-// provide one (lavapipe or a GPU driver), so the start cannot be skipped.
+// Product headless with offscreen cameras on creates Filament, which must not need a display server. A missing Vulkan
+// ICD fails this test on purpose: the image has to provide one (lavapipe or a GPU driver), so the start cannot be
+// skipped.
 TEST_F(StudioRosHarnessTest, HeadlessStartsWithoutDisplay)
 {
 	ScopedNoDisplay no_display;
@@ -196,17 +197,19 @@ TEST_F(StudioRosHarnessTest, HeadlessStartsWithoutDisplay)
 
 	auto options     = PendulumOptions();
 	options.headless = true;
+	options.param_overrides.emplace_back("render_offscreen", rclcpp::ParameterValue(true));
 	harness_.Start(options);
 	EXPECT_TRUE(harness_.ready());
 	harness_.Shutdown();
 }
 
 // Filament ends the process when no Vulkan device exists, and the probe result is cached per process, so the missing
-// ICD case runs the start test in a child process whose loader finds no driver. The child must fail through the
-// harness error path (gtest exit code 1, probe reason printed), not by an abort or segfault.
+// ICD case (a backend is required: offscreen on) runs the start test in a child process whose loader finds no driver.
+// The child must fail through the harness error path (gtest exit code 1, probe reason printed), not by an abort or
+// segfault.
 TEST(StudioRosHarnessNoVulkan, HeadlessStartsWithoutDisplayFailsLoudWithoutVulkanIcd)
 {
-	char self[4096] = {};
+	char self[4096]      = {};
 	const ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
 	ASSERT_GT(length, 0);
 	const std::string command =
@@ -227,7 +230,56 @@ TEST(StudioRosHarnessNoVulkan, HeadlessStartsWithoutDisplayFailsLoudWithoutVulka
 	EXPECT_NE(output.find("Vulkan rendering is unavailable: "), std::string::npos) << output;
 	EXPECT_NE(output.find("no Vulkan ICD is installed"), std::string::npos) << output;
 	EXPECT_EQ(output.find("FEngine"), std::string::npos) << "Filament started although no Vulkan device exists:\n"
-	                                                      << output;
+	                                                     << output;
+}
+
+// Child half of HeadlessNoOffscreenStartsWithoutDisplayAndWithoutBackend; also a plain no-display start where a driver
+// exists. Headless with render_offscreen off needs no render backend, so the server is ready and publishes no cameras.
+TEST_F(StudioRosHarnessTest, HeadlessNoOffscreenStartsWithoutDisplay)
+{
+	ScopedNoDisplay no_display;
+	ASSERT_EQ(std::getenv("DISPLAY"), nullptr);
+	ASSERT_EQ(std::getenv("WAYLAND_DISPLAY"), nullptr);
+
+	auto options     = PendulumOptions();
+	options.headless = true;
+	options.param_overrides.emplace_back("render_offscreen", rclcpp::ParameterValue(false));
+	harness_.Start(options);
+	ASSERT_TRUE(harness_.ready());
+
+	testing::SpinningClientNode client("harness_no_backend_client");
+	for (const auto &topic : testing::get_available_topics_for_test(client.get())) {
+		EXPECT_EQ(topic.name.find("/cameras/"), std::string::npos) << topic.name << " is a camera topic";
+	}
+	harness_.Shutdown();
+}
+
+// Headless with offscreen off creates no Filament and probes no Vulkan, so it must start where no Vulkan driver
+// exists at all: the child process sees no ICD, and neither the loud probe error nor Filament may appear.
+TEST(StudioRosHarnessNoVulkan, HeadlessNoOffscreenStartsWithoutDisplayAndWithoutBackend)
+{
+	char self[4096]      = {};
+	const ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	ASSERT_GT(length, 0);
+	const std::string command =
+	    "VK_ICD_FILENAMES=/nonexistent/no_vulkan_icd.json VK_DRIVER_FILES=/nonexistent/no_vulkan_icd.json '" +
+	    std::string(self, static_cast<std::size_t>(length)) +
+	    "' --gtest_filter=StudioRosHarnessTest.HeadlessNoOffscreenStartsWithoutDisplay 2>&1";
+	FILE *pipe = popen(command.c_str(), "r");
+	ASSERT_NE(pipe, nullptr);
+	std::string output;
+	char buffer[512];
+	while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+		output += buffer;
+	}
+	const int status = pclose(pipe);
+
+	ASSERT_TRUE(WIFEXITED(status)) << "the child was killed by a signal (Filament abort?):\n" << output;
+	EXPECT_EQ(WEXITSTATUS(status), 0) << output;
+	EXPECT_NE(output.find("[  PASSED  ] 1 test"), std::string::npos) << "the child ran no test:\n" << output;
+	EXPECT_EQ(output.find("Vulkan rendering is unavailable"), std::string::npos) << output;
+	EXPECT_EQ(output.find("FEngine"), std::string::npos) << "Filament started although no backend is needed:\n"
+	                                                     << output;
 }
 
 TEST_F(StudioRosHarnessTest, HarnessStartsPausedAndAdvertisesSetPause)

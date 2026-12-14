@@ -120,6 +120,11 @@ struct LauncherConfig
 
 	std::string gfx_mode = "";
 
+	// False runs the host with no Filament renderer (no Vulkan or display driver needed): Studio only steps the
+	// simulation and serves its viewers. Requires a headless gfx_mode; LaunchStudio throws std::invalid_argument
+	// otherwise, so a visible UI is never silently demoted.
+	bool render_backend = true;
+
 	// Optional verbose breadcrumb sink (empty: silent).
 	std::function<void(const std::string &)> log_debug;
 

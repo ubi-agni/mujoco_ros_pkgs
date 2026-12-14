@@ -10,6 +10,7 @@
 #include <mujoco_nexus/studio/studio_control_backend.hpp>
 #include <mujoco_nexus/studio/web/web_frame.hpp>
 #include <mujoco_nexus/studio/web/web_viewer_listener.hpp>
+#include <studio/hal/graphics_mode.h>
 #include <studio/launcher.h>
 #include <studio/sim/sim_control.h>
 
@@ -204,6 +205,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
 	config.gfx_mode       = options.gfx_mode;
+	config.render_backend = options.render_backend;
 	config.model_file     = load.model_file;
 	config.handle_signals = options.handle_signals;
 	config.num_mj_threads = options.num_mj_threads;
@@ -391,6 +393,12 @@ int RunStudioServer(const StudioServerOptions &options)
 		publisher->ThrowIfFailed();
 	}
 	return rc;
+}
+
+bool IsHeadlessGfxMode(const std::string &gfx_mode)
+{
+	return mujoco::studio::IsHeadless(
+	    mujoco::studio::GraphicsModeFromString(gfx_mode, mujoco::studio::GraphicsMode::FilamentOpenGl));
 }
 
 } // namespace mujoco_nexus::studio
