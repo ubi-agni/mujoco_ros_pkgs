@@ -52,8 +52,8 @@ void PrintUsage(const char *exe)
 	    "  Serves the Control API on DDS domain <id> (default 0) under topics <prefix><service>/Request and\n"
 	    "  /Reply; <prefix> defaults to mujoco/<sim_name>/ and <sim_name> to mujoco_server. Sim time is published\n"
 	    "  on <prefix>clock. The simulation starts paused unless --unpause is given.\n"
-	    "  gfx modes: opengl, vulkan, opengl_headless, opengl_software, vulkan_software; --headless picks\n"
-	    "  opengl_headless (Studio still needs a display or Xvfb).\n",
+	    "  gfx modes: opengl, vulkan, vulkan_software (opengl_headless and opengl_software are aliases of it);\n"
+	    "  --headless picks vulkan_software, which needs no display server but a Vulkan driver (GPU or lavapipe).\n",
 	    exe);
 }
 
@@ -197,7 +197,7 @@ int main(int argc, char **argv)
 
 		mujoco_nexus::studio::StudioServerOptions server;
 		server.gfx_mode =
-		    config.GetString("gfx").value_or(config.GetBool("headless").value_or(false) ? "opengl_headless" : "");
+		    config.GetString("gfx").value_or(config.GetBool("headless").value_or(false) ? "vulkan_software" : "");
 		server.modelfile       = config.GetString("model_file").value_or("");
 		server.start_paused    = !config.GetBool("unpause").value_or(false);
 		server.eval_mode       = eval_mode;

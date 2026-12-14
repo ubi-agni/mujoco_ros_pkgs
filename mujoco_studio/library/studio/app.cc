@@ -57,6 +57,7 @@
 #include "render/filament/support/imgui_bridge.h"
 #include "render/filament/support/renderer.h"
 #include "studio/hal/graphics_mode.h"
+#include "studio/hal/vulkan_probe.h"
 #include "studio/hal/window.h"
 #include "studio/render/model_scene.h"
 #include "studio/sim/model_holder.h"
@@ -275,6 +276,12 @@ static void BindFilamentEditorScene(mjrfScene *scene)
 
 void App::SwitchGraphicsMode(int width, int height, GraphicsMode mode)
 {
+	// Before anything is torn down: Filament cannot report a missing Vulkan device, it ends the process.
+	if (IsVulkan(mode)) {
+		if (const std::string &reason = VulkanUnavailableReason(); !reason.empty()) {
+			throw std::runtime_error("Vulkan rendering is unavailable: " + reason);
+		}
+	}
 	BindFilamentEditorScene(nullptr);
 	model_scene_.reset();
 	imgui_bridge_.reset();
@@ -3400,14 +3407,6 @@ void App::MainMenuGui(ViewerUiContext &ctx)
 				if (ImGui::MenuItem("Filament OpenGL", nullptr,
 				                    window_->GetGraphicsMode() == GraphicsMode::FilamentOpenGl)) {
 					mode = GraphicsMode::FilamentOpenGl;
-				}
-				if (ImGui::MenuItem("Filament OpenGL Headless", nullptr,
-				                    window_->GetGraphicsMode() == GraphicsMode::FilamentOpenGlHeadless)) {
-					mode = GraphicsMode::FilamentOpenGlHeadless;
-				}
-				if (ImGui::MenuItem("Filament OpenGL Software", nullptr,
-				                    window_->GetGraphicsMode() == GraphicsMode::FilamentOpenGlSoftware)) {
-					mode = GraphicsMode::FilamentOpenGlSoftware;
 				}
 				if (ImGui::MenuItem("Filament Vulkan", nullptr,
 				                    window_->GetGraphicsMode() == GraphicsMode::FilamentVulkan)) {

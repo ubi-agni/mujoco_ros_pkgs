@@ -23,14 +23,12 @@ namespace mujoco::studio {
 bool IsFilament(GraphicsMode gfx_mode)
 {
 	return gfx_mode == GraphicsMode::FilamentOpenGl || gfx_mode == GraphicsMode::FilamentVulkan ||
-	       gfx_mode == GraphicsMode::FilamentVulkanSoftware || gfx_mode == GraphicsMode::FilamentWebGl ||
-	       gfx_mode == GraphicsMode::FilamentOpenGlHeadless || gfx_mode == GraphicsMode::FilamentOpenGlSoftware;
+	       gfx_mode == GraphicsMode::FilamentVulkanSoftware || gfx_mode == GraphicsMode::FilamentWebGl;
 }
 
 bool IsOpenGl(GraphicsMode gfx_mode)
 {
-	return gfx_mode == GraphicsMode::FilamentOpenGl || gfx_mode == GraphicsMode::FilamentOpenGlHeadless ||
-	       gfx_mode == GraphicsMode::FilamentOpenGlSoftware;
+	return gfx_mode == GraphicsMode::FilamentOpenGl;
 }
 
 bool IsVulkan(GraphicsMode gfx_mode)
@@ -45,12 +43,12 @@ bool IsWebGl(GraphicsMode gfx_mode)
 
 bool IsHeadless(GraphicsMode gfx_mode)
 {
-	return gfx_mode == GraphicsMode::FilamentOpenGlHeadless || gfx_mode == GraphicsMode::FilamentOpenGlSoftware;
+	return gfx_mode == GraphicsMode::FilamentVulkanSoftware;
 }
 
 bool IsSoftware(GraphicsMode gfx_mode)
 {
-	return gfx_mode == GraphicsMode::FilamentOpenGlSoftware || gfx_mode == GraphicsMode::FilamentVulkanSoftware;
+	return gfx_mode == GraphicsMode::FilamentVulkanSoftware;
 }
 
 GraphicsMode GraphicsModeFromString(std::string_view str, GraphicsMode default_mode)
@@ -59,14 +57,11 @@ GraphicsMode GraphicsModeFromString(std::string_view str, GraphicsMode default_m
 		return GraphicsMode::FilamentOpenGl;
 	} else if (str == "vulkan") {
 		return GraphicsMode::FilamentVulkan;
-	} else if (str == "vulkan_software") {
+	} else if (str == "vulkan_software" || str == "opengl_headless" || str == "opengl_software") {
+		// Filament's OpenGL path opens an X display, so the old OpenGL no-UI names land on the Vulkan tier.
 		return GraphicsMode::FilamentVulkanSoftware;
 	} else if (str == "web" || str == "webgl") {
 		return GraphicsMode::FilamentWebGl;
-	} else if (str == "opengl_headless") {
-		return GraphicsMode::FilamentOpenGlHeadless;
-	} else if (str == "opengl_software") {
-		return GraphicsMode::FilamentOpenGlSoftware;
 	} else if (str.empty()) {
 		return default_mode;
 	} else {
@@ -86,10 +81,6 @@ std::string_view GraphicsModeToString(GraphicsMode gfx_mode)
 			return "vulkan_software";
 		case GraphicsMode::FilamentWebGl:
 			return "webgl";
-		case GraphicsMode::FilamentOpenGlHeadless:
-			return "opengl_headless";
-		case GraphicsMode::FilamentOpenGlSoftware:
-			return "opengl_software";
 	}
 	return "unknown";
 }

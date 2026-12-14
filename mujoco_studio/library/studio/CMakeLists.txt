@@ -35,6 +35,8 @@ target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
         hal/filament_renderer.h
         hal/graphics_mode.cc
         hal/graphics_mode.h
+        hal/vulkan_probe.cc
+        hal/vulkan_probe.h
         hal/window.cc
         hal/window.h
         io/resources.cc

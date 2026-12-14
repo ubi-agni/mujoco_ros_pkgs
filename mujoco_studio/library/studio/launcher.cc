@@ -56,7 +56,7 @@ int LaunchStudio(int argc, char **argv, LauncherConfig config)
 	const char *wayland_display = std::getenv("WAYLAND_DISPLAY");
 	const bool wayland          = (session_type && std::string_view(session_type) == "wayland") || wayland_display;
 	if (config.gfx_mode.empty() && (wayland || (display && strcmp(display, ":20") == 0))) {
-		gfx_mode = GraphicsMode::FilamentOpenGlHeadless;
+		gfx_mode = GraphicsMode::FilamentVulkanSoftware;
 		fallback = true;
 	} else if (wayland && gfx_mode == GraphicsMode::FilamentOpenGl) {
 		mju_error("Wayland does not support '%s' graphics mode. "

@@ -280,8 +280,8 @@ InitialLoad ResolveBundleLoad(const std::string &modelfile, const DescriptionBun
 StudioServerOptions ToServerOptions(const ServerParams &params, const std::string &admin_hash)
 {
 	StudioServerOptions options;
-	// Studio still needs a display in its headless mode; it only hides the window.
-	options.gfx_mode  = params.headless || params.no_render ? "opengl_headless" : "";
+	// Headless uses Vulkan without a window, so it needs no display server but a Vulkan driver (GPU or lavapipe).
+	options.gfx_mode  = params.headless || params.no_render ? "vulkan_software" : "";
 	options.modelfile = params.modelfile;
 	options.bundle    = TryParseDescriptionBundleFromMap(params.bundle);
 	if (options.bundle.has_value()) {

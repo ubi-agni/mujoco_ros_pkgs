@@ -246,7 +246,7 @@ add_test(NAME no_mujoco_env_test_residuals_detects_links
 )
 set_tests_properties(no_mujoco_env_test_residuals_detects_links PROPERTIES TIMEOUT 60)
 
-# Studio needs an X display even in opengl_headless mode. Studio persists its
+# A visible Studio needs an X display; headless (vulkan_software) needs a Vulkan driver instead. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
 set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
 file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")

@@ -226,7 +226,7 @@ struct Harness
 		config.width       = 640;
 		config.height      = 480;
 		config.ini_path    = ini.string();
-		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
 		config.hide_window = true;
 		config.may_mutate  = [this] { return native_allowed.load(); };
 		config.viewer_role = [this] { return ViewerRoleStatus{ .active = native_allowed.load(), .slot_vacant = false }; };
@@ -747,7 +747,7 @@ TEST(StudioViewerUiContext, HostNumMjThreadsOverridesIni)
 	config.width          = 640;
 	config.height         = 480;
 	config.ini_path       = h.ini.string();
-	config.gfx_mode       = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+	config.gfx_mode       = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
 	config.hide_window    = true;
 	config.may_mutate     = [&] { return h.native_allowed.load(); };
 	config.viewer_role    = [&] { return ViewerRoleStatus{ .active = h.native_allowed.load(), .slot_vacant = false }; };
@@ -759,6 +759,22 @@ TEST(StudioViewerUiContext, HostNumMjThreadsOverridesIni)
 	EXPECT_TRUE(AppTestPeer::ThreadPoolUpdatePending(*h.app));
 }
 
+// Every no-visible-UI mode resolves to the one no-display tier; a display-backed OpenGL mode stays visible.
+TEST(StudioViewerUiContext, HeadlessGraphicsModesResolveToVulkanSoftware)
+{
+	using mujoco::studio::GraphicsMode;
+	for (const char *name : { "vulkan_software", "opengl_headless", "opengl_software" }) {
+		const GraphicsMode mode = mujoco::studio::GraphicsModeFromString(name, GraphicsMode::FilamentOpenGl);
+		EXPECT_EQ(mode, GraphicsMode::FilamentVulkanSoftware) << name;
+		EXPECT_TRUE(mujoco::studio::IsHeadless(mode)) << name;
+		EXPECT_TRUE(mujoco::studio::IsSoftware(mode)) << name;
+		EXPECT_TRUE(mujoco::studio::IsVulkan(mode)) << name;
+	}
+	EXPECT_EQ(mujoco::studio::GraphicsModeToString(GraphicsMode::FilamentVulkanSoftware), "vulkan_software");
+	EXPECT_FALSE(mujoco::studio::IsHeadless(GraphicsMode::FilamentOpenGl));
+	EXPECT_FALSE(mujoco::studio::IsHeadless(GraphicsMode::FilamentVulkan));
+}
+
 TEST(StudioViewerUiContext, HeadlessWindowStaysHiddenAfterPresent)
 {
 	Harness h;
@@ -768,7 +784,7 @@ TEST(StudioViewerUiContext, HeadlessWindowStaysHiddenAfterPresent)
 	config.width    = 640;
 	config.height   = 480;
 	config.ini_path = h.ini.string();
-	config.gfx_mode = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+	config.gfx_mode = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
 	// Headless must stay hidden even when hide_window is left false (B: headless ⇒ no UI).
 	config.hide_window = false;
 	config.may_mutate  = [&] { return h.native_allowed.load(); };

@@ -28,17 +28,13 @@ enum class GraphicsMode
 	// The Filament-based renderer running on Vulkan.
 	FilamentVulkan,
 
-	// The Filament-based renderer running on Vulkan using software rendering.
+	// The Filament-based renderer running on Vulkan without a window, so no display server is needed. Filament's device
+	// ranking takes a GPU ICD when one enumerates a device and lavapipe (CPU) otherwise. Every headless mode resolves
+	// here.
 	FilamentVulkanSoftware,
 
 	// The Filament-based renderer running on WebGL.
 	FilamentWebGl,
-
-	// Similar to FilamentOpenGl, but assumes "headless" rendering.
-	FilamentOpenGlHeadless,
-
-	// Similar to FilamentOpenGl, but forces software rendering.
-	FilamentOpenGlSoftware,
 };
 
 bool IsFilament(GraphicsMode gfx_mode);

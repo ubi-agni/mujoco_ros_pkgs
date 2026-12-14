@@ -108,6 +108,9 @@ Window::Window(std::string_view title, int width, int height, Config config)
 {
 	const bool offscreen = IsHeadless(config_.gfx_mode);
 	if (offscreen) {
+		// Without it SDL attaches to a real X/Wayland session when one exists, and fails without one. The SDL_VIDEODRIVER
+		// environment variable still overrides the hint.
+		SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
 		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 		SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 	} else {
@@ -129,7 +132,10 @@ Window::Window(std::string_view title, int width, int height, Config config)
 		window_flags |= SDL_WINDOW_HIDDEN;
 	}
 	if (IsVulkan(config_.gfx_mode)) {
-		window_flags |= SDL_WINDOW_VULKAN;
+		// The dummy video driver rejects SDL_WINDOW_VULKAN, and headless Filament has no swap chain on this window.
+		if (!offscreen) {
+			window_flags |= SDL_WINDOW_VULKAN;
+		}
 	} else if (IsWebGl(config_.gfx_mode)) {
 		window_flags |= SDL_WINDOW_OPENGL;
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);

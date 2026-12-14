@@ -11,6 +11,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rcutils/logging.h>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -18,7 +21,9 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -151,6 +156,78 @@ TEST_F(StudioRosHarnessTest, RefusedOverlappingServerKeepsTheCoreLogRoute)
 	mujoco_nexus::CoreLog(mujoco_nexus::CoreLogLevel::Warn, "core-log-after-refused-overlap");
 	EXPECT_TRUE(capture.Saw("mujoco_server", RCUTILS_LOG_SEVERITY_WARN, "core-log-after-refused-overlap"))
 	    << "the refused server reset the Core log sink of the running one";
+}
+
+// Removes the display variables for one test and restores them, so later tests in the process keep their X display.
+class ScopedNoDisplay
+{
+public:
+	ScopedNoDisplay()
+	{
+		for (const char *name : kNames) {
+			const char *value = std::getenv(name);
+			saved_.emplace_back(name, value != nullptr ? std::optional<std::string>(value) : std::nullopt);
+			unsetenv(name);
+		}
+	}
+	~ScopedNoDisplay()
+	{
+		for (const auto &[name, value] : saved_) {
+			if (value.has_value()) {
+				setenv(name.c_str(), value->c_str(), 1);
+			}
+		}
+	}
+	ScopedNoDisplay(const ScopedNoDisplay &)            = delete;
+	ScopedNoDisplay &operator=(const ScopedNoDisplay &) = delete;
+
+private:
+	static constexpr const char *kNames[] = { "DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE" };
+	std::vector<std::pair<std::string, std::optional<std::string>>> saved_;
+};
+
+// Product headless must not need a display server. A missing Vulkan ICD fails this test on purpose: the image has to
+// provide one (lavapipe or a GPU driver), so the start cannot be skipped.
+TEST_F(StudioRosHarnessTest, HeadlessStartsWithoutDisplay)
+{
+	ScopedNoDisplay no_display;
+	ASSERT_EQ(std::getenv("DISPLAY"), nullptr);
+	ASSERT_EQ(std::getenv("WAYLAND_DISPLAY"), nullptr);
+
+	auto options     = PendulumOptions();
+	options.headless = true;
+	harness_.Start(options);
+	EXPECT_TRUE(harness_.ready());
+	harness_.Shutdown();
+}
+
+// Filament ends the process when no Vulkan device exists, and the probe result is cached per process, so the missing
+// ICD case runs the start test in a child process whose loader finds no driver. The child must fail through the
+// harness error path (gtest exit code 1, probe reason printed), not by an abort or segfault.
+TEST(StudioRosHarnessNoVulkan, HeadlessStartsWithoutDisplayFailsLoudWithoutVulkanIcd)
+{
+	char self[4096] = {};
+	const ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	ASSERT_GT(length, 0);
+	const std::string command =
+	    "VK_ICD_FILENAMES=/nonexistent/no_vulkan_icd.json VK_DRIVER_FILES=/nonexistent/no_vulkan_icd.json '" +
+	    std::string(self, static_cast<std::size_t>(length)) +
+	    "' --gtest_filter=StudioRosHarnessTest.HeadlessStartsWithoutDisplay 2>&1";
+	FILE *pipe = popen(command.c_str(), "r");
+	ASSERT_NE(pipe, nullptr);
+	std::string output;
+	char buffer[512];
+	while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+		output += buffer;
+	}
+	const int status = pclose(pipe);
+
+	ASSERT_TRUE(WIFEXITED(status)) << "the child was killed by a signal (Filament abort?):\n" << output;
+	EXPECT_EQ(WEXITSTATUS(status), 1) << output;
+	EXPECT_NE(output.find("Vulkan rendering is unavailable: "), std::string::npos) << output;
+	EXPECT_NE(output.find("no Vulkan ICD is installed"), std::string::npos) << output;
+	EXPECT_EQ(output.find("FEngine"), std::string::npos) << "Filament started although no Vulkan device exists:\n"
+	                                                      << output;
 }
 
 TEST_F(StudioRosHarnessTest, HarnessStartsPausedAndAdvertisesSetPause)

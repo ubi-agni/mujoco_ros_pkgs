@@ -364,7 +364,7 @@ protected:
 		config.width            = 640;
 		config.height           = 480;
 		config.ini_path         = (dir_ / "studio.ini").string();
-		config.gfx_mode         = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.gfx_mode         = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
 		config.hide_window      = true;
 		config.may_mutate       = [] { return true; };
 		config.viewer_role      = [] { return ViewerRoleStatus{ .active = true, .slot_vacant = false }; };
@@ -654,7 +654,7 @@ TEST_F(LazySpec, ModelWithoutAHostSpecStaysQuiet)
 		config.width       = 320;
 		config.height      = 240;
 		config.ini_path    = (dir / "studio.ini").string();
-		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentOpenGlHeadless;
+		config.gfx_mode    = mujoco::studio::GraphicsMode::FilamentVulkanSoftware;
 		config.hide_window = true;
 		config.may_mutate  = [] { return true; };
 		config.viewer_role = [] { return ViewerRoleStatus{ .active = true, .slot_vacant = false }; };
