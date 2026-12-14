@@ -20,8 +20,9 @@ Initial load can use a description bundle (`urdf_source` / `srdf_source` as
 inject handlers before convert. See the Sphinx Description Bundle and Robot
 Description pages.
 
-ROS 1 exposes runtime tuning through dynamic reconfigure. ROS 2 exposes the
-same runtime option names as regular node parameters.
+ROS 1 `dynamic_reconfigure` / ROS 2 `ros2 param set` for `SimParams` are not
+wired on the Studio host yet (see roadmap `studio-simparams-reconfigure-restore`).
+Use ROS services and Runtime Options until that restore lands.
 
 Runtime Options use one transaction boundary shared by ROS and Python. Field
 names match `RuntimeOptionsSnapshot` (integrator, solver, timestep,

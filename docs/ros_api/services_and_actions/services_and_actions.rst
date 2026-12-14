@@ -103,31 +103,13 @@ When ``eval_mode`` is enabled, mutating or sensitive operations require the requ
 Runtime Parameters
 ------------------
 
-ROS 1 exposes ``mujoco_ros/SimParams`` through dynamic reconfigure.
-ROS 2 exposes the same runtime tuning surface as standard node parameters on ``/mujoco_server``.
-The parameter names are intentionally flat and match the ROS 1 dynamic reconfigure names.
+On the Studio host, ROS 1 ``dynamic_reconfigure`` (``mujoco_ros/SimParams``) and ROS 2
+``ros2 param set`` for the same flat names are **not wired yet**. ``SimParams.cfg`` is still
+generated for the restore, but no server callback applies it. Use Control API / ROS services
+(``set_pause``, ``set_gravity``, Runtime Options services, and related) until that surface is
+restored (roadmap: ``studio-simparams-reconfigure-restore``).
 
-The most important user-facing groups are:
-
-* Pause/resume through ``running``.
-* Runtime ``admin_hash`` updates.
-* Physics options: integrator (``0..4``, including Discrete), friction cone, Jacobian type, and solver.
-* Algorithmic options: timestep, solver iterations/tolerances, CCD, and SDF iteration settings.
-* Physical options: gravity, wind, magnetic field, density, viscosity, and impedance ratio.
-* MuJoCo enable/disable flags such as gravity, contact, actuation, warmstart, and related solver/runtime flags.
-
-``unpause`` is a startup parameter.
-Use ``running`` for runtime pause/resume through dynamic reconfigure in ROS 1 or ``ros2 param set`` in ROS 2.
-
-Example ROS 2 runtime updates:
-
-.. code-block:: bash
-
-   ros2 param set /mujoco_server running false
-   ros2 param set /mujoco_server timestep 0.002
-   ros2 param set /mujoco_server gravity "0 0 -3.71"
-
-Use services for scripted state changes and runtime parameters for interactive physics tuning.
+``unpause`` remains a startup launch parameter.
 
 Plugin Services
 ---------------

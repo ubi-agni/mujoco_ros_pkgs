@@ -38,9 +38,6 @@ Runtime Arguments
 ``no_render``
   Shorthand for ``headless:=true`` and ``render_offscreen:=false``. Use this for compute-only server runs. Defaults to ``false``.
 
-``no_x``
-  Deprecated compatibility option. It is treated as a no-render request when set and should be replaced by ``no_render``.
-
 ``modelfile``
   MuJoCo XML or MJB file. Defaults to empty (no implicit ``pendulum_world.xml``).
 
@@ -191,7 +188,17 @@ tags. Downstream packages own any vendor-specific rewrite or tag schema.
   Automatically exits after this many MuJoCo simulation steps. ``-1`` disables the limit.
 
 ``mujoco_threads``
-  Deprecated. Number of worker threads for MuJoCo's internal engine threadpool (``mju_threadpool``), applied to the simulation data after every model load. The launch file defaults to ``1``; the server falls back to its internal default when the parameter is not set. The request is capped at the number of hardware threads minus one. A pool is only created for values of ``2`` or more; ``1`` (the default) and lower run MuJoCo single-threaded without a pool. Values greater than ``1`` can increase CPU usage because MuJoCo worker threads busy-wait; see `google-deepmind/mujoco#2746 <https://github.com/google-deepmind/mujoco/pull/2746>`_. Only the MuJoCo engine uses this pool: plugins such as the laser run serially, and MuJoCo 3.10 offers no public API for plugin tasks.
+  Deprecated. Number of worker threads for MuJoCo's internal engine threadpool
+  (``mju_threadpool``). Maps to the node parameter ``num_mj_threads`` and seeds
+  Studio's engine thread count at server start (overrides the Studio ini
+  ``nthread``). The Active viewer can still change the count later in the Studio
+  UI. The launch file defaults to ``1``. The request is capped at the number of
+  hardware threads minus one. A pool is only created for values of ``2`` or more;
+  ``1`` (the default) and lower run MuJoCo single-threaded without a pool. Values
+  greater than ``1`` can increase CPU usage because MuJoCo worker threads
+  busy-wait; see `google-deepmind/mujoco#2746
+  <https://github.com/google-deepmind/mujoco/pull/2746>`_. Only the MuJoCo engine
+  uses this pool: plugins such as the laser run serially.
 
 ``mujoco_plugin_config``
   YAML file loaded before the node starts. Use it to define ``MujocoPlugins`` and plugin-specific configuration.
