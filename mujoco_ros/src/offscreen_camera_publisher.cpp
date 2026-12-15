@@ -6,6 +6,8 @@
 #include <exception>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
+#include <utility>
 
 namespace mujoco_nexus::ros {
 
@@ -82,6 +84,7 @@ bool OffscreenCameraPublisher::Load(const mjModel *model, mjData * /*data*/, std
 		return false;
 	}
 	sink_ = make_sink_();
+	std::unordered_map<std::string, std::pair<int, int>> resolutions;
 	for (auto &camera : cameras) {
 		context_.register_static_tf(
 		    StaticTransform{ camera.body_frame, camera.name + "_link", camera.position, camera.orientation });
@@ -90,8 +93,23 @@ bool OffscreenCameraPublisher::Load(const mjModel *model, mjData * /*data*/, std
 		    camera.name + "_link", camera.name + "_optical_frame", { 0.0, 0.0, 0.0 }, { 0.0, -1.0, 0.0, 0.0 } });
 		Published published;
 		published.stream = sink_->Advertise(camera);
+		resolutions.emplace(camera.name, std::make_pair(camera.width, camera.height));
 		published.camera = std::move(camera);
 		cameras_.push_back(std::move(published));
+	}
+	try {
+		const auto status = context_.set_offscreen_camera_resolutions(resolutions);
+		if (!status.ok()) {
+			error = status.message.empty() ? "offscreen camera resolution update failed" : status.message;
+			cameras_.clear();
+			sink_.reset();
+			return false;
+		}
+	} catch (const std::exception &e) {
+		error = e.what();
+		cameras_.clear();
+		sink_.reset();
+		return false;
 	}
 	load_time_ = Seconds(Clock::now() - start).count();
 	if (!cameras_.empty()) {

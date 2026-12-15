@@ -49,8 +49,9 @@ public:
 	};
 
 	virtual ~CameraStreamSink() = default;
-	/// Load, once per camera in model order, before publication starts.
-	virtual Stream Advertise(const ServerCamera &camera) = 0;
+	/// Load, once per camera in model order, before publication starts. May set `camera.width` / `height` from
+	/// `cam_config` (fallback stays the caller's values, normally offwidth x offheight).
+	virtual Stream Advertise(ServerCamera &camera) = 0;
 	/// Publication thread. Planes of camera `index` that currently have a subscriber.
 	virtual rendering::PlaneMask SubscribedPlanes(std::size_t index) const = 0;
 	/// Publication thread. Publishes one rendered plane of camera `index`.

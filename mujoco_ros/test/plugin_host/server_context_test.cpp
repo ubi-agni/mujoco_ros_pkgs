@@ -538,7 +538,7 @@ class RecordingSink final : public CameraStreamSink
 public:
 	explicit RecordingSink(std::shared_ptr<SinkRecord> record) : record_(std::move(record)) {}
 
-	Stream Advertise(const ServerCamera &camera) override
+	Stream Advertise(ServerCamera &camera) override
 	{
 		std::lock_guard<std::mutex> lock(record_->mutex);
 		record_->advertised.push_back(camera);

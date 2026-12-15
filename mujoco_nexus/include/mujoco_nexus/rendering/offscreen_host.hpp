@@ -49,8 +49,13 @@ public:
 	OffscreenHost &operator=(const OffscreenHost &) = delete;
 
 	/// Physics thread, after a model load. Quiesces the previous model, then registers one camera per model camera
-	/// (offwidth x offheight, all planes). The host renders from its own copy of the model.
+	/// (offwidth x offheight, all planes). Call SetCameraResolutions afterward for per-camera sizes. The host renders
+	/// from its own copy of the model.
 	FrameStatus BindModel(const mjModel &model, ModelGeneration generation);
+	/// Updates named cameras to `width` x `height` and resizes the frame layout to the max over all cameras.
+	/// Unlisted cameras keep their current size. Call with no open consumers (e.g. right after BindModel / Load).
+	/// Throws std::invalid_argument for an unknown name or non-positive size; std::logic_error with open consumers.
+	FrameStatus SetCameraResolutions(const std::unordered_map<std::string, std::pair<int, int>> &resolutions);
 	/// Cancels the in-flight turn, waits for it to end, closes all consumers and unbinds the model.
 	void Quiesce();
 
@@ -95,6 +100,7 @@ private:
 	ModelGeneration model_generation_;
 	FrameGeneration frame_generation_;
 	std::unordered_map<std::string, CameraId> cameras_;
+	std::vector<CameraDescriptor> descriptors_;
 	std::unordered_set<std::uint64_t> consumers_;
 	std::unordered_map<std::uint64_t, mjvOption> consumer_options_;
 	std::unordered_map<std::uint64_t, CameraId> consumer_cameras_;

@@ -89,7 +89,7 @@ using Image      = sensor_msgs::msg::Image;
 using CameraInfo = sensor_msgs::msg::CameraInfo;
 using Params     = std::vector<std::pair<std::string, rclcpp::ParameterValue>>;
 
-// The model's offwidth x offheight: the host renders every camera at that size.
+// Default camera size is the model's offwidth x offheight when cam_config has no width/height.
 constexpr unsigned kWidth          = 7;
 constexpr unsigned kHeight         = 4;
 constexpr std::int64_t kTimestepNs = 1000000;
@@ -298,7 +298,6 @@ TEST_F(StudioCameraTest, Default_Cam_Settings)
 	EXPECT_EQ(image.height, kHeight);
 }
 
-// The host renders at the model's offwidth x offheight; cam_config width/height cannot change that.
 TEST_F(StudioCameraTest, Resolution_Settings)
 {
 	StartServer({ CamParam("width", rclcpp::ParameterValue(640)), CamParam("height", rclcpp::ParameterValue(480)) });
@@ -306,8 +305,28 @@ TEST_F(StudioCameraTest, Resolution_Settings)
 	auto images = SubscribeImage(ServerTopic("cameras/test_cam/rgb/image_raw"));
 	ASSERT_TRUE(StepUntil([&] { return images->size() >= 1; }));
 	const auto image = images->Snapshot().front();
-	EXPECT_EQ(image.width, kWidth) << "cam_config.width must not change the host-owned resolution";
-	EXPECT_EQ(image.height, kHeight) << "cam_config.height must not change the host-owned resolution";
+	EXPECT_EQ(image.width, 640u) << "cam_config.width must set the published image width";
+	EXPECT_EQ(image.height, 480u) << "cam_config.height must set the published image height";
+}
+
+TEST_F(StudioCameraTest, PerCameraResolutions_Independent)
+{
+	const std::string model = std::string(TEST_RESOURCES_DIR) + "/studio_two_camera_world.xml";
+	StartServer({ { "cam_config.overview.width", rclcpp::ParameterValue(16) },
+	              { "cam_config.overview.height", rclcpp::ParameterValue(12) },
+	              { "cam_config.wrist.width", rclcpp::ParameterValue(32) },
+	              { "cam_config.wrist.height", rclcpp::ParameterValue(24) } },
+	            model);
+
+	auto overview = SubscribeImage(ServerTopic("cameras/overview/rgb/image_raw"));
+	auto wrist    = SubscribeImage(ServerTopic("cameras/wrist/rgb/image_raw"));
+	ASSERT_TRUE(StepUntil([&] { return overview->size() >= 1 && wrist->size() >= 1; }));
+	const auto overview_image = overview->Snapshot().front();
+	const auto wrist_image    = wrist->Snapshot().front();
+	EXPECT_EQ(overview_image.width, 16u);
+	EXPECT_EQ(overview_image.height, 12u);
+	EXPECT_EQ(wrist_image.width, 32u);
+	EXPECT_EQ(wrist_image.height, 24u);
 }
 
 TEST_F(StudioCameraTest, Stream_BaseTopic_Relative)

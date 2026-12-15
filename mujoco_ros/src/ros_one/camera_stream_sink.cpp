@@ -45,7 +45,7 @@ const char *EncodingOf(rendering::PlaneKind plane)
 
 CameraStreamSink::CameraStreamSink(RosServerContext &context) : context_(context) {}
 
-CameraStreamSink::Stream CameraStreamSink::Advertise(const ServerCamera &camera)
+CameraStreamSink::Stream CameraStreamSink::Advertise(ServerCamera &camera)
 {
 	auto &nh = context_.node_handle();
 	std::string config_root;
@@ -55,9 +55,11 @@ CameraStreamSink::Stream CameraStreamSink::Advertise(const ServerCamera &camera)
 	const auto prefix    = config_root + "/" + camera.name + "/";
 	const int stream_raw = nh.param<int>(prefix + "stream_type", static_cast<int>(rendering::kDEFAULT_CAM_STREAM_TYPE));
 	const double hz      = nh.param<double>(prefix + "frequency", rendering::kDEFAULT_CAM_PUB_FREQ);
-	if (nh.hasParam(prefix + "width") || nh.hasParam(prefix + "height")) {
-		MJR_WARN_STREAM("cam_config/" << camera.name << "/width,height are ignored: host-owned cameras render at the "
-		                              << "model's offwidth x offheight (" << camera.width << "x" << camera.height << ")");
+	if (nh.hasParam(prefix + "width")) {
+		camera.width = nh.param<int>(prefix + "width", camera.width);
+	}
+	if (nh.hasParam(prefix + "height")) {
+		camera.height = nh.param<int>(prefix + "height", camera.height);
 	}
 	const auto topic                       = nh.param<std::string>(prefix + "topic", "cameras/" + camera.name);
 	const std::array<std::string, 3> names = {

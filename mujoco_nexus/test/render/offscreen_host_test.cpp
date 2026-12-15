@@ -270,5 +270,20 @@ TEST(OffscreenHost, BindModelRejectsCamerasOverTheFrameBudget)
 	EXPECT_THROW(host.OpenCamera("cam", kEveryStep, PlaneMask::kRgb), std::logic_error);
 }
 
+TEST_F(OffscreenHostTest, SetCameraResolutionsChangesRenderedPlaneSize)
+{
+	ASSERT_TRUE(host->SetCameraResolutions({ { "cam", { 16, 10 } } }).ok());
+	const auto consumer = host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	sim.data->time      = 0.001;
+	ASSERT_TRUE(host->Submit(*sim.data).ok());
+	ASSERT_TRUE(probe->WaitForRenders(1));
+	sim.data->time = 0.002;
+	ASSERT_TRUE(host->Submit(*sim.data).ok());
+	const auto lease = host->AcquireLatest(consumer, PlaneKind::kRgb);
+	ASSERT_TRUE(lease.has_value());
+	EXPECT_EQ(lease->layout().width, 16);
+	EXPECT_EQ(lease->layout().height, 10);
+}
+
 } // namespace
 } // namespace mujoco_nexus::rendering

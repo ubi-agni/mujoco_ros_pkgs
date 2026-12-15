@@ -17,14 +17,15 @@ namespace mujoco_nexus::ros::ros_one {
  * Publishes host-owned cameras under the server node handle with the established camera topic layout:
  * `<server>/<cam_config/<cam>/topic>/<name_rgb|name_depth|name_segment>/{image_raw,camera_info}` (camera_info latched),
  * frame `<cam>_optical_frame`, stamped with the capture's simulation time. Reads `cam_config/<cam>/{stream_type,
- * frequency,topic,name_rgb,name_depth,name_segment}`; the resolution is the model's offwidth x offheight.
+ * frequency,width,height,topic,name_rgb,name_depth,name_segment}`; missing width/height keep the caller's size
+ * (normally offwidth x offheight).
  */
 class CameraStreamSink final : public mujoco_nexus::ros::CameraStreamSink
 {
 public:
 	explicit CameraStreamSink(RosServerContext &context);
 
-	Stream Advertise(const ServerCamera &camera) override;
+	Stream Advertise(ServerCamera &camera) override;
 	rendering::PlaneMask SubscribedPlanes(std::size_t index) const override;
 	void Publish(std::size_t index, rendering::PlaneKind plane, const rendering::FrameLease &lease) override;
 

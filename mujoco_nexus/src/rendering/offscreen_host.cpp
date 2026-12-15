@@ -93,7 +93,90 @@ FrameStatus OffscreenHost::BindModel(const mjModel &model, ModelGeneration gener
 	model_generation_ = generation;
 	frame_generation_ = next_frame_generation;
 	cameras_          = std::move(cameras);
+	descriptors_      = std::move(descriptors);
 	accepting_        = true;
+	return FrameStatus::Ok();
+}
+
+FrameStatus OffscreenHost::SetCameraResolutions(const std::unordered_map<std::string, std::pair<int, int>> &resolutions)
+{
+	if (resolutions.empty()) {
+		return FrameStatus::Ok();
+	}
+
+	std::vector<CameraDescriptor> descriptors;
+	ModelGeneration model_generation;
+	FrameGeneration frame_generation;
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!model_) {
+			throw std::logic_error("offscreen host has no bound model with cameras");
+		}
+		if (!consumers_.empty()) {
+			throw std::logic_error("offscreen camera resolutions cannot change while consumers are open");
+		}
+		for (const auto &[name, size] : resolutions) {
+			if (cameras_.find(name) == cameras_.end()) {
+				throw std::invalid_argument("offscreen host has no camera '" + name + "'");
+			}
+			if (size.first <= 0 || size.second <= 0) {
+				throw std::invalid_argument("offscreen camera '" + name + "' resolution must be positive");
+			}
+		}
+		descriptors      = descriptors_;
+		model_generation = model_generation_;
+		frame_generation = frame_generation_;
+	}
+
+	for (auto &camera : descriptors) {
+		const auto it = resolutions.find(camera.name);
+		if (it == resolutions.end()) {
+			continue;
+		}
+		camera.width  = it->second.first;
+		camera.height = it->second.second;
+	}
+
+	std::size_t largest_plane_bytes = 0;
+	std::size_t required_slots      = 0;
+	std::size_t required_bytes      = 0;
+	int layout_width                = 0;
+	int layout_height               = 0;
+	try {
+		for (const auto &camera : descriptors) {
+			largest_plane_bytes = std::max(largest_plane_bytes, LargestEnabledPlaneBytes(camera));
+			layout_width        = std::max(layout_width, camera.width);
+			layout_height       = std::max(layout_height, camera.height);
+		}
+		required_slots = ComputeFrameSlotCapacity(descriptors);
+		required_bytes = ComputeFrameByteCapacity(descriptors);
+	} catch (const std::exception &error) {
+		return FrameStatus{ FrameStatusCode::kInvalidLayout, 0, std::nullopt, frame_generation,
+			                 std::string("offscreen cameras have an invalid layout: ") + error.what() };
+	}
+	const auto max_slots = core_.frames().max_slots();
+	const auto max_bytes = core_.frames().max_bytes();
+	if (required_slots > max_slots || required_bytes > max_bytes) {
+		return FrameStatus{ FrameStatusCode::kGenerationCapacityExhausted, 0, std::nullopt, frame_generation,
+			                 "offscreen cameras need " + std::to_string(required_slots) + " frame slots and " +
+			                     std::to_string(required_bytes) + " bytes; the budget is " + std::to_string(max_slots) +
+			                     " slots and " + std::to_string(max_bytes) + " bytes" };
+	}
+	const auto warm_slots            = ComputeWarmSlotCount(max_slots, max_bytes, largest_plane_bytes, required_slots);
+	const auto next_frame_generation = FrameGeneration(frame_generation.value() + 1);
+	const auto status =
+	    core_.Reconfigure(model_generation, next_frame_generation,
+	                      FrameLayout(layout_width, layout_height, largest_plane_bytes), descriptors, warm_slots);
+	if (!status.ok()) {
+		return status;
+	}
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (shutdown_) {
+		return Stopped(next_frame_generation, "offscreen host is shut down");
+	}
+	descriptors_      = std::move(descriptors);
+	frame_generation_ = next_frame_generation;
 	return FrameStatus::Ok();
 }
 
@@ -116,6 +199,7 @@ void OffscreenHost::Quiesce()
 	consumer_options_.clear();
 	consumer_cameras_.clear();
 	cameras_.clear();
+	descriptors_.clear();
 	model_.reset();
 	last_turn_status_ = FrameStatus::Ok();
 	pool_.Deactivate();

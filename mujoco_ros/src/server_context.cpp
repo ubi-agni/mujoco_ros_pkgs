@@ -113,6 +113,15 @@ std::unique_ptr<OffscreenCameraHandle> ServerContext::open_offscreen_camera(cons
 	return std::make_unique<OffscreenCameraHandle>(*offscreen_, camera_name, cadence, planes);
 }
 
+rendering::FrameStatus
+ServerContext::set_offscreen_camera_resolutions(const std::unordered_map<std::string, std::pair<int, int>> &resolutions)
+{
+	if (offscreen_ == nullptr) {
+		throw std::logic_error("server '" + name_ + "' has no host-owned offscreen cameras");
+	}
+	return offscreen_->SetCameraResolutions(resolutions);
+}
+
 void ServerContext::register_static_tf(const StaticTransform &transform)
 {
 	std::lock_guard<std::mutex> lock(static_tf_mutex_);

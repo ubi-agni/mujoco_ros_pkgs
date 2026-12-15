@@ -13,6 +13,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mujoco_nexus::middleware {
@@ -120,6 +122,9 @@ public:
 	/// host-owned offscreen cameras or no bound model, std::invalid_argument for an unknown camera or empty planes.
 	std::unique_ptr<OffscreenCameraHandle>
 	open_offscreen_camera(const std::string &camera_name, std::chrono::nanoseconds cadence, rendering::PlaneMask planes);
+	/// Forwards to OffscreenHost::SetCameraResolutions. Throws when the server has no host-owned offscreen cameras.
+	rendering::FrameStatus
+	set_offscreen_camera_resolutions(const std::unordered_map<std::string, std::pair<int, int>> &resolutions);
 	/// Records `transform`; a repeated child frame replaces the earlier entry. The flavor publishes the full set.
 	void register_static_tf(const StaticTransform &transform);
 
