@@ -130,6 +130,13 @@ if(MJR_STAGE_STUDIO_LIBRARY)
          DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib\")
     "
   )
+  # Catkin linked-devel: NexusStagesStudioLibrary reads TARGET_FILE_DIR (private devel lib), not install/.
+  if(DEFINED CATKIN_DEVEL_PREFIX)
+    file(COPY "${MUJOCO_STUDIO_LIBRARY}" "${MUJOCO_DIR}/lib/assets"
+         DESTINATION "${CATKIN_DEVEL_PREFIX}/lib")
+    file(COPY "${MUJOCO_DIR}/lib/libmujoco.so.${MJR_MUJOCO_PIN}"
+         DESTINATION "${CATKIN_DEVEL_PREFIX}/lib")
+  endif()
 else()
   set(MJR_STUDIO_WILL_STAGE OFF CACHE INTERNAL "")
 endif()

@@ -360,7 +360,9 @@ void OffscreenHost::Shutdown()
 		turn_ready_.notify_all();
 		// Stops a backend blocked in Render() so the in-flight turn, and with it the turn thread, ends.
 		core_.Shutdown();
-		turn_thread_.join();
+		if (turn_thread_.joinable()) {
+			turn_thread_.join();
+		}
 		pool_.Deactivate();
 	});
 }

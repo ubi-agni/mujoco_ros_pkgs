@@ -190,11 +190,12 @@ protected:
 
 	void TearDown() override
 	{
-		app_.reset();
 		if (adapter_) {
 			adapter_->Shutdown();
-			adapter_.reset();
 		}
+		app_.reset();
+		adapter_.reset();
+		offscreen_.Shutdown();
 		fs::remove_all(dir_);
 	}
 

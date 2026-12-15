@@ -721,15 +721,20 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 {
 	ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
 
-	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
-	mujoco_nexus::middleware::MiddlewareCore core(backend);
+	// Heavy Studio/middleware objects are heap-allocated: a ~7KiB TestBody frame on ROS 1 One
+	// reliably trips stack-canary at epilogue (ASAN-clean; -fno-stack-protector masks it).
+	auto backend_holder = std::make_unique<mujoco_nexus::studio::StudioControlBackend>(/*eval_mode=*/false);
+	auto &backend       = *backend_holder;
+	auto core_holder    = std::make_unique<mujoco_nexus::middleware::MiddlewareCore>(backend);
+	auto &core          = *core_holder;
 	NoConfig no_config;
 	core.AttachPorts(no_config, sim_clock);
 	CountingFactory factory;
 	core.AttachPluginFactory(factory);
-	mujoco_nexus::rendering::OffscreenHost offscreen(mujoco_nexus::rendering::CreateDisabledRenderBackend());
-	studio.core = &core;
-	// `core` is a stack local; later tests must see no core rather than a dangling one.
+	auto offscreen_holder =
+	    std::make_unique<mujoco_nexus::rendering::OffscreenHost>(mujoco_nexus::rendering::CreateDisabledRenderBackend());
+	auto &offscreen = *offscreen_holder;
+	studio.core     = core_holder.get();
 	struct ClearCore
 	{
 		~ClearCore() { studio.core = nullptr; }
@@ -754,8 +759,10 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 		return false;
 	};
 	mujoco::studio::RegisterPlugin(spec_probe);
-	mujoco_nexus::studio::StudioAdapter adapter(core, backend, offscreen, /*sim_time_rewind=*/false);
-	studio.adapter = &adapter;
+	auto adapter_holder =
+	    std::make_unique<mujoco_nexus::studio::StudioAdapter>(core, backend, offscreen, /*sim_time_rewind=*/false);
+	auto &adapter  = *adapter_holder;
+	studio.adapter = adapter_holder.get();
 
 	ModelPlugin probe;
 	probe.name              = "studio_adapter_test.probe";
@@ -841,21 +848,24 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	};
 	mujoco::studio::RegisterPlugin(probe);
 
+	std::atomic<bool> quit{ false };
 	mujoco::studio::LauncherConfig config;
-	config.window_width  = 320;
-	config.window_height = 240;
-	config.model_file    = TEST_MODEL_FILE;
-	config.gfx_mode      = "opengl_headless";
-	config.on_app_ready  = [&adapter](SimControl &port) {
+	config.window_width   = 320;
+	config.window_height  = 240;
+	config.model_file     = TEST_MODEL_FILE;
+	config.gfx_mode       = "vulkan_software";
+	config.handle_signals = false;
+	config.quit_requested = [&quit] { return quit.load(); };
+	config.on_app_ready   = [&adapter](SimControl &port) {
       adapter.AttachSimControl(port);
       studio.port.store(&port);
 	};
 
-	DriveResult result;
+	auto result_holder  = std::make_unique<DriveResult>();
+	DriveResult &result = *result_holder;
 	std::thread driver([&] {
 		result = Drive(core, backend, adapter);
-		// Studio's SDL window turns SIGINT into a regular quit, so LaunchStudio returns normally.
-		kill(getpid(), SIGINT);
+		quit.store(true);
 	});
 	char arg0[]         = "studio_adapter_test";
 	char *argv[]        = { arg0, nullptr };
@@ -990,6 +1000,13 @@ TEST(StudioAdapter, CoreAndStudioShareRunStateAndPluginsRunInsideEachStep)
 	EXPECT_TRUE(result.steps_continue_after_bad);
 	EXPECT_EQ(result.generation_after_bad, result.generation_before_bad);
 	EXPECT_EQ(result.models_after_bad, result.models_before_bad);
+
+	studio.adapter = nullptr;
+	adapter_holder.reset();
+	result_holder.reset();
+	offscreen_holder.reset();
+	core_holder.reset();
+	backend_holder.reset();
 }
 
 // Without a running Studio there is nothing to reset or reload; callers (plugins through PluginControlApi)

@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -111,6 +112,8 @@ struct Factory : mujoco_nexus::IPluginAdapterFactory
 	}
 };
 
+static void CloseObjectLauncher();
+
 class SpecEditorCompile : public ::testing::Test
 {
 protected:
@@ -146,9 +149,12 @@ protected:
 
 	void TearDown() override
 	{
-		app_.reset();
+		CloseObjectLauncher();
+		// Close() drops SimControl; keep adapter alive until App joins its physics thread.
 		adapter_->Shutdown();
+		app_.reset();
 		adapter_.reset();
+		offscreen_.Shutdown();
 		fs::remove_all(dir_);
 	}
 
@@ -349,6 +355,63 @@ TEST_F(SpecEditorCompile, SpecEditorCompileRebindsPluginsOnce)
 	EXPECT_EQ(core_.plugin_generation().value() - generation, 1u);
 }
 
+// ObjectLauncher uses App::RecompileModel, which must run post_editor_compile so the adapter rebinds plugins and
+// refreshes the Web publisher's model. Without that, Capture after Launch throws BuildStatePayload size mismatch.
+TEST_F(SpecEditorCompile, ObjectLauncherLaunchRefreshesWebPublisher)
+{
+	mujoco_nexus::studio::web::ModelStore store;
+	std::atomic<int> clients{ 1 };
+	std::mutex payloads_mutex;
+	std::vector<std::vector<std::byte>> payloads;
+	mujoco_nexus::studio::web::WebStatePublisher publisher({
+	    .set_model = [&](std::vector<std::byte> bundle) { return store.SetCurrent(std::move(bundle)); },
+	    .publish_state =
+	        [&](std::vector<std::byte> payload) {
+		        const std::lock_guard<std::mutex> lock(payloads_mutex);
+		        payloads.push_back(std::move(payload));
+	        },
+	    .client_count = [&] { return clients.load(); },
+	});
+	adapter_->AttachWebPublisher(publisher);
+	publisher.OnModelLoaded(model());
+
+	const int loads_before = plugin_loads.load();
+	const int nbody_before = model()->nbody;
+	bool armed             = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = true;
+			armed       = true;
+		}
+	});
+	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
+	bool pressed = false;
+	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
+		if (!std::strcmp(key->name, "ObjectLauncher")) {
+			key->on_key_pressed(key);
+			pressed = true;
+		}
+	});
+	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
+
+	Frames(5);
+	EXPECT_NO_THROW(publisher.ThrowIfFailed());
+	EXPECT_EQ(model()->nbody, nbody_before + 1) << "the projectile was compiled in";
+	EXPECT_EQ(plugin_loads.load() - loads_before, 1) << "PostCompile rebinds plugins after ObjectLauncher Launch";
+	{
+		const std::lock_guard<std::mutex> lock(payloads_mutex);
+		EXPECT_FALSE(payloads.empty()) << "web state kept publishing after Launch";
+	}
+
+	publisher.Stop();
+	adapter_->DetachWebPublisher();
+	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
+		if (!std::strcmp(gui->name, "ObjectLauncher")) {
+			gui->active = false;
+		}
+	});
+}
+
 // ObjectLauncher edits the Spec from its pre_compile hook. A model loaded from a compiled .mjb has no mjSpec, so
 // Launch there must be refused without taking the process down.
 TEST_F(SpecEditorCompile, ObjectLauncherLaunchDoesNotAbort)
@@ -514,63 +577,6 @@ TEST_F(SpecEditorCompile, ObjectLauncherExpiryKeepsSurvivorPose)
 	EXPECT_NEAR(data()->qpos[qadr_after + 0], 6.0, 1e-6) << "survivor x snapped on expiry recompile";
 	EXPECT_NEAR(data()->qpos[qadr_after + 1], 7.0, 1e-6) << "survivor y snapped on expiry recompile";
 	EXPECT_NEAR(data()->qpos[qadr_after + 2], 8.0, 1e-6) << "survivor z snapped on expiry recompile";
-}
-
-// ObjectLauncher uses App::RecompileModel, which must run post_editor_compile so the adapter rebinds plugins and
-// refreshes the Web publisher's model. Without that, Capture after Launch throws BuildStatePayload size mismatch.
-TEST_F(SpecEditorCompile, ObjectLauncherLaunchRefreshesWebPublisher)
-{
-	mujoco_nexus::studio::web::ModelStore store;
-	std::atomic<int> clients{ 1 };
-	std::mutex payloads_mutex;
-	std::vector<std::vector<std::byte>> payloads;
-	mujoco_nexus::studio::web::WebStatePublisher publisher({
-	    .set_model = [&](std::vector<std::byte> bundle) { return store.SetCurrent(std::move(bundle)); },
-	    .publish_state =
-	        [&](std::vector<std::byte> payload) {
-		        const std::lock_guard<std::mutex> lock(payloads_mutex);
-		        payloads.push_back(std::move(payload));
-	        },
-	    .client_count = [&] { return clients.load(); },
-	});
-	adapter_->AttachWebPublisher(publisher);
-	publisher.OnModelLoaded(model());
-
-	const int loads_before = plugin_loads.load();
-	const int nbody_before = model()->nbody;
-	bool armed             = false;
-	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
-		if (!std::strcmp(gui->name, "ObjectLauncher")) {
-			gui->active = true;
-			armed       = true;
-		}
-	});
-	ASSERT_TRUE(armed) << "ObjectLauncher GuiPlugin is registered";
-	bool pressed = false;
-	mujoco::studio::ForEachPlugin<mujoco::studio::KeyHandlerPlugin>([&](auto *key) {
-		if (!std::strcmp(key->name, "ObjectLauncher")) {
-			key->on_key_pressed(key);
-			pressed = true;
-		}
-	});
-	ASSERT_TRUE(pressed) << "ObjectLauncher key handler is registered";
-
-	Frames(5);
-	EXPECT_NO_THROW(publisher.ThrowIfFailed());
-	EXPECT_EQ(model()->nbody, nbody_before + 1) << "the projectile was compiled in";
-	EXPECT_EQ(plugin_loads.load() - loads_before, 1) << "PostCompile rebinds plugins after ObjectLauncher Launch";
-	{
-		const std::lock_guard<std::mutex> lock(payloads_mutex);
-		EXPECT_FALSE(payloads.empty()) << "web state kept publishing after Launch";
-	}
-
-	publisher.Stop();
-	adapter_->DetachWebPublisher();
-	mujoco::studio::ForEachPlugin<mujoco::studio::GuiPlugin>([&](auto *gui) {
-		if (!std::strcmp(gui->name, "ObjectLauncher")) {
-			gui->active = false;
-		}
-	});
 }
 
 } // namespace

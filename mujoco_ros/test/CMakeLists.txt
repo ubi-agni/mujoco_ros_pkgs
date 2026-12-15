@@ -793,10 +793,11 @@ foreach(_nexus_lib mujoco_ros_render_core mujoco_nexus_studio)
   set_tests_properties(${_nexus_lib}_link_boundary PROPERTIES TIMEOUT 30)
 endforeach()
 
+# ROS_LIB_DIR must be this package's lib dir (not a merge-install prefix shared with nexus).
 add_test(NAME NexusStagesStudioLibrary
   COMMAND ${CMAKE_COMMAND}
     "-DNEXUS_LIB_DIR=$<TARGET_FILE_DIR:mujoco_nexus::mujoco_nexus>"
-    "-DROS_LIB_DIR=${CMAKE_INSTALL_PREFIX}/lib"
+    "-DROS_LIB_DIR=$<TARGET_FILE_DIR:${PROJECT_NAME}>"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/nexus_stages_studio_test.cmake
 )
 set_tests_properties(NexusStagesStudioLibrary PROPERTIES TIMEOUT 60)
@@ -863,6 +864,23 @@ if(BUILD_PYTHON_BINDINGS)
     foreach(PY_TEST ${MJR_PYTHON_TESTS})
       add_rostest(launch/${PY_TEST}.test ARGS studio_home:=${MJR_STUDIO_TEST_HOME})
     endforeach()
+    # rostest runs /usr/bin/python3; the MuJoCo pip package often lives in a venv site-packages.
+    find_path(MJR_MUJOCO_PYTHON_DIR NAMES mujoco/__init__.py
+      PATHS
+        "$ENV{HOME}/.venv/lib/python3.12/site-packages"
+        "$ENV{HOME}/.venv/lib/python3.11/site-packages"
+        /usr/lib/python3/dist-packages
+      NO_DEFAULT_PATH
+    )
+    if(MJR_MUJOCO_PYTHON_DIR)
+      get_property(_mjr_py_tests DIRECTORY PROPERTY TESTS)
+      foreach(_t IN LISTS _mjr_py_tests)
+        if(_t MATCHES "rostest.*(python_bindings|description_converter_bindings)")
+          set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT
+            "PYTHONPATH=${MJR_MUJOCO_PYTHON_DIR}:$ENV{PYTHONPATH}")
+        endif()
+      endforeach()
+    endif()
   elseif(ROS_VERSION EQUAL 2)
     foreach(PY_TEST ${MJR_PYTHON_TESTS})
       add_launch_test(launch/${PY_TEST}.test.py
@@ -880,3 +898,65 @@ if(BUILD_PYTHON_BINDINGS)
     endforeach()
   endif()
 endif()
+
+# Lavapipe cannot host many Filament Studio Apps at once; share one GPU lock across those gtests.
+foreach(_filament_studio_test IN ITEMS
+    studio_sim_control_test
+    studio_viewer_ui_context_test
+    studio_filament_feature_level_test
+    studio_adapter_test
+    studio_spec_editor_recompile_test
+    studio_attach_detach_test
+    studio_ros_api_test
+    studio_reload_world_test
+    studio_string_load_test
+    studio_body_geom_edit_test
+    studio_eq_constraint_test
+    studio_initial_joint_states_test
+    studio_lazy_spec_test
+    studio_offscreen_test
+    studio_server_embed_test
+    studio_ros_harness_test
+    web_viewer_listener_test
+    web_frame_test
+    mujoco_render_test
+    mujoco_ros_plugin_test
+    mujoco_server_launch_test
+    mujoco_server_camera_launch_test
+    mujoco_server_plugins_launch_test
+)
+  if(TEST ${_filament_studio_test})
+    set_property(TEST ${_filament_studio_test} APPEND PROPERTY RESOURCE_LOCK filament_vulkan)
+  endif()
+endforeach()
+
+# Default ROS_DOMAIN_ID=0 is shared: parallel servers mix /clock and service replies.
+foreach(_ros_graph_test IN ITEMS
+    mujoco_server_launch_test
+    mujoco_server_camera_launch_test
+    mujoco_server_plugins_launch_test
+    studio_server_embed_test
+    studio_ros_harness_test
+    mujoco_ros_plugin_test
+    mujoco_render_test
+    python_bindings_test
+    python_bindings_plugin_test
+    server_context_test
+    camera_stream_sink_test
+    description_source_resolve_test
+)
+  if(TEST ${_ros_graph_test})
+    set_property(TEST ${_ros_graph_test} APPEND PROPERTY RESOURCE_LOCK ros_graph)
+  endif()
+endforeach()
+
+# Scripted mujoco_server_* startups, in-process MujocoEnv bindings, and the
+# description-bundle harness also share domain 0 and lavapipe Studio hosts.
+get_property(_mjr_dir_tests DIRECTORY PROPERTY TESTS)
+foreach(_t IN LISTS _mjr_dir_tests)
+  if(_t MATCHES "^mujoco_server_" OR _t MATCHES "_bindings" OR
+     _t STREQUAL "description_bundle_integration_test")
+    set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK ros_graph)
+    set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK filament_vulkan)
+  endif()
+endforeach()

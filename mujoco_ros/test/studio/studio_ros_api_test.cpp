@@ -40,6 +40,7 @@ struct AppTestPeer
 	static mjModel *Model(App &app) { return app.model(); }
 	static mjData *Data(App &app) { return app.data(); }
 	static bool Paused(App &app) { return app.step_control_.GetPauseState() != StepControl::PauseState::kUnpaused; }
+	static std::uint64_t ModelChange(App &app) { return app.model_change_; }
 };
 
 } // namespace mujoco::studio
@@ -124,9 +125,11 @@ protected:
 
 	void TearDown() override
 	{
-		app_.reset();
+		// Close() drops SimControl; keep adapter alive until App joins its physics thread.
 		adapter_->Shutdown();
+		app_.reset();
 		adapter_.reset();
+		offscreen_.Shutdown();
 		fs::remove_all(dir_);
 	}
 
@@ -302,12 +305,13 @@ TEST_F(StudioRosApi, ResetPutsTheBodyBackAtItsInitialPose)
 
 TEST_F(StudioRosApi, ReloadEmptyReloadsTheCurrentModel)
 {
-	const mjModel *before = model();
+	// Buffer-backed stock reload may reuse the same mjModel*; model_change_ is the durable rebuild signal.
+	const std::uint64_t before = AppTestPeer::ModelChange(*app_);
 	ASSERT_TRUE(Run([&] { return HandleReload(core_, "", ""); }).success);
-	for (int i = 0; i < 400 && model() == before; ++i) {
+	for (int i = 0; i < 400 && AppTestPeer::ModelChange(*app_) == before; ++i) {
 		Frames(1);
 	}
-	EXPECT_NE(model(), before) << "the host rebuilt the model";
+	EXPECT_GT(AppTestPeer::ModelChange(*app_), before) << "the host rebuilt the model";
 	EXPECT_EQ(model()->nbody, 4);
 }
 

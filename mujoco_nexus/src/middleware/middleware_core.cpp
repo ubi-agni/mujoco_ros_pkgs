@@ -1615,6 +1615,9 @@ void MiddlewareCore::QuiescePlugins()
 
 void MiddlewareCore::InvalidatePluginHandles()
 {
+	if (!plugin_handle_access_) {
+		return;
+	}
 	plugin_handle_access_->CloseAndWait();
 }
 

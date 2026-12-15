@@ -263,6 +263,8 @@ void StudioControlBackend::OnStepCompleted()
 
 void StudioControlBackend::Close()
 {
+	// Drop the SimControl pointer before the App that owns it is destroyed.
+	port_.store(nullptr);
 	std::deque<Request> abandoned;
 	{
 		std::lock_guard<std::mutex> lock(queue_mutex_);

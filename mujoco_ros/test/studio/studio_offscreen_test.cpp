@@ -223,12 +223,15 @@ TEST(StudioOffscreen, HostRendersStateCopiesOnlyForDueConsumers)
 	};
 	mujoco::studio::RegisterPlugin(probe);
 
+	std::atomic<bool> request_quit{ false };
 	mujoco::studio::LauncherConfig config;
-	config.window_width  = 320;
-	config.window_height = 240;
-	config.model_file    = TEST_MODEL_FILE;
-	config.gfx_mode      = "opengl_headless";
-	config.on_app_ready  = [&adapter](SimControl &port) {
+	config.window_width   = 320;
+	config.window_height  = 240;
+	config.model_file     = TEST_MODEL_FILE;
+	config.gfx_mode       = "vulkan_software";
+	config.handle_signals = false;
+	config.quit_requested = [&request_quit] { return request_quit.load(); };
+	config.on_app_ready   = [&adapter](SimControl &port) {
       adapter.AttachSimControl(port);
       studio.port.store(&port);
 	};
@@ -244,7 +247,7 @@ TEST(StudioOffscreen, HostRendersStateCopiesOnlyForDueConsumers)
 	DriveResult result;
 	std::thread driver([&] {
 		result = Drive(core, host);
-		kill(getpid(), SIGINT);
+		request_quit.store(true);
 		// Without the quit hook's wake, Studio's physics join never returns; fail instead of hanging until ctest
 		// kills the test.
 		if (!WaitFor([&] { return launch_returned.load(); }, 20s)) {

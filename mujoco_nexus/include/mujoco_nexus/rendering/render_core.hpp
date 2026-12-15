@@ -107,11 +107,9 @@ private:
 	std::atomic<RenderBackpressurePolicy> backpressure_policy_{ RenderBackpressurePolicy::kDrop };
 	std::atomic<std::uint64_t> backpressure_policy_epoch_{ 0 };
 	std::atomic_bool capacity_wait_cancelled_{ false };
-#ifdef MJR_BUILD_TESTING
-	// Keep storage unconditional: downstream consumers may compile without
-	// MJR_BUILD_TESTING, and public object layout must remain identical.
+	// Storage stays unconditional: consumers may compile without MJR_BUILD_TESTING, and the public
+	// object layout must remain identical (ROS 1 Studio gtests do not get the define via catkin).
 	std::function<void()> capacity_wait_observer_;
-#endif
 	RenderStatus terminal_status_;
 	std::optional<RenderStatus> completed_status_;
 	std::uint64_t last_turn_capture_id_ = 0;

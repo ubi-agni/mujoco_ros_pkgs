@@ -116,9 +116,11 @@ protected:
 
 	void TearDown() override
 	{
-		app_.reset();
+		// Close() drops SimControl; keep adapter alive until App joins its physics thread.
 		adapter_->Shutdown();
+		app_.reset();
 		adapter_.reset();
+		offscreen_.Shutdown();
 		fs::remove_all(dir_);
 	}
 
