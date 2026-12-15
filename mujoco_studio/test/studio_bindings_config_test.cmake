@@ -38,5 +38,5 @@ expect_fail(bindings_unset_studio_off "WITH_STUDIO=OFF" -DWITH_STUDIO=OFF)
 expect_fail(studio_auto "WITH_STUDIO=AUTO" -DWITH_STUDIO=AUTO)
 
 # Without Python bindings the MuJoCo release is still checked.
-expect_fail(no_bindings_no_libmujoco "libmujoco\\.so\\.4\\.0\\.1" -DBUILD_PYTHON_BINDINGS=OFF)
-expect_fail(studio_on_no_libmujoco "libmujoco\\.so\\.4\\.0\\.1" -DWITH_STUDIO=ON)
+expect_fail(no_bindings_no_libmujoco "libmujoco\\.so\\.4\\.1\\.0" -DBUILD_PYTHON_BINDINGS=OFF)
+expect_fail(studio_on_no_libmujoco "libmujoco\\.so\\.4\\.1\\.0" -DWITH_STUDIO=ON)

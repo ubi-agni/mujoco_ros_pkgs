@@ -123,9 +123,7 @@ public:
 	// Renders the given views.
 	void Render(std::span<const View> views);
 
-	// Completes any onscreen GPU frame left in flight. Call before mutating Filament
-	// scene objects (e.g. ModelScene::Sync) so those updates do not race the prior frame.
-	// Onscreen Render leaves the GPU work pending so Update/BuildGui can overlap it.
+	// Waits for an onscreen frame left in flight by Render (no-op if already complete).
 	void WaitForPendingGpuWork();
 
 	float GetGpuFrameMs() const { return gpu_frame_ms_; }

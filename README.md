@@ -65,7 +65,7 @@ Install MuJoCo first. If MuJoCo is installed from a tarball, make sure the
 environment points at it:
 
 ```bash
-export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.0.1
+export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.1.0
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
 export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 ```
@@ -110,7 +110,7 @@ roslaunch mujoco_ros launch_server.launch
 ros2 launch mujoco_ros launch_server.launch.xml
 ```
 
-Browser web viewer (Active by default on headless / first UI claim; needs `pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1`):
+Browser web viewer (Active by default on headless / first UI claim; needs `pip install mujoco-studio==4.1.0 mujoco-studio-wasm==4.1.0`):
 
 ```bash
 roslaunch mujoco_ros launch_server.launch use_sim_time:=false web_viewer:=true

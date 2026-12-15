@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Vendored from mujoco-studio 4.0.1 (mujoco/studio/web/), reformatted with clang-format, otherwise token-identical.
+// Vendored from mujoco-studio 4.1.0 (mujoco/studio/web/), reformatted with clang-format, otherwise token-identical.
 // See README.md.
 
 // This file defines the serialization format for the web viewer's browser

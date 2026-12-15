@@ -4,8 +4,8 @@ Browser state payload codec shared with the stock web client
 (`mujoco-studio-wasm`).
 
 - Source: `mujoco/studio/web/state_payload.{h,cc}` in the `mujoco-studio`
-  4.0.1 sdist.
-- Pin: 4.0.1. The wire format must match the prebuilt WASM client of the same
+  4.1.0 sdist.
+- Pin: 4.1.0. The wire format must match the prebuilt WASM client of the same
   version.
 - Local changes: a provenance comment after the license header, and the
   repository `clang-format` style (the commit hook reformats all C++ files).
@@ -13,7 +13,7 @@ Browser state payload codec shared with the stock web client
 
 Used by the web viewer listener (`mujoco_nexus/src/studio/web/`), which serves
 the browser client of the same version. The listener checks at startup that
-the host MuJoCo library is 4.0.1.
+the host MuJoCo library is 4.1.0.
 
 ## Update procedure
 

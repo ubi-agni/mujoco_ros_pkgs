@@ -19,7 +19,7 @@ set(_counter "${_root}/builds.txt")
 set(_seen "${_root}/child_seen.txt")
 set(_child_build "${_root}/child_build")
 file(MAKE_DIRECTORY "${_mj}/lib" "${_mj}/include/mujoco" "${_src}/build" "${_src_fail}")
-file(WRITE "${_mj}/lib/libmujoco.so.4.0.1" "")
+file(WRITE "${_mj}/lib/libmujoco.so.4.1.0" "")
 file(WRITE "${_mj}/include/mujoco/mujoco.h" "")
 
 # Appends one line per child build to the counter file.
@@ -110,8 +110,8 @@ endfunction()
 function(expect_stamp NAME)
   reference_hash(_hash)
   file(READ "${_mj}/lib/mujoco_studio.stamp" _stamp)
-  if(NOT _stamp STREQUAL "pin=4.0.1\nsource_hash=${_hash}\n")
-    message(FATAL_ERROR "${NAME}: stamp is not pin=4.0.1 plus the tree hash ${_hash}:\n${_stamp}")
+  if(NOT _stamp STREQUAL "pin=4.1.0\nsource_hash=${_hash}\n")
+    message(FATAL_ERROR "${NAME}: stamp is not pin=4.1.0 plus the tree hash ${_hash}:\n${_stamp}")
   endif()
   foreach(_installed lib/libmujoco_studio.so lib/assets/font.ttf
       include/mujoco/studio/sim/sim_control.h)
@@ -182,7 +182,7 @@ expect_ok(wrong_pin 3)
 expect_stamp(wrong_pin)
 
 # A stamp without the tree hash is rejected.
-file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.0.1\n")
+file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.1.0\n")
 expect_ok(missing_hash 4)
 expect_stamp(missing_hash)
 
@@ -223,10 +223,10 @@ endif()
 
 # MUJOCO_DIR missing or without the pinned libmujoco.
 expect_fail(no_mujoco_dir "MUJOCO_DIR")
-expect_fail(missing_dir "libmujoco\\.so\\.4\\.0\\.1" -DMUJOCO_DIR=${_root}/does_not_exist)
-file(REMOVE "${_mj}/lib/libmujoco.so.4.0.1")
-expect_fail(no_libmujoco "libmujoco\\.so\\.4\\.0\\.1" -DMUJOCO_DIR=${_mj})
-file(WRITE "${_mj}/lib/libmujoco.so.4.0.1" "")
+expect_fail(missing_dir "libmujoco\\.so\\.4\\.1\\.0" -DMUJOCO_DIR=${_root}/does_not_exist)
+file(REMOVE "${_mj}/lib/libmujoco.so.4.1.0")
+expect_fail(no_libmujoco "libmujoco\\.so\\.4\\.1\\.0" -DMUJOCO_DIR=${_mj})
+file(WRITE "${_mj}/lib/libmujoco.so.4.1.0" "")
 file(REMOVE "${_mj}/include/mujoco/mujoco.h")
 expect_fail(no_header "mujoco\\.h" -DMUJOCO_DIR=${_mj})
 file(WRITE "${_mj}/include/mujoco/mujoco.h" "")
@@ -248,7 +248,7 @@ expect_stamp(env_dir)
 
 # A failing child build stops the configure and removes the stale stamp, so a half-installed
 # library is never trusted.
-file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.0.1\nsource_hash=stale\n")
+file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.1.0\nsource_hash=stale\n")
 expect_fail(child_fails "simulated offline fetch failure"
   -DMUJOCO_DIR=${_mj} -DMJR_STUDIO_BUILD_DIR=${_root}/child_build_fail
   -DMJR_STUDIO_SOURCE_DIR=${_src_fail})

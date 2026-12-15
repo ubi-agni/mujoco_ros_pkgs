@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Vendored from mujoco-studio 4.0.1 (mujoco/studio/web/), reformatted with clang-format, otherwise token-identical.
+// Vendored from mujoco-studio 4.1.0 (mujoco/studio/web/), reformatted with clang-format, otherwise token-identical.
 // See README.md.
 
 // Wire-format implementation for the web viewer's state payload and model
@@ -39,7 +39,7 @@ namespace {
 // host Python (LP64 / Windows LLP64) and wasm32 (web_client); assert exact byte
 // sizes so any ABI padding drift fails at compile time.
 static_assert(sizeof(mjtNum) == 8 && alignof(mjtNum) == 8);
-static_assert(kRenderStateSize == 1312);
+static_assert(kRenderStateSize == 1332);
 static_assert(sizeof(mjvGeom) == 256);
 
 // Appends raw bytes to the payload buffer.

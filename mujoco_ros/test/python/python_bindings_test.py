@@ -797,7 +797,7 @@ class PythonBindingsTest(unittest.TestCase):
 
         families = {
             "body": "pos quat ipos iquat mass inertia user",
-            "geom": "size pos quat friction solref solimp solmix margin gap rgba user",
+            "geom": "size pos quat friction solref solimp margin gap rgba user",
             "site": "pos quat size rgba user",
             "jnt": "pos axis stiffness range solref solimp margin user",
             "dof": "armature damping frictionloss solref solimp",

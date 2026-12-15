@@ -1,5 +1,5 @@
 // Byte-level tests of mujoco::studio::WebUiPort. Dear ImGui is private to libmujoco_studio, so the Hello and Input
-// fixtures are built by hand from the mujoco-studio 4.0.1 wire layout (mujoco/studio/web/ui_codec.h) and replies are
+// fixtures are built by hand from the mujoco-studio 4.1.0 wire layout (mujoco/studio/web/ui_codec.h) and replies are
 // checked by their message headers.
 
 #include <gtest/gtest.h>

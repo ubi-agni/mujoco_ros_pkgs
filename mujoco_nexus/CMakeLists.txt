@@ -25,7 +25,7 @@ else()
   find_package(ament_index_cpp REQUIRED)
   find_package(mujoco_studio REQUIRED)
 endif()
-find_package(mujoco 4.0.1 REQUIRED)
+find_package(mujoco 4.1.0 REQUIRED)
 find_package(tinyxml2 REQUIRED)
 find_package(ZLIB REQUIRED)
 # Boost.Beast (header-only) serves the web viewer.

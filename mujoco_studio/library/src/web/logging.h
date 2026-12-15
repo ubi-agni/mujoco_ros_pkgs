@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Vendored from mujoco-studio 4.0.1 (mujoco/studio/web/), reformatted to repository style. Needed by
+// Vendored from mujoco-studio 4.1.0 (mujoco/studio/web/), reformatted to repository style. Needed by
 // headless_ui_session.cc.
 
 #ifndef MUJOCO_PYTHON_STUDIO_WEB_LOGGING_H_

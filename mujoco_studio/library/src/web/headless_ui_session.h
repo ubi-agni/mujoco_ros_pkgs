@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Vendored from mujoco-studio 4.0.1 (mujoco/studio/web/), reformatted to repository style. Driven by
+// Vendored from mujoco-studio 4.1.0 (mujoco/studio/web/), reformatted to repository style. Driven by
 // studio/web/web_ui_port.cc instead of Python. Upstream's headless_ui_session_test.cc is not ported: it needs Dear
 // ImGui types, which are private to libmujoco_studio; mujoco_ros's studio_web_ui_port_test checks the wire bytes.
 

@@ -31,8 +31,6 @@ add_library(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME} STATIC)
 
 target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
     PRIVATE
-        hal/filament_renderer.cc
-        hal/filament_renderer.h
         hal/graphics_mode.cc
         hal/graphics_mode.h
         hal/vulkan_probe.cc
@@ -76,6 +74,7 @@ target_sources(${MUJOCO_STUDIO_PLATFORM_TARGET_NAME}
         ux/mutation_guard.h
         ux/viewer_role.h
         ux/viewer_ui_context.h
+        ux/filament_gui_plugin.cc
         ux/object_launcher_plugin.cc
         ux/picture_gui.h
         ux/picture_gui.cc

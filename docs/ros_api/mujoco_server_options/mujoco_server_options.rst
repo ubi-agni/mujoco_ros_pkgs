@@ -253,12 +253,12 @@ startup.
 Enable it
 ^^^^^^^^^
 
-1. Install the client files. Both packages must be exactly ``4.0.1``, the
+1. Install the client files. Both packages must be exactly ``4.1.0``, the
    version the server is built against:
 
    .. code-block:: bash
 
-      pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1
+      pip install mujoco-studio==4.1.0 mujoco-studio-wasm==4.1.0
 
    The client files come from ``mujoco-studio-wasm``. The browser assets come
    from ``mujoco-studio``. The server runs ``python3`` from ``PATH`` once at
@@ -290,7 +290,7 @@ Enable it
 3. Open the address from the ``Web viewer ready`` log line in a browser.
 
 Startup fails if the client files are missing or are another version, if the
-port is busy, or if the host MuJoCo library is not ``4.0.1`` (the version the
+port is busy, or if the host MuJoCo library is not ``4.1.0`` (the version the
 browser client embeds). An error in the web viewer while serving ends the
 server with that error. Building the server needs Boost (Beast) and zlib.
 

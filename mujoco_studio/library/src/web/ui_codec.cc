@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Vendored from mujoco-studio 4.0.1 (mujoco/studio/web/), reformatted to repository style.
+// Vendored from mujoco-studio 4.1.0 (mujoco/studio/web/), reformatted to repository style.
 
 #include "ui_codec.h"
 

@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 using mujoco_nexus::studio::web::ParseAssetsToPrefetch;
 using mujoco_nexus::studio::web::ResolveClientAssets;
 
-constexpr char kHint[] = "pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1";
+constexpr char kHint[] = "pip install mujoco-studio==4.1.0 mujoco-studio-wasm==4.1.0";
 
 // The real index.html lists file names with brackets, so the parser must not stop at the first ']'.
 constexpr char kIndexHtml[] = R"(<script>
@@ -57,7 +57,7 @@ protected:
 		old_overlay_env_    = overlay ? overlay : "";
 		// Keep stock pip index unless a test opts into the packaged overlay.
 		setenv("MUJOCO_ROS_WEB_CLIENT_INDEX", "-", 1);
-		FakePython("4.0.1", "4.0.1");
+		FakePython("4.1.0", "4.1.0");
 	}
 
 	void TearDown() override
@@ -120,9 +120,9 @@ TEST_F(WebAssetProbe, PipPackagesLocated)
 {
 	const auto assets = ResolveClientAssets("", "");
 	EXPECT_EQ(fs::path(assets.dist_dir), pip_dist_);
-	EXPECT_EQ(assets.dist_version, "4.0.1");
+	EXPECT_EQ(assets.dist_version, "4.1.0");
 	EXPECT_EQ(fs::path(assets.assets_dir), pip_assets_);
-	EXPECT_EQ(assets.assets_version, "4.0.1");
+	EXPECT_EQ(assets.assets_version, "4.1.0");
 }
 
 TEST_F(WebAssetProbe, DistOverrideWins)
@@ -133,7 +133,7 @@ TEST_F(WebAssetProbe, DistOverrideWins)
 	EXPECT_TRUE(assets.dist_version.empty());
 	EXPECT_EQ(fs::path(assets.assets_dir), pip_assets_);
 
-	FakePython("", "4.0.1");
+	FakePython("", "4.1.0");
 	EXPECT_EQ(fs::path(ResolveClientAssets(dist.string(), "").dist_dir), dist) << "an override needs no package";
 }
 
@@ -156,7 +156,7 @@ TEST_F(WebAssetProbe, IndexOverlayStagesPipDist)
 
 	const auto assets = ResolveClientAssets("", "");
 	EXPECT_NE(fs::path(assets.dist_dir), pip_dist_);
-	EXPECT_EQ(assets.dist_version, "4.0.1");
+	EXPECT_EQ(assets.dist_version, "4.1.0");
 	EXPECT_TRUE(fs::equivalent(fs::path(assets.dist_dir) / "web_client.wasm", pip_dist_ / "web_client.wasm"));
 	std::ifstream in(fs::path(assets.dist_dir) / "index.html");
 	ASSERT_TRUE(in);
@@ -174,39 +174,39 @@ TEST_F(WebAssetProbe, AssetsOverrideWins)
 	EXPECT_TRUE(assets.assets_version.empty());
 	EXPECT_EQ(fs::path(assets.dist_dir), pip_dist_);
 
-	FakePython("4.0.1", "");
+	FakePython("4.1.0", "");
 	EXPECT_EQ(fs::path(ResolveClientAssets("", dir.string()).assets_dir), dir) << "an override needs no package";
 }
 
 TEST_F(WebAssetProbe, WrongWasmVersionThrows)
 {
-	FakePython("4.0.0", "4.0.1");
+	FakePython("4.0.0", "4.1.0");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, "4.0.0");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, kHint);
 }
 
 TEST_F(WebAssetProbe, WrongStudioVersionThrows)
 {
-	FakePython("4.0.1", "4.1.0");
-	ExpectThrowWith([] { ResolveClientAssets("", ""); }, "4.1.0");
+	FakePython("4.1.0", "4.0.0");
+	ExpectThrowWith([] { ResolveClientAssets("", ""); }, "4.0.0");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, kHint);
 }
 
 TEST_F(WebAssetProbe, MissingWasmPackageThrowsWithHint)
 {
-	FakePython("", "4.0.1");
+	FakePython("", "4.1.0");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, "mujoco-studio-wasm");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, kHint);
 }
 
 TEST_F(WebAssetProbe, MissingStudioPackageThrowsWithHint)
 {
-	FakePython("4.0.1", "");
+	FakePython("4.1.0", "");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, "mujoco-studio");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, kHint);
 
 	fs::remove_all(pip_assets_);
-	FakePython("4.0.1", "4.0.1");
+	FakePython("4.1.0", "4.1.0");
 	ExpectThrowWith([] { ResolveClientAssets("", ""); }, kHint);
 }
 

@@ -794,7 +794,7 @@ TEST(WebFrame, CaptureLargerModelWithoutOnModelLoadedFailsLoud)
 // ---- The Web viewer's UI frame in the LaunchStudio loop ----
 
 // Input: header, u64 keys_down[4], ..., f32 framebuffer_scale @296, f32 mouse_pos[2] @300, u16 screen_size[2] @324.
-// A key's bit is its offset from ImGuiKey_NamedKey_BEGIN (mujoco-studio 4.0.1 ui_codec.h).
+// A key's bit is its offset from ImGuiKey_NamedKey_BEGIN (mujoco-studio 4.1.0 ui_codec.h).
 Bytes Input(std::optional<ImGuiKey> key = std::nullopt)
 {
 	Bytes bytes(328);

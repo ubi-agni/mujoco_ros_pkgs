@@ -39,11 +39,16 @@ public:
 	// Function for drawing text at a given position in clip space.
 	using DrawTextAtFn = std::function<void(const char *, float, float, float)>;
 
-	// Creates and adds decorative renderables to the scene. Returns how many of `extra_geoms` did not
-	// fit in the decoration scene and were left out.
+	// Creates and adds decorative renderables to the scene.
+	// Returns how many of `extra_geoms` did not fit in the scene and were left out.
 	int Update(mjData *data, const mjvOption *vis_option, const mjvPerturb *perturb, mjvCamera *camera,
 	           const mjrRect &viewport, DrawTextAtFn draw_text_at_fn = nullptr,
 	           std::span<const mjvGeom> extra_geoms = {});
+
+	// Projects labels from the last Update() into clip space using `camera`
+	// (the GL camera actually rendered for the frame) and passes them to
+	// `draw_text_at_fn`.
+	void ProjectLabels(const mjrCamera &camera, const mjrRect &viewport, DrawTextAtFn draw_text_at_fn) const;
 
 	// Removes all decorative renderables from the scene.
 	void Clear();

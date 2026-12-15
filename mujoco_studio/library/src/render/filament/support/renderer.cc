@@ -31,11 +31,6 @@ namespace mujoco {
 
 Renderer::Renderer(const mjrfContextConfig &config) : ctx_(CreateContext(config)) {}
 
-int Renderer::GetFeatureLevel() const
-{
-	return FilamentContext::downcast(ctx_.get())->GetFeatureLevel();
-}
-
 Renderer::~Renderer()
 {
 	targets_.clear();
@@ -189,6 +184,11 @@ void Renderer::Render(std::span<const View> views)
 	mjrf_defaultFrameStats(&stats);
 	mjrf_getFrameStats(ctx_.get(), frame, &stats);
 	gpu_frame_ms_ = stats.frame_rate > 0 ? 1000.0 / stats.frame_rate : 0;
+}
+
+int Renderer::GetFeatureLevel() const
+{
+	return FilamentContext::downcast(ctx_.get())->GetFeatureLevel();
 }
 
 void Renderer::WaitForPendingGpuWork()

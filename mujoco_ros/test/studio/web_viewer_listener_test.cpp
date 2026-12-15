@@ -1084,7 +1084,9 @@ TEST_F(WebViewerListenerTest, DropRefusesAFileAboveTheLimitWith1009)
 	WebViewerListener &listener = StartWithUi();
 	const auto holder           = ClaimUi("a");
 	const auto drop             = Ws("/drop?sid=a");
-	EXPECT_EQ(DropFiles(*drop, { { "big.xml", std::string(4096, 'x') } }, false), 1009);
+	// Content must fit the socket's read_message_max (max_file + 4 + max_name) so the
+	// frame reaches OnDropMessage, which then refuses with 1009 for max_file_bytes.
+	EXPECT_EQ(DropFiles(*drop, { { "big.xml", std::string(2050, 'x') } }, false), 1009);
 	EXPECT_FALSE(WaitFor([&] { return listener.TakeDroppedModel().has_value(); }, 200ms));
 
 	const auto fits = Ws("/drop?sid=a");

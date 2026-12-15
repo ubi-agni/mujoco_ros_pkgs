@@ -33,7 +33,7 @@ using Bytes         = std::vector<std::byte>;
 
 inline constexpr std::chrono::seconds kTimeout{ 5 };
 
-// ---- Studio UI wire fixtures (mujoco-studio 4.0.1 ui_codec.h layout; see studio_web_ui_port_test.cpp) ----
+// ---- Studio UI wire fixtures (mujoco-studio 4.1.0 ui_codec.h layout; see studio_web_ui_port_test.cpp) ----
 
 inline constexpr std::uint8_t kCodecVersion = 1;
 inline constexpr std::uint8_t kKindHello    = 1;

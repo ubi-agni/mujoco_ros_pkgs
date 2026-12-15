@@ -28,7 +28,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 project(
   mujoco_studio
-  VERSION 4.0.1
+  VERSION 4.1.0
   DESCRIPTION "MuJoCo Studio library"
   LANGUAGES C CXX
 )

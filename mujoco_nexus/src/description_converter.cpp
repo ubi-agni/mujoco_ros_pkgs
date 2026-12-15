@@ -1329,6 +1329,8 @@ std::optional<std::string> ComputeModelCacheKey(const std::string &urdf_path, co
 		key << basename << '\0' << HashFileBytesForModelCache(dir + basename) << '\0';
 	key << mesh_options.convert_ascii_stl << '\0' << generate_actuators << '\0';
 	key << (srdf_path.empty() ? std::string() : HashFileBytesForModelCache(srdf_path));
+	// MJB layout is pin-specific; without this, a MuJoCo bump reuses stale cache hits.
+	key << '\0' << mj_versionString();
 
 	std::ostringstream hex;
 	hex << std::hex << std::hash<std::string>{}(key.str());
@@ -1343,7 +1345,8 @@ std::string ComputeDefaultWorldModelCacheKey(const std::string &robot_key, const
 {
 	std::ostringstream key;
 	key << robot_key << '\0' << attach_prefix << '\0' << static_cast<int>(base_mode) << '\0'
-	    << HashFileBytesForModelCache(MujocoNexusSharePath() + "/assets/default_world.xml");
+	    << HashFileBytesForModelCache(MujocoNexusSharePath() + "/assets/default_world.xml") << '\0'
+	    << mj_versionString();
 	std::ostringstream hex;
 	hex << std::hex << std::hash<std::string>{}(key.str());
 	return hex.str();
@@ -1613,7 +1616,7 @@ std::string HashComposeInputs(const std::string &robot_cache_path, const std::st
 	    << HashFileBytesForModelCache(world_mjcf_path.empty() ? MujocoNexusSharePath() + "/assets/default_world.xml" :
 	                                                            world_mjcf_path)
 	    << '\0' << options.prefix << '\0' << options.world_frame << '\0' << options.robot_root_body << '\0'
-	    << static_cast<int>(options.base_mode) << '\0';
+	    << static_cast<int>(options.base_mode) << '\0' << mj_versionString() << '\0';
 	key.precision(17);
 	for (int i = 0; options.pos != nullptr && i < 3; ++i)
 		key << options.pos[i] << ',';

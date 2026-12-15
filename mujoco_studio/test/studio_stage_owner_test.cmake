@@ -9,7 +9,7 @@ file(REMOVE_RECURSE "${_root}")
 set(_mj "${_root}/mujoco")
 set(_src "${_root}/tree")
 file(MAKE_DIRECTORY "${_mj}/lib" "${_mj}/include/mujoco/studio/sim" "${_src}")
-file(WRITE "${_mj}/lib/libmujoco.so.4.0.1" "")
+file(WRITE "${_mj}/lib/libmujoco.so.4.1.0" "")
 file(WRITE "${_mj}/include/mujoco/mujoco.h" "")
 file(WRITE "${_mj}/lib/libmujoco_studio.so" "")
 file(WRITE "${_mj}/include/mujoco/studio/sim/sim_control.h" "")
@@ -17,7 +17,7 @@ file(WRITE "${_src}/b.cc" "beta\n")
 execute_process(
   COMMAND bash -c "find . -type f ! -name 'README*' ! -path './build/*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1"
   WORKING_DIRECTORY "${_src}" OUTPUT_VARIABLE _hash OUTPUT_STRIP_TRAILING_WHITESPACE)
-file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.0.1\nsource_hash=${_hash}\n")
+file(WRITE "${_mj}/lib/mujoco_studio.stamp" "pin=4.1.0\nsource_hash=${_hash}\n")
 
 function(run_case NAME PROJECT EXPECT)
   set(_dir "${_root}/${NAME}_src")

@@ -24,7 +24,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr char kInstallHint[] = "pip install mujoco-studio==4.0.1 mujoco-studio-wasm==4.0.1";
+constexpr char kInstallHint[] = "pip install mujoco-studio==4.1.0 mujoco-studio-wasm==4.1.0";
 constexpr char kOverlayEnv[]  = "MUJOCO_ROS_WEB_CLIENT_INDEX";
 
 // Single-quoted for /bin/sh, so the scripts use double quotes only.

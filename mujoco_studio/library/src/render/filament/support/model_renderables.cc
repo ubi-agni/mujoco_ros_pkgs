@@ -15,6 +15,7 @@
 #include "render/filament/support/model_renderables.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -108,10 +109,11 @@ static bool GetSize(const mjModel *model, mjtGeom type, const mjtNum *size, floa
 		case mjGEOM_HFIELD:
 		case mjGEOM_FLEX:
 		case mjGEOM_SKIN:
+		case mjGEOM_DISC:
 		case mjGEOM_NONE:
 		case mjGEOM_LABEL:
 			return false;
-		case mjNGEOMTYPES:
+		default:
 			mju_warning("Unsupported geom type: %d", type);
 			return false;
 	}
@@ -128,18 +130,25 @@ static void SetGeomMesh(mjrfRenderable *renderable, ModelResources *model_objs, 
 		case mjGEOM_MESH:
 		case mjGEOM_SDF: {
 			const int mesh_id = data_id * 2;
-			mjrf_setRenderableMesh(renderable, model_objs->GetMesh(mesh_id), 0, 0);
+			if (const mjrfMesh *mesh = model_objs->GetMesh(mesh_id)) {
+				mjrf_setRenderableMesh(renderable, mesh, 0, 0);
+			}
 			break;
 		}
 		case mjGEOM_HFIELD: {
-			mjrf_setRenderableMesh(renderable, model_objs->GetHeightField(data_id), 0, 0);
+			if (const mjrfMesh *mesh = model_objs->GetHeightField(data_id)) {
+				mjrf_setRenderableMesh(renderable, mesh, 0, 0);
+			}
 			break;
 		}
 		case mjGEOM_FLEX:
-			mju_error("Flex meshes should be handled separately.");
+			mju_warning("Flex meshes should be handled separately.");
 			break;
 		case mjGEOM_SKIN:
-			mju_error("Skin meshes should be handled separately.");
+			mju_warning("Skin meshes should be handled separately.");
+			break;
+		case mjGEOM_DISC:
+			mju_warning("Disc meshes should be handled separately.");
 			break;
 		case mjGEOM_PLANE:
 		case mjGEOM_SPHERE:
@@ -159,7 +168,7 @@ static void SetGeomMesh(mjrfRenderable *renderable, ModelResources *model_objs, 
 		case mjGEOM_LABEL:
 			// Do nothing.
 			break;
-		case mjNGEOMTYPES:
+		default:
 			mju_warning("Unsupported geom type: %d", type);
 			break;
 	}
@@ -257,9 +266,10 @@ void ModelRenderables::Update(const mjData *data)
 
 	mjrfContext *ctx     = model_resources_->GetContext();
 	const mjModel *model = model_resources_->GetModel();
+	const float3 offset  = ReadFloat3(vopts_.offset);
 
 	for (int i = 0; i < model->ngeom; ++i) {
-		const float3 pos = ReadFloat3(data->geom_xpos, i);
+		const float3 pos = ReadFloat3(data->geom_xpos, i) + offset;
 		const mat3f mat  = ReadMat3(data->geom_xmat, i);
 		mjrf_setRenderablePose(geoms_[i].get(), pos.v, mat.asArray());
 
@@ -281,6 +291,7 @@ void ModelRenderables::Update(const mjData *data)
 			pos = ReadFloat3(meshpos);
 			mat = ReadMat3(meshmat);
 		}
+		pos += offset;
 		mjrf_setRenderablePose(sites_[i].get(), pos.v, mat.asArray());
 
 		mjrfMaterial material = GetMaterial(mjOBJ_SITE, i, data);
@@ -294,9 +305,11 @@ void ModelRenderables::Update(const mjData *data)
 				auto mesh          = CreateFlexMesh(ctx, model, data, i);
 				const auto &slices = flex_slices_[i];
 				for (size_t k = 0; k < slices.size() && k < flexes_[i].size(); ++k) {
-					if (slices[k].elem_count > 0) {
+					if (mesh && slices[k].elem_count > 0) {
 						mjrf_setRenderableMesh(flexes_[i][k].get(), mesh.get(), slices[k].elem_offset, slices[k].elem_count);
 					}
+					// The mesh is built in simulation coordinates.
+					mjrf_setRenderablePose(flexes_[i][k].get(), offset.v, mat3f().asArray());
 					mjrfMaterial material = GetMaterial(mjOBJ_FLEX, i, data, slices[k].matid);
 					mjrf_setRenderableMaterial(flexes_[i][k].get(), &material);
 				}
@@ -350,8 +363,8 @@ void ModelRenderables::Update(const mjData *data)
 					const int e     = j + edgeadr;
 					const int idx0  = model->flex_edge[2 * e];
 					const int idx1  = model->flex_edge[2 * e + 1];
-					const float3 v0 = ReadFloat3(data->flexvert_xpos, vertadr + idx0);
-					const float3 v1 = ReadFloat3(data->flexvert_xpos, vertadr + idx1);
+					const float3 v0 = ReadFloat3(data->flexvert_xpos, vertadr + idx0) + offset;
+					const float3 v1 = ReadFloat3(data->flexvert_xpos, vertadr + idx1) + offset;
 					const int k     = edge_elem(j, idx0, idx1);
 					if (is_box && k >= 0) {
 						const float len   = length(v1 - v0);
@@ -374,8 +387,12 @@ void ModelRenderables::Update(const mjData *data)
 
 	for (int i = 0; i < model->nskin; ++i) {
 		auto mesh = CreateSkinMesh(ctx, model, data, i);
-		mjrf_setRenderableMesh(skins_[i].get(), mesh.get(), 0, 0);
+		if (mesh) {
+			mjrf_setRenderableMesh(skins_[i].get(), mesh.get(), 0, 0);
+		}
 		skin_meshes_[i] = std::move(mesh);
+		// The mesh is built in simulation coordinates.
+		mjrf_setRenderablePose(skins_[i].get(), offset.v, mat3f().asArray());
 
 		mjrfMaterial material = GetMaterial(mjOBJ_SKIN, i, data);
 		mjrf_setRenderableMaterial(skins_[i].get(), &material);
@@ -628,7 +645,7 @@ void ModelRenderables::UpdateSliderCranks(const mjData *data, int actuator_id)
 {
 	auto it = slider_cranks_.find(actuator_id);
 	if (it == slider_cranks_.end()) {
-		mju_error("Slider/crank not found: %d", actuator_id);
+		mju_warning("Slider/crank not found: %d", actuator_id);
 		return;
 	}
 
@@ -639,8 +656,9 @@ void ModelRenderables::UpdateSliderCranks(const mjData *data, int actuator_id)
 
 	const int crank_id      = model->actuator_trnid[2 * actuator_id];
 	const int slider_id     = model->actuator_trnid[2 * actuator_id + 1];
-	const float3 crank_pos  = ReadFloat3(data->site_xpos, crank_id);
-	const float3 slider_pos = ReadFloat3(data->site_xpos, slider_id);
+	const float3 offset     = ReadFloat3(vopts_.offset);
+	const float3 crank_pos  = ReadFloat3(data->site_xpos, crank_id) + offset;
+	const float3 slider_pos = ReadFloat3(data->site_xpos, slider_id) + offset;
 
 	const float3 vec = crank_pos - slider_pos;
 
@@ -754,11 +772,12 @@ void ModelRenderables::UpdateSpatialTendons(const mjData *data, int tendon_id)
 		}
 	}
 
+	const float3 offset = ReadFloat3(vopts_.offset);
 	for (int i = 0; i < point_cache_.size(); i += 2) {
 		mjrfRenderable *renderable = segments[i / 2].get();
 		const float width          = point_cache_[i].w;
-		const float3 p0            = point_cache_[i + 0].xyz;
-		const float3 p1            = point_cache_[i + 1].xyz;
+		const float3 p0            = point_cache_[i + 0].xyz + offset;
+		const float3 p1            = point_cache_[i + 1].xyz + offset;
 		Connect(renderable, p0, p1, width);
 		mjrf_setRenderableMaterial(renderable, &material);
 	}
@@ -1015,12 +1034,12 @@ mjrfMaterial ModelRenderables::GetMaterial(mjtObj obj_type, int obj_index, const
 				}
 			}
 		} else {
-			// For cube maps, if `tex_uniform` is true, then scale the texture so that
-			// it covers a 1x1 area of world space rather than the area of the object.
+			// For cube maps, if `tex_uniform` is true, scale the uvs so projection
+			// uses physical proportions rather than unit object coordinates.
 			if (tex_uniform) {
-				material.uv_scale[0] = 1.0f / (fsize[0] ? fsize[0] : 1.0f);
-				material.uv_scale[1] = 1.0f / (fsize[1] ? fsize[1] : 1.0f);
-				material.uv_scale[2] = 1.0f / (fsize[2] ? fsize[2] : 1.0f);
+				material.uv_scale[0] = fsize[0] ? fsize[0] : 1.0f;
+				material.uv_scale[1] = fsize[1] ? fsize[1] : 1.0f;
+				material.uv_scale[2] = fsize[2] ? fsize[2] : 1.0f;
 			}
 		}
 	}
@@ -1274,12 +1293,23 @@ void ModelRenderables::SetOptions(const mjvOption &opt)
 	if (vopts_.flags[mjVIS_CONVEXHULL] != opt.flags[mjVIS_CONVEXHULL]) {
 		for (int i = 0; i < model->ngeom; ++i) {
 			const mjtGeom geom_type = (mjtGeom)model->geom_type[i];
-			if (geom_type == mjGEOM_MESH || geom_type == mjGEOM_SDF) {
+			// Only colliding meshes show their convex hull.
+			const bool collides = model->geom_contype[i] || model->geom_conaffinity[i];
+			if ((geom_type == mjGEOM_MESH || geom_type == mjGEOM_SDF) && collides) {
 				mjrfRenderable *renderable = geoms_[i].get();
 				const int mesh_id          = model->geom_dataid[i] * 2 + (opt.flags[mjVIS_CONVEXHULL] ? 1 : 0);
 				const mjrfMesh *mesh       = model_resources_->GetMesh(mesh_id);
 				if (mesh) {
 					mjrf_setRenderableMesh(renderable, mesh, 0, 0);
+				}
+			}
+		}
+		// Mesh sites always show their convex hull, which mj_insideSite uses.
+		for (int i = 0; i < model->nsite; ++i) {
+			if (model->site_type[i] == mjGEOM_MESH) {
+				const int mesh_id = model->site_dataid[i] * 2 + (opt.flags[mjVIS_CONVEXHULL] ? 1 : 0);
+				if (const mjrfMesh *mesh = model_resources_->GetMesh(mesh_id)) {
+					mjrf_setRenderableMesh(sites_[i].get(), mesh, 0, 0);
 				}
 			}
 		}

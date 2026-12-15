@@ -3,9 +3,9 @@
 Browser UI codec and headless Dear ImGui session of the stock MuJoCo Studio
 web viewer.
 
-- Source: `mujoco/studio/web/` in the `mujoco-studio` 4.0.1 sdist
+- Source: `mujoco/studio/web/` in the `mujoco-studio` 4.1.0 sdist
   (`ui_codec.{h,cc}`, `headless_ui_session.{h,cc}`, `logging.h`).
-- Pin: 4.0.1. The wire format must match the prebuilt WASM client
+- Pin: 4.1.0. The wire format must match the prebuilt WASM client
   (`mujoco-studio-wasm`) of the same version.
 - Local changes: a provenance comment after the license header, and the
   repository `clang-format` style. `headless_ui_session` is driven by

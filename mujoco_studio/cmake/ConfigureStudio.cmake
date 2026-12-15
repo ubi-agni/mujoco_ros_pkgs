@@ -15,7 +15,7 @@ include_guard()
 #     | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1
 # Every package that includes this module verifies pin and hash, whether or not it stages the
 # library.
-set(MJR_MUJOCO_PIN "4.0.1")
+set(MJR_MUJOCO_PIN "4.1.0")
 
 include("${CMAKE_CURRENT_LIST_DIR}/BuildStudioLibrary.cmake")
 

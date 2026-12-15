@@ -6,7 +6,7 @@
 namespace mujoco_nexus::studio::web {
 
 /// The one MuJoCo version the browser client, its assets and the server protocol share.
-inline constexpr char kWebClientVersion[] = "4.0.1";
+inline constexpr char kWebClientVersion[] = "4.1.0";
 
 /// Where the web viewer's browser client and its Studio assets are served from.
 struct ClientAssets

@@ -21,14 +21,13 @@ set(MUJOCO_FILAMENT_TARGET_NAME mujoco_filament)
 
 add_library(${MUJOCO_FILAMENT_TARGET_NAME} STATIC)
 target_compile_definitions(${MUJOCO_FILAMENT_TARGET_NAME} PRIVATE MJ_STATIC)
+target_compile_options(${MUJOCO_FILAMENT_TARGET_NAME} PRIVATE ${MUJOCO_MACOS_COMPILE_OPTIONS})
 
 target_sources(${MUJOCO_FILAMENT_TARGET_NAME}
     PRIVATE
         mjrfilament.cc
         core/builtins.cc
         core/builtins.h
-        core/color_grading_options.cc
-        core/color_grading_options.h
         core/filament_context.cc
         core/filament_context.h
         core/filament_platform_factory.cc
@@ -56,7 +55,7 @@ target_sources(${MUJOCO_FILAMENT_TARGET_NAME}
         core/scene_view.h
         core/texture.cc
         core/texture.h
-        core/types.h
+        core/vtable.cc
         support/filament_util.h
         support/filament_util.cc
         support/imgui_bridge.h
@@ -74,10 +73,12 @@ target_sources(${MUJOCO_FILAMENT_TARGET_NAME}
         support/model_resources.cc
         support/renderer.h
         support/renderer.cc
+        private/types.h
 )
 
 target_include_directories(${MUJOCO_FILAMENT_TARGET_NAME}
     PUBLIC
+        ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src
 )
 
@@ -115,20 +116,32 @@ foreach(INPUT_FILE ${MATERIAL_FILES})
     get_filename_component(MATERIAL_FILE ${INPUT_FILE} NAME)
     set(OUTPUT_FILE "${OUTPUT_ASSETS_DIR}/${MATERIAL_NAME}.filamat")
 
-    add_custom_command(
-        OUTPUT ${OUTPUT_FILE}
-        COMMAND ${MATC_EXECUTABLE}
-            --platform=all
-            --api=vulkan
-            --api=opengl
-            --variant-filter skinning
-            --optimize-size
-            --output ${OUTPUT_FILE}
-            ${INPUT_FILE}
-        DEPENDS ${INPUT_FILE}
-        DEPENDS matc
-        COMMENT "Compiling ${MATERIAL_FILE}"
-    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+        set(PRECOMPILED_FILE "${MUJOCO_NATIVE_BUILD_DIR}/src/render/filament/assets/${MATERIAL_NAME}.filamat")
+        add_custom_command(
+            OUTPUT ${OUTPUT_FILE}
+            COMMAND ${CMAKE_COMMAND} -E copy
+                ${PRECOMPILED_FILE}
+                ${OUTPUT_FILE}
+            DEPENDS ${PRECOMPILED_FILE}
+            COMMENT "Copying precompiled material ${MATERIAL_NAME}.filamat"
+        )
+    else()
+        add_custom_command(
+            OUTPUT ${OUTPUT_FILE}
+            COMMAND ${MATC_EXECUTABLE}
+                --platform=all
+                --api=vulkan
+                --api=opengl
+                --variant-filter skinning
+                --optimize-size
+                --output ${OUTPUT_FILE}
+                ${INPUT_FILE}
+            DEPENDS ${INPUT_FILE}
+            DEPENDS matc
+            COMMENT "Compiling ${MATERIAL_FILE}"
+        )
+    endif()
 
     list(APPEND MUJOCO_FILAMENT_ASSET_FILES ${OUTPUT_FILE})
 endforeach()

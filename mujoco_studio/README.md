@@ -1,8 +1,8 @@
-# mujoco_studio (MuJoCo Studio 4.0.1)
+# mujoco_studio (MuJoCo Studio 4.1.0)
 
 MuJoCo releases ship the `mujoco_studio` executable but no Studio library, and
 Studio's `App` keeps its `StepControl` private. This package holds our own copy
-of the Studio sources from MuJoCo **4.0.1**, changed so our executables can
+of the Studio sources from MuJoCo **4.1.0**, changed so our executables can
 embed Studio and drive the same pause, speed, and single-step state the Studio
 GUI uses.
 
@@ -39,7 +39,7 @@ library. Not to be confused with `mujoco_ros_studio`, the
   Studio and the renderer include. The functions they declare are exported by
   the release `libmujoco.so`; no engine source is compiled here.
 - `library/src/web/` — the web viewer's UI wire codec and headless UI session,
-  vendored from mujoco-studio 4.0.1 (`mujoco/studio/web/`).
+  vendored from mujoco-studio 4.1.0 (`mujoco/studio/web/`).
 - `library/cmake/` — `FindOrFetch` and the Studio dependency fetchers
   (Filament, SDL2, Dear ImGui, ImPlot, libwebp, fonts) with their upstream
   pins and patches.
@@ -98,7 +98,7 @@ Maintainer / author: David P. Leins.
 10. `mujoco::studio::WebUiPort` (`studio/web/web_ui_port.h`) draws Studio's
    UI in its own headless Dear ImGui and ImPlot context for one web viewer and
    hands out Studio UI wire messages as bytes. The wire codec and session it
-   wraps (`library/src/web/`) are vendored from mujoco-studio 4.0.1
+   wraps (`library/src/web/`) are vendored from mujoco-studio 4.1.0
    `mujoco/studio/web/`, reformatted to repository style. They include Dear
    ImGui, which stays private to the library, so they are not installed. The
    version script also exports their `mujoco::studio::netui` symbols; those are
@@ -150,11 +150,11 @@ Maintainer / author: David P. Leins.
 
 There is nothing to install by hand. `include(ConfigureStudio)` runs at
 configure time and needs `MUJOCO_DIR` (CMake variable or environment variable)
-to hold the MuJoCo 4.0.1 release (`lib/libmujoco.so.4.0.1` and
+to hold the MuJoCo 4.1.0 release (`lib/libmujoco.so.4.1.0` and
 `include/mujoco/mujoco.h`); it stops with an error otherwise. Studio is always
 required: `-DWITH_STUDIO=OFF` (or any value but `ON`) is rejected.
 
-The stamp `lib/mujoco_studio.stamp` in `MUJOCO_DIR` records `pin=4.0.1` and a
+The stamp `lib/mujoco_studio.stamp` in `MUJOCO_DIR` records `pin=4.1.0` and a
 `source_hash` of `library/` (all files except `README*` and `build/`).
 `ConfigureStudio` recomputes the hash at configure time:
 
@@ -238,7 +238,7 @@ There is no patch series to rebase. Port the upstream changes into
 
 1. Diff upstream `studio/`, `src/render/filament/`, the private engine
    headers, and the Studio dependency pins in `cmake/` between the old and the
-   new tag (`git diff 4.0.1 <new> -- studio src/render/filament ...`).
+   new tag (`git diff 4.1.0 <new> -- studio src/render/filament ...`).
 2. Port that diff into `library/`, keeping the changes above and our
    `CMakeLists.txt` files. Pull in any new private header the sources include.
    The sources use this repository's clang-format style, not upstream's, so

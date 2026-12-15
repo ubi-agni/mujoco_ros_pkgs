@@ -34,7 +34,7 @@ namespace mujoco {
 class FilamentContext : public mjrfContext
 {
 public:
-	explicit FilamentContext(const mjrfContextConfig *config);
+	static std::unique_ptr<FilamentContext> Create(const mjrfContextConfig &config);
 	~FilamentContext();
 
 	FilamentContext(const FilamentContext &)            = delete;
@@ -62,8 +62,9 @@ public:
 
 	filament::Engine *GetEngine() const { return engine_; }
 
-	filament::Engine::Backend GetBackend() const { return backend_; }
+	const char *GetBackendName() const;
 
+	// Active Filament feature tier (FEATURE_LEVEL_0..3).
 	int GetFeatureLevel() const { return static_cast<int>(engine_->getActiveFeatureLevel()); }
 
 	ObjectManager *GetObjectManager() const { return object_manager_.get(); }
@@ -77,6 +78,10 @@ public:
 	}
 
 private:
+	FilamentContext(const mjrfContextConfig &config, filament::Engine::Backend backend,
+	                std::unique_ptr<filament::backend::Platform> platform, filament::Engine *engine,
+	                filament::Renderer *renderer);
+
 	void ValidateSwapChains(std::span<const mjrfRenderRequest> render_requests);
 
 	mjrfContextConfig config_;

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//
+
 // Changed by us (David P. Leins): disable Filament subpasses; configure feature tier
 // via MUJOCO_FILAMENT_FEATURE_LEVEL (default max, clamped by backend).
 
@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include <backend/Platform.h>
 #include <filament/DebugRegistry.h>
 #include <filament/Engine.h>
 #include <filament/IndexBuffer.h>
@@ -53,11 +54,9 @@
 
 namespace mujoco {
 
-FilamentContext::FilamentContext(const mjrfContextConfig *config) : config_(*config)
+std::unique_ptr<FilamentContext> FilamentContext::Create(const mjrfContextConfig &config)
 {
-	FilamentPlatformSetup setup = CreateFilamentPlatform(config_);
-	backend_                    = setup.backend;
-	platform_                   = std::move(setup.platform);
+	FilamentPlatformSetup setup = CreateFilamentPlatform(config);
 
 	filament::Engine::Config engine_config;
 	engine_config.commandBufferSizeMB *= 8;
@@ -68,8 +67,8 @@ FilamentContext::FilamentContext(const mjrfContextConfig *config) : config_(*con
 
 	filament::Engine::Builder engine_builder;
 	engine_builder.config(&engine_config);
-	engine_builder.backend(backend_);
-	engine_builder.platform(platform_.get());
+	engine_builder.backend(setup.backend);
+	engine_builder.platform(setup.platform.get());
 	engine_builder.feature("backend.disable_parallel_shader_compile", setup.disable_parallel_shader_compile);
 
 	int feature_level_ord = 3;
@@ -97,15 +96,32 @@ FilamentContext::FilamentContext(const mjrfContextConfig *config) : config_(*con
 	}
 	engine_builder.featureLevel(feature_level);
 
-	engine_ = engine_builder.build();
+	filament::Engine *engine = engine_builder.build();
+	if (!engine) {
+		return nullptr;
+	}
 
-	renderer_ = engine_->createRenderer();
+	filament::Renderer *renderer = engine->createRenderer();
+	if (!renderer) {
+		filament::Engine::destroy(engine);
+		return nullptr;
+	}
 	// Without MSAA (always the case for render targets), Filament color-grades in a framebuffer-fetch subpass
 	// on GPUs that expose GL_EXT_shader_framebuffer_fetch. On Mesa Intel that pass leaves the post-processed
 	// view black. The property is registered by the Renderer, so it can only be set after createRenderer().
-	if (!engine_->getDebugRegistry().setProperty("d.renderer.disable_subpasses", true)) {
+	if (!engine->getDebugRegistry().setProperty("d.renderer.disable_subpasses", true)) {
 		mju_error("Filament has no 'd.renderer.disable_subpasses' property.");
 	}
+
+	return std::unique_ptr<FilamentContext>(
+	    new FilamentContext(config, setup.backend, std::move(setup.platform), engine, renderer));
+}
+
+FilamentContext::FilamentContext(const mjrfContextConfig &config, filament::Engine::Backend backend,
+                                 std::unique_ptr<filament::backend::Platform> platform, filament::Engine *engine,
+                                 filament::Renderer *renderer)
+    : config_(config), backend_(backend), engine_(engine), renderer_(renderer), platform_(std::move(platform))
+{
 #ifdef __EMSCRIPTEN__
 	window_swap_chain_ = engine_->createSwapChain(nullptr);
 #else
@@ -300,6 +316,18 @@ void FilamentContext::ValidateSwapChains(std::span<const mjrfRenderRequest> requ
 			offscreen_height_     = max_offscreen_height;
 			offscreen_swap_chain_ = engine_->createSwapChain(offscreen_width_, offscreen_height_);
 		}
+	}
+}
+
+const char *FilamentContext::GetBackendName() const
+{
+	switch (backend_) {
+		case filament::Engine::Backend::OPENGL:
+			return "opengl";
+		case filament::Engine::Backend::VULKAN:
+			return "vulkan";
+		default:
+			return "unknown";
 	}
 }
 

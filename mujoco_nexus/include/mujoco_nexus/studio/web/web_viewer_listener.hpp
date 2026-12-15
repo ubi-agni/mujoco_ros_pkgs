@@ -79,7 +79,7 @@ private:
 };
 
 /**
- * @brief Serves the stock MuJoCo Studio browser client (4.0.1 protocol) from inside the Studio host.
+ * @brief Serves the stock MuJoCo Studio browser client (4.1.0 protocol) from inside the Studio host.
  *
  * HTTP: `/` and the client files from the dist dir, `/assets/<file>` from the Studio assets dir, `/model[?...]`
  * from the model store. WebSocket: `/state` streams the latest state payload to every browser, with roster text and

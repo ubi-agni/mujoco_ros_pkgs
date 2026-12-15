@@ -40,7 +40,7 @@ libraries in the resulting MuJoCo binary.
 =========================  MuJoCo Studio  =====================================
 
 The mujoco_studio package (mujoco_studio/library) holds a trimmed copy of the
-MuJoCo Studio sources from MuJoCo 4.0.1 (Studio, the Filament renderer, the
+MuJoCo Studio sources from MuJoCo 4.1.0 (Studio, the Filament renderer, the
 build files of their dependencies, and the private engine headers they
 include).
 Copyright 2021-2026 DeepMind Technologies Limited, licensed under the
@@ -57,7 +57,7 @@ libmujoco_studio.so into its install space.
 libmujoco_studio.so links in Dear ImGui, ImPlot, Filament (and the libraries
 Filament bundles), SDL2, and libwebp, and lib/assets ships the Font Awesome
 font. Their copyright and license information is listed in the
-THIRD_PARTY_NOTICES file of the MuJoCo 4.0.1 release. libmujoco_studio.so also
+THIRD_PARTY_NOTICES file of the MuJoCo 4.1.0 release. libmujoco_studio.so also
 links in Abseil, and lib/assets ships the Atkinson Hyperlegible Next and Mono
 fonts; their notices follow.
 

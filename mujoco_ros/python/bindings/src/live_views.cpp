@@ -162,7 +162,7 @@ bool ModelWritable(const std::string &name)
 	// clang-format off
 	static const std::set<std::string> kNames = {
 		"body_pos", "body_quat", "body_ipos", "body_iquat", "body_mass", "body_inertia", "body_user",
-		"geom_size", "geom_pos", "geom_quat", "geom_friction", "geom_solref", "geom_solimp", "geom_solmix", "geom_margin", "geom_gap", "geom_rgba", "geom_user",
+		"geom_size", "geom_pos", "geom_quat", "geom_friction", "geom_solref", "geom_solimp", "geom_margin", "geom_gap", "geom_rgba", "geom_user",
 		"site_pos", "site_quat", "site_size", "site_rgba", "site_user",
 		"jnt_pos", "jnt_axis", "jnt_stiffness", "jnt_range", "jnt_solref", "jnt_solimp", "jnt_margin", "jnt_user",
 		"qpos_spring",

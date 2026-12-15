@@ -35,13 +35,13 @@ Create a workspace and clone the repository:
    cd ~/mujoco_ws/src
    git clone https://github.com/ubi-agni/mujoco_ros_pkgs -b hybrid-devel
 
-MuJoCo ROS requires MuJoCo 4.0.1. Set ``MUJOCO_DIR`` to a writable MuJoCo 4.0.1
-prefix (containing ``lib/libmujoco.so.4.0.1`` and ``include/mujoco/mujoco.h``)
+MuJoCo ROS requires MuJoCo 4.1.0. Set ``MUJOCO_DIR`` to a writable MuJoCo 4.1.0
+prefix (containing ``lib/libmujoco.so.4.1.0`` and ``include/mujoco/mujoco.h``)
 and expose its library path to CMake and the dynamic linker:
 
 .. code-block:: bash
 
-   export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.0.1
+   export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.1.0
    export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
    export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 
@@ -107,7 +107,7 @@ For a headless server with no GUI or offscreen rendering:
 Optional browser viewer
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Install ``mujoco-studio==4.0.1`` and ``mujoco-studio-wasm==4.0.1``, then launch
+Install ``mujoco-studio==4.1.0`` and ``mujoco-studio-wasm==4.1.0``, then launch
 with ``web_viewer:=true``. Open the address from the ``Web viewer ready`` log
 line. Pass ``web_viewer_port:=<port>`` to pick the port (``0`` chooses a free
 one). A browser can take control of the simulation; pass
