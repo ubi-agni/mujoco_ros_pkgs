@@ -1,6 +1,6 @@
 <library path="mujoco_ros_mocap">
   <class
-    name="mujoco_ros_mocap/MocapPlugin"
+    name="mujoco_nexus_ros_mocap/MocapPlugin"
     type="mujoco_nexus::ros::mocap::MocapPlugin"
     base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>

@@ -170,7 +170,7 @@ protected:
 		                                     rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_sensors" }));
 		options.param_overrides.emplace_back(
 		    "MujocoPlugins.mujoco_ros_sensors.type",
-		    rclcpp::ParameterValue(std::string("mujoco_ros_sensors/MujocoRosSensorsPlugin")));
+		    rclcpp::ParameterValue(std::string("mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin")));
 		options.param_overrides.emplace_back("eval_mode", rclcpp::ParameterValue(eval_mode));
 		if (eval_mode) {
 			options.admin_hash = "some_hash";
@@ -397,7 +397,7 @@ TEST_F(TrainEnvFixture, PluginLoaded)
 {
 	ASSERT_EQ(core().PluginStatistics().size(), 1u);
 	EXPECT_EQ(core().ReadyPluginCount(), 1u);
-	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_ros_sensors/MujocoRosSensorsPlugin");
+	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin");
 }
 
 TEST_F(TrainEnvFixture, NativeStreamsRegisteredInHub)

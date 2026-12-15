@@ -74,7 +74,9 @@ struct DescriptionBundle
 	bool convert_ascii_stl  = false;
 	bool generate_actuators = false; // opt-in actuator generation
 	std::string attach_prefix; // default ""; explicit multi-robot callers pass e.g. "r0_"/"r1_"
-	BaseMode base_mode = BaseMode::kAuto;
+	// Empty = attach to worldbody. Default matches ComposeOptions ("spawn_frame").
+	std::string world_frame = "spawn_frame";
+	BaseMode base_mode      = BaseMode::kAuto;
 };
 
 // Returns std::nullopt when neither "urdf.source" nor "srdf.source" is

@@ -12,10 +12,10 @@ Load the plugin through ``MujocoPlugins``:
 .. code-block:: yaml
 
    MujocoPlugins:
-     - type: mujoco_ros_control/MujocoRosControlPlugin
+     - type: mujoco_nexus_ros_control/MujocoRosControlPlugin
        robot_namespace: my_robot_ns
        hardware:
-         type: mujoco_ros_control/DefaultRobotHWSim
+         type: mujoco_nexus_ros_control/DefaultRobotHWSim
          control_period: 0.001
          robot_description: robot_description
          ignore_actuators: false
@@ -26,14 +26,14 @@ Load the plugin through ``MujocoPlugins``:
 ``robot_description`` defaults to ``robot_description``.
 ``eStopTopic`` optionally subscribes to ``std_msgs/Bool`` and stops commands while active.
 
-For ROS 2, load ``mujoco_ros_control/MujocoRosControlPlugin`` through ``MujocoPlugins`` and use ``mujoco_ros_control/MujocoRosSystem`` in the ``<ros2_control>`` hardware block.
+For ROS 2, load ``mujoco_nexus_ros_control/MujocoRosControlPlugin`` through ``MujocoPlugins`` and use ``mujoco_nexus_ros_control/MujocoRosSystem`` in the ``<ros2_control>`` hardware block.
 ``ignore_actuators`` can be set as a hardware parameter:
 
 .. code-block:: xml
 
    <ros2_control name="MujocoRosSystem" type="system">
      <hardware>
-       <plugin>mujoco_ros_control/MujocoRosSystem</plugin>
+       <plugin>mujoco_nexus_ros_control/MujocoRosSystem</plugin>
        <param name="ignore_actuators">false</param>
      </hardware>
    </ros2_control>

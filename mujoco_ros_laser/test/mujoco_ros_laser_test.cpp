@@ -84,7 +84,7 @@ Params laser_plugin_params()
 	using rclcpp::ParameterValue;
 	const std::string p = "MujocoPlugins.mujoco_ros_laser.";
 	return {
-		{ p + "type", ParameterValue(std::string("mujoco_ros_laser/LaserPlugin")) },
+		{ p + "type", ParameterValue(std::string("mujoco_nexus_ros_laser/LaserPlugin")) },
 		{ p + "sensors", ParameterValue(std::vector<std::string>{ "scan" }) },
 		{ p + "scan.site_attached", ParameterValue(std::string("laser_site")) },
 		{ p + "scan.frame_id", ParameterValue(std::string("scan")) },
@@ -125,7 +125,7 @@ protected:
 		options.param_overrides.emplace_back("MujocoPlugins.names", rclcpp::ParameterValue(PluginOrder()));
 		options.param_overrides.emplace_back(
 		    "MujocoPlugins.mujoco_ros_sensors.type",
-		    rclcpp::ParameterValue(std::string("mujoco_ros_sensors/MujocoRosSensorsPlugin")));
+		    rclcpp::ParameterValue(std::string("mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin")));
 		for (auto &override_param : ExtraParams()) {
 			options.param_overrides.push_back(std::move(override_param));
 		}
@@ -199,7 +199,7 @@ protected:
 
 TEST_F(LaserStudioFixture, PluginLoaded)
 {
-	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_ros_laser/LaserPlugin") << "Plugin loading failed!";
+	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_nexus_ros_laser/LaserPlugin") << "Plugin loading failed!";
 }
 
 // The laser is a custom-kind provider: it is on hub.Custom() and the unified Get, not on hub.Native().

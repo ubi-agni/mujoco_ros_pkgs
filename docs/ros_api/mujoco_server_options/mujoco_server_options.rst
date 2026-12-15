@@ -109,6 +109,15 @@ into the world given by ``modelfile`` (empty ``modelfile`` → built-in
   Optional. Sets ``description.base_mode`` to ``auto``, ``fixed``, or
   ``free``. Empty keeps the server default (``auto``).
 
+``attach_prefix``
+  Optional. Sets ``description.attach_prefix`` (compose-time body/joint/
+  actuator name prefix). Empty keeps the server default (no prefix).
+
+``world_frame``
+  Optional. Sets ``description.world_frame``: the world MJCF frame or body
+  the robot attaches under. Empty launch arg keeps the server default
+  (``spawn_frame``). Pass a frame/body name to override.
+
 Example (URDF-only, default world)::
 
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
@@ -132,6 +141,13 @@ Example (actuators + fixed base)::
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
      urdf_source:=file urdf_path:=/path/to/robot.urdf \\
      generate_actuators:=true base_mode:=fixed
+
+Example (attach under a named world frame with a prefix)::
+
+   roslaunch mujoco_ros launch_server.launch use_sim_time:=true \\
+     urdf_source:=file urdf_path:=/path/to/robot.urdf \\
+     modelfile:=/path/to/my_world.xml \\
+     attach_prefix:=r0_ world_frame:=table_mount
 
 Studio description load flow
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1341,10 +1341,10 @@ std::optional<std::string> ComputeModelCacheKey(const std::string &urdf_path, co
 // the built-in world add. Only used when the caller supplies no world, so
 // the common launch keeps skipping mj_compile() entirely on an unchanged load.
 std::string ComputeDefaultWorldModelCacheKey(const std::string &robot_key, const std::string &attach_prefix,
-                                             BaseMode base_mode)
+                                             BaseMode base_mode, const std::string &world_frame)
 {
 	std::ostringstream key;
-	key << robot_key << '\0' << attach_prefix << '\0' << static_cast<int>(base_mode) << '\0'
+	key << robot_key << '\0' << attach_prefix << '\0' << static_cast<int>(base_mode) << '\0' << world_frame << '\0'
 	    << HashFileBytesForModelCache(MujocoNexusSharePath() + "/assets/default_world.xml") << '\0'
 	    << mj_versionString();
 	std::ostringstream hex;
@@ -1652,11 +1652,13 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
                                      const MeshPrepOptions &mesh_options, bool generate_actuators,
                                      const std::string &attach_prefix, BaseMode base_mode,
-                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref)
+                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref,
+                                     const std::string &world_frame)
 {
 	ComposeOptions compose_options;
-	compose_options.prefix    = attach_prefix;
-	compose_options.base_mode = ResolveBaseMode(base_mode, ReadUrdfText(urdf_path));
+	compose_options.prefix      = attach_prefix;
+	compose_options.world_frame = world_frame;
+	compose_options.base_mode   = ResolveBaseMode(base_mode, ReadUrdfText(urdf_path));
 
 	const auto robot_key =
 	    ComputeModelCacheKey(urdf_path, srdf_path, mesh_options, generate_actuators, extension_context);
@@ -1685,7 +1687,7 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 	std::string default_world_key;
 	std::filesystem::path model_cache_path;
 	if (world_spec == nullptr) {
-		default_world_key = ComputeDefaultWorldModelCacheKey(*robot_key, attach_prefix, base_mode);
+		default_world_key = ComputeDefaultWorldModelCacheKey(*robot_key, attach_prefix, base_mode, world_frame);
 		model_cache_path  = cache_dir / (default_world_key + ".mjb");
 		// A caller that wants the robot entry cannot be served by the compiled model alone.
 		if (std::filesystem::exists(model_cache_path) && (robot_cache_ref == nullptr || robot_cache_usable())) {

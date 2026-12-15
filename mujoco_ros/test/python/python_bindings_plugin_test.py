@@ -44,10 +44,10 @@ except ImportError:
 class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_packages_register_bindings_when_imported(self):
         plugin_packages = {
-            "mujoco_ros_sensors": "mujoco_ros_sensors/MujocoRosSensorsPlugin",
-            "mujoco_ros_laser": "mujoco_ros_laser/LaserPlugin",
-            "mujoco_ros_mocap": "mujoco_ros_mocap/MocapPlugin",
-            "mujoco_ros_control": "mujoco_ros_control/MujocoRosControlPlugin",
+            "mujoco_ros_sensors": "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin",
+            "mujoco_ros_laser": "mujoco_nexus_ros_laser/LaserPlugin",
+            "mujoco_ros_mocap": "mujoco_nexus_ros_mocap/MocapPlugin",
+            "mujoco_ros_control": "mujoco_nexus_ros_control/MujocoRosControlPlugin",
         }
 
         missing = []
@@ -65,7 +65,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_entry_point_binding_contract(self):
         class GenericPlugin:
             name = "test_plugin"
-            type = "mujoco_ros/TestPlugin"
+            type = "mujoco_nexus_ros/TestPlugin"
 
         class BoundPlugin:
             def __init__(self, plugin):
@@ -82,7 +82,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
             plugin_bindings._entry_points = lambda: [FakeEntryPoint()]
             bound_plugin = plugin_bindings.bind_plugin(GenericPlugin())
             self.assertIsInstance(bound_plugin, BoundPlugin)
-            self.assertEqual("mujoco_ros/TestPlugin", bound_plugin.plugin.type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", bound_plugin.plugin.type)
 
             sys.modules.pop("mujoco_nexus.ros.plugins.TestPlugin", None)
             imported = importlib.import_module("mujoco_nexus.ros.plugins.TestPlugin")
@@ -94,7 +94,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_registry_binding_contract(self):
         class GenericPlugin:
             name = "registered_plugin"
-            type = "mujoco_ros/RegisteredPlugin"
+            type = "mujoco_nexus_ros/RegisteredPlugin"
 
         class BoundPlugin:
             def __init__(self, plugin):
@@ -105,7 +105,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
             self.assertIn("RegisteredPlugin", plugin_bindings.available_plugins())
             bound_plugin = plugin_bindings.bind_plugin(GenericPlugin())
             self.assertIsInstance(bound_plugin, BoundPlugin)
-            self.assertEqual("mujoco_ros/RegisteredPlugin", bound_plugin.plugin.type)
+            self.assertEqual("mujoco_nexus_ros/RegisteredPlugin", bound_plugin.plugin.type)
 
             sys.modules.pop("mujoco_nexus.ros.plugins.RegisteredPlugin", None)
             imported = importlib.import_module("mujoco_nexus.ros.plugins.RegisteredPlugin")
@@ -123,7 +123,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
             self.assertEqual(1, len(env.plugin_stats))
 
             stat = env.plugin_stats[0]
-            self.assertEqual("mujoco_ros/TestPlugin", stat.type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", stat.type)
             self.assertGreaterEqual(stat.load_time, 0.0)
             self.assertGreaterEqual(stat.reset_time, -1.0)
             self.assertGreaterEqual(stat.ema_steptime_control, 0.0)

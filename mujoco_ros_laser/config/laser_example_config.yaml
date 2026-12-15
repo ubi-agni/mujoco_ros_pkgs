@@ -1,5 +1,5 @@
 MujocoPlugins:
-  - type: mujoco_ros_laser/LaserPlugin
+  - type: mujoco_nexus_ros_laser/LaserPlugin
     sensors:
     - site_attached: laser_site
       name: scan

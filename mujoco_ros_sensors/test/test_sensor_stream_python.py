@@ -13,7 +13,7 @@ import mujoco_ros_sensors  # noqa: F401  (registers the plugin binding)
 from mujoco_nexus.ros import MujocoEnv
 from mujoco_nexus.ros.plugins import bind_plugin
 
-PLUGIN = {"name": "mujoco_ros_sensors", "type": "mujoco_ros_sensors/MujocoRosSensorsPlugin"}
+PLUGIN = {"name": "mujoco_ros_sensors", "type": "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin"}
 MODEL = Path(get_package_share_directory("mujoco_ros_sensors")) / "test" / "sensors_world.xml"
 COMPOUND_MODEL = (
     Path(get_package_share_directory("mujoco_ros_sensors")) / "test" / "sensors_compound_world.xml"

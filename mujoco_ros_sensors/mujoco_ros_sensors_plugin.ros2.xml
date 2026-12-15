@@ -1,6 +1,6 @@
 <library path="mujoco_ros_sensors">
   <class
-    name="mujoco_ros_sensors/MujocoRosSensorsPlugin"
+    name="mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin"
     type="mujoco_nexus::ros::sensors::MujocoRosSensorsPlugin"
     base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>

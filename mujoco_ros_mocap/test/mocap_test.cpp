@@ -114,7 +114,7 @@ protected:
 		options.param_overrides.emplace_back("MujocoPlugins.names",
 		                                     rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_mocap" }));
 		options.param_overrides.emplace_back("MujocoPlugins.mujoco_ros_mocap.type",
-		                                     rclcpp::ParameterValue(std::string("mujoco_ros_mocap/MocapPlugin")));
+		                                     rclcpp::ParameterValue(std::string("mujoco_nexus_ros_mocap/MocapPlugin")));
 		harness_.Start(options);
 		client_ = std::make_unique<testing::SpinningClientNode>("mocap_test_client");
 
@@ -167,7 +167,7 @@ protected:
 
 TEST_F(MocapPluginFixture, PluginLoaded)
 {
-	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_ros_mocap/MocapPlugin");
+	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_nexus_ros_mocap/MocapPlugin");
 }
 
 TEST_F(MocapPluginFixture, TopicAndServiceCreated)

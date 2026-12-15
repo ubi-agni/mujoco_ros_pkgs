@@ -10,7 +10,7 @@ Configuration
 .. code-block:: yaml
 
    MujocoPlugins:
-     - type: mujoco_ros_mocap/MocapPlugin
+     - type: mujoco_nexus_ros_mocap/MocapPlugin
 
 Interfaces
 ----------

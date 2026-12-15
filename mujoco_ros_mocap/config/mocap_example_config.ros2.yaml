@@ -2,4 +2,4 @@
   ros__parameters:
     MujocoPlugins.names:
       - mujoco_ros_mocap
-    MujocoPlugins.mujoco_ros_mocap.type: mujoco_ros_mocap/MocapPlugin
+    MujocoPlugins.mujoco_ros_mocap.type: mujoco_nexus_ros_mocap/MocapPlugin

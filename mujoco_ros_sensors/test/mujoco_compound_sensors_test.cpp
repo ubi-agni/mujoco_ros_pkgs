@@ -74,7 +74,7 @@ protected:
 		}
 		set("MujocoPlugins.names", rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_sensors" }));
 		set("MujocoPlugins.mujoco_ros_sensors.type",
-		    rclcpp::ParameterValue(std::string("mujoco_ros_sensors/MujocoRosSensorsPlugin")));
+		    rclcpp::ParameterValue(std::string("mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin")));
 		if (!compounds.empty()) {
 			const std::string base = "MujocoPlugins.mujoco_ros_sensors.compound_sensors";
 			std::vector<std::string> names;

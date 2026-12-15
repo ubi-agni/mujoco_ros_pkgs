@@ -1,6 +1,9 @@
 Loading a Custom MuJoCo Model
 =============================
 
+Standalone MJCF or MJB
+----------------------
+
 Use the ``modelfile`` launch argument to start the server with your own MuJoCo XML or MJB file:
 
 .. code-block:: bash
@@ -10,6 +13,54 @@ Use the ``modelfile`` launch argument to start the server with your own MuJoCo X
      modelfile:=/absolute/path/to/model.xml
 
 The default model is ``$(find mujoco_ros)/assets/pendulum_world.xml``.
+
+URDF / SRDF into an MJCF world
+------------------------------
+
+Prefer the description bundle when the robot is a URDF (optional SRDF) that should be
+composed into a world MJCF. Set ``urdf_source:=file`` (or ``topic``) and pass
+``modelfile`` as the world. Empty ``modelfile`` uses the built-in default world.
+
+.. code-block:: bash
+
+   roslaunch mujoco_ros launch_server.launch \
+     use_sim_time:=true \
+     urdf_source:=file \
+     urdf_path:=/absolute/path/to/robot.urdf \
+     srdf_source:=file \
+     srdf_path:=/absolute/path/to/robot.srdf \
+     modelfile:=/absolute/path/to/world.xml
+
+Optional attach overrides (empty keeps defaults: no prefix, ``spawn_frame``):
+
+.. code-block:: bash
+
+   roslaunch mujoco_ros launch_server.launch \
+     use_sim_time:=true \
+     urdf_source:=file \
+     urdf_path:=/absolute/path/to/robot.urdf \
+     modelfile:=/absolute/path/to/world.xml \
+     attach_prefix:=r0_ \
+     world_frame:=table_mount
+
+See :doc:`/ros_api/mujoco_server_options/mujoco_server_options` and
+:doc:`/concepts/robot_description/robot_description` for the full bundle surface
+(``base_mode``, ``generate_actuators``, topic sources, ASCII STL convert).
+
+Browser viewer with a custom model
+----------------------------------
+
+Install ``mujoco-studio==4.1.0`` and ``mujoco-studio-wasm==4.1.0``, then add
+``web_viewer:=true``. Open the URL from the ``Web viewer ready`` log line.
+
+.. code-block:: bash
+
+   roslaunch mujoco_ros launch_server.launch \
+     use_sim_time:=true \
+     urdf_source:=file \
+     urdf_path:=/absolute/path/to/robot.urdf \
+     modelfile:=/absolute/path/to/world.xml \
+     web_viewer:=true
 
 Load Plugin Configuration
 -------------------------
@@ -24,12 +75,14 @@ Pass a file through ``mujoco_plugin_config``:
      modelfile:=/absolute/path/to/model.xml \
      mujoco_plugin_config:=/absolute/path/to/plugins.yaml
 
-The file must define a top-level ``MujocoPlugins`` list:
+The file must define a top-level ``MujocoPlugins`` list.
+Pluginlib lookup names use the ``mujoco_nexus_ros_*`` prefix (ROS package names
+stay ``mujoco_ros*``):
 
 .. code-block:: yaml
 
    MujocoPlugins:
-     - type: mujoco_ros_sensors/MujocoRosSensorsPlugin
+     - type: mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin
 
 Load Initial Joint States
 -------------------------

@@ -1,6 +1,6 @@
 <library path="mujoco_ros_system">
   <class
-    name="mujoco_ros_control/MujocoRosSystem"
+    name="mujoco_nexus_ros_control/MujocoRosSystem"
     type="mujoco_nexus::ros::control::MujocoRosSystem"
     base_class_type="mujoco_nexus::ros::control::MujocoRosSystemInterface">
     <description>

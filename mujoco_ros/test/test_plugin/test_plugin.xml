@@ -1,6 +1,6 @@
 <library path="lib/libmujoco_testplugin">
   <class
-    name="mujoco_ros/TestPlugin"
+    name="mujoco_nexus_ros/TestPlugin"
     type="mujoco_nexus::ros::TestPlugin"
     base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>

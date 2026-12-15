@@ -56,7 +56,7 @@ struct MocapPluginHandle
 std::shared_ptr<MocapPluginHandle> Bind(const py::object &plugin)
 {
 	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_mocap/MocapPlugin") {
+	if (handle.Type() != "mujoco_nexus_ros_mocap/MocapPlugin") {
 		throw py::type_error("plugin is not a MocapPlugin");
 	}
 	return std::make_shared<MocapPluginHandle>(std::move(handle));

@@ -5,10 +5,10 @@ integration for `mujoco_ros`.
 
 The package exports:
 
-- ROS 1 `mujoco_ros_control/MujocoRosControlPlugin`
-- ROS 1 `mujoco_ros_control/DefaultRobotHWSim`
-- ROS 2 `mujoco_ros_control/MujocoRosControlPlugin`
-- ROS 2 `mujoco_ros_control/MujocoRosSystem`
+- ROS 1 `mujoco_nexus_ros_control/MujocoRosControlPlugin`
+- ROS 1 `mujoco_nexus_ros_control/DefaultRobotHWSim`
+- ROS 2 `mujoco_nexus_ros_control/MujocoRosControlPlugin`
+- ROS 2 `mujoco_nexus_ros_control/MujocoRosSystem`
 
 The ROS 1 path follows the same role as `gazebo_ros_control`. The ROS 2 path
 keeps the MuJoCo plugin and the default `ros2_control` system plugin in this
@@ -39,9 +39,9 @@ ROS 1 plugin configuration is loaded through `MujocoPlugins`:
 
 ```yaml
 MujocoPlugins:
-  - type: mujoco_ros_control/MujocoRosControlPlugin
+  - type: mujoco_nexus_ros_control/MujocoRosControlPlugin
     hardware:
-      type: mujoco_ros_control/DefaultRobotHWSim
+      type: mujoco_nexus_ros_control/DefaultRobotHWSim
       control_period: 0.02
       robot_description: robot_description
       ignore_actuators: false
@@ -58,13 +58,13 @@ mujoco_ros_control:
       d: 0.1
 ```
 
-ROS 2 uses `mujoco_ros_control/MujocoRosControlPlugin` in `MujocoPlugins` and
-`mujoco_ros_control/MujocoRosSystem` in the URDF `<ros2_control>` block:
+ROS 2 uses `mujoco_nexus_ros_control/MujocoRosControlPlugin` in `MujocoPlugins` and
+`mujoco_nexus_ros_control/MujocoRosSystem` in the URDF `<ros2_control>` block:
 
 ```xml
 <ros2_control name="MujocoRosSystem" type="system">
   <hardware>
-    <plugin>mujoco_ros_control/MujocoRosSystem</plugin>
+    <plugin>mujoco_nexus_ros_control/MujocoRosSystem</plugin>
     <param name="ignore_actuators">false</param>
   </hardware>
 </ros2_control>

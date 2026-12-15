@@ -190,7 +190,7 @@ std::vector<std::string> Names(const SensorMap &map)
 std::shared_ptr<SensorsPluginHandle> Bind(const py::object &plugin)
 {
 	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_sensors/MujocoRosSensorsPlugin") {
+	if (handle.Type() != "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin") {
 		throw py::type_error("plugin is not a MujocoRosSensorsPlugin");
 	}
 	return std::make_shared<SensorsPluginHandle>(std::move(handle));

@@ -10,7 +10,7 @@
 # so a typo in a role key or sensor name fails the test.
 # Role noise is registered on the dotted name `<compound>.<role>`, e.g. `ee_wrench.force`.
 MujocoPlugins:
-  - type: mujoco_ros_sensors/MujocoRosSensorsPlugin
+  - type: mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin
     compound_sensors:
       # geometry_msgs/WrenchStamped
       - name: ee_wrench

@@ -116,7 +116,7 @@ TEST(MocapPluginWithServerContext, ControlWritesMocapPose)
 	mujoco_nexus::ros::ros_one::RosServerContext context(node_handle, core, sensors, nullptr);
 
 	XmlRpc::XmlRpcValue plugin_config;
-	plugin_config["type"] = "mujoco_ros_mocap/MocapPlugin";
+	plugin_config["type"] = "mujoco_nexus_ros_mocap/MocapPlugin";
 	mujoco_nexus::ros::mocap::MocapPlugin plugin;
 	plugin.Init(plugin_config, node_handle.getNamespace(), context);
 #else
@@ -127,7 +127,7 @@ TEST(MocapPluginWithServerContext, ControlWritesMocapPose)
 	mujoco_nexus::ros::ros_two::RosServerContext context(*node, executor, core, sensors, nullptr);
 
 	mujoco_nexus::ros::mocap::MocapPlugin plugin;
-	plugin.Init("mocap", context, "mujoco_ros_mocap/MocapPlugin");
+	plugin.Init("mocap", context, "mujoco_nexus_ros_mocap/MocapPlugin");
 	EXPECT_EQ(std::string(plugin.get_node()->get_namespace()), "/mujoco_server")
 	    << "plugin nodes ignore the server's namespace";
 #endif

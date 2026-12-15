@@ -54,7 +54,7 @@ class LifetimeTestPlugin final : public mujoco_nexus::ros::MujocoPlugin
 public:
 	bool Load(const mjModel *, mjData *) override
 	{
-		type_ = "mujoco_ros/TypeChangedDuringLoad";
+		type_ = "mujoco_nexus_ros/TypeChangedDuringLoad";
 		return true;
 	}
 	void Reset() override {}
@@ -99,7 +99,7 @@ testing::Environment *const ros_initialization_environment =
 TEST(RosPluginAdapter, TypeRemainsStableAcrossPluginLoad)
 {
 	constexpr char kConfiguredType[] = "mujoco_ros/LifetimeTestPlugin";
-	constexpr char kTypeAfterLoad[]  = "mujoco_ros/TypeChangedDuringLoad";
+	constexpr char kTypeAfterLoad[]  = "mujoco_nexus_ros/TypeChangedDuringLoad";
 
 	XmlRpc::XmlRpcValue config;
 	config["type"] = kConfiguredType;
@@ -124,7 +124,7 @@ TEST(RosPluginAdapter, TypeRemainsStableAcrossPluginLoad)
 TEST(RosPluginAdapter, DiscoversOptionalGeomPairConsumer)
 {
 	XmlRpc::XmlRpcValue config;
-	config["type"] = "mujoco_ros/PairTestPlugin";
+	config["type"] = "mujoco_nexus_ros/PairTestPlugin";
 	mujoco_nexus::middleware::test_support::FakeControlBackend backend;
 	mujoco_nexus::middleware::MiddlewareCore core(backend);
 	mujoco_nexus::ros::SensorHub sensors;

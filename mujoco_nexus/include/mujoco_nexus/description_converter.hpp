@@ -265,7 +265,8 @@ std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::st
 std::string SaveDescriptionToTempMjb(const std::string &urdf_path, const std::string &srdf_path, mjSpec *world_spec,
                                      const MeshPrepOptions &mesh_options, bool generate_actuators,
                                      const std::string &attach_prefix, BaseMode base_mode,
-                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref);
+                                     ConverterExtensionContext *extension_context, RobotCacheRef *robot_cache_ref,
+                                     const std::string &world_frame = "spawn_frame");
 
 // Convert -> Compose into a copy of world_spec (or LoadDefaultWorldSpec() when
 // world_spec is nullptr, so nullptr means the built-in default world) ->

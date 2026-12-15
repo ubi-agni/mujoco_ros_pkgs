@@ -76,7 +76,7 @@ namespace {
 using Params = std::vector<std::pair<std::string, rclcpp::ParameterValue>>;
 
 constexpr const char *kPluginName = "test_plugin";
-constexpr const char *kPluginType = "mujoco_ros/TestPlugin";
+constexpr const char *kPluginType = "mujoco_nexus_ros/TestPlugin";
 
 bool WaitUntil(const std::function<bool()> &condition, std::chrono::milliseconds timeout = 5s)
 {
@@ -418,7 +418,7 @@ TEST(StudioPluginFailures, MissingTypeAndUnknownTypeBecomeFailedPlugins)
 	options.param_overrides.emplace_back("MujocoPlugins.names",
 	                                     rclcpp::ParameterValue(std::vector<std::string>{ "missing_type", "bad_type" }));
 	options.param_overrides.emplace_back("MujocoPlugins.bad_type.type",
-	                                     rclcpp::ParameterValue(std::string("mujoco_ros/DoesNotExistPlugin")));
+	                                     rclcpp::ParameterValue(std::string("mujoco_nexus_ros/DoesNotExistPlugin")));
 	harness.Start(options);
 	auto &core = harness.handle().core();
 
@@ -427,7 +427,7 @@ TEST(StudioPluginFailures, MissingTypeAndUnknownTypeBecomeFailedPlugins)
 	EXPECT_EQ(stats[0].name, "missing_type");
 	EXPECT_EQ(stats[0].type, "");
 	EXPECT_EQ(stats[1].name, "bad_type");
-	EXPECT_EQ(stats[1].type, "mujoco_ros/DoesNotExistPlugin");
+	EXPECT_EQ(stats[1].type, "mujoco_nexus_ros/DoesNotExistPlugin");
 	EXPECT_EQ(core.ReadyPluginCount(), 0U);
 	EXPECT_EQ(core.OperationalStatus(), 0) << "failed plugin adapters must leave the server idle";
 

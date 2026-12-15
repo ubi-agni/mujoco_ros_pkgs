@@ -392,7 +392,7 @@ TEST_F(StudioRosHarnessTest, HarnessPluginParamOverrideLoadsPlugin)
 	options.param_overrides.emplace_back("MujocoPlugins.names",
 	                                     rclcpp::ParameterValue(std::vector<std::string>{ "test_plugin" }));
 	options.param_overrides.emplace_back("MujocoPlugins.test_plugin.type",
-	                                     rclcpp::ParameterValue(std::string("mujoco_ros/TestPlugin")));
+	                                     rclcpp::ParameterValue(std::string("mujoco_nexus_ros/TestPlugin")));
 	harness_.Start(options);
 	EXPECT_EQ(harness_.handle().core().ReadyPluginCount(), 1u);
 	EXPECT_GT(harness_.handle().core().plugin_generation().value(), 0u);

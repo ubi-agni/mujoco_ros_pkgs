@@ -44,7 +44,7 @@ class PythonBindingsConfigTest(unittest.TestCase):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
         plugin_config = [
             {
-                "type": "mujoco_ros/TestPlugin",
+                "type": "mujoco_nexus_ros/TestPlugin",
                 "example_param": 0.0,
             }
         ]
@@ -52,8 +52,8 @@ class PythonBindingsConfigTest(unittest.TestCase):
         with MujocoEnv(model_path=model_path, plugin_config=plugin_config) as env:
             self.assertEqual(1, len(env.plugins))
             self.assertEqual(1, len(env.plugin_names))
-            self.assertEqual("mujoco_ros/TestPlugin", env.plugins[0].type)
-            self.assertEqual("mujoco_ros/TestPlugin", env.plugin_stats[0].type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", env.plugins[0].type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", env.plugin_stats[0].type)
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ private:
 	SinkFactory make_sink_;
 	std::chrono::milliseconds poll_period_;
 	std::string name_ = "offscreen_cameras";
-	std::string type_ = "mujoco_ros/OffscreenCameraPublisher";
+	std::string type_ = "mujoco_nexus_ros/OffscreenCameraPublisher";
 	double load_time_ = -1.0;
 
 	std::unique_ptr<CameraStreamSink> sink_;

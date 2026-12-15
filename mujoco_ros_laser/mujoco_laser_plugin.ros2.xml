@@ -1,6 +1,6 @@
 <library path="mujoco_ros_laser">
   <class
-    name="mujoco_ros_laser/LaserPlugin"
+    name="mujoco_nexus_ros_laser/LaserPlugin"
     type="mujoco_nexus::ros::sensors::laser::LaserPlugin"
     base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>

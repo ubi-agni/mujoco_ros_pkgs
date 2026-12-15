@@ -239,6 +239,12 @@ on the follower. It throws if that native equality is missing or ambiguous.
 single-robot bundle produces unprefixed names by default. Multi-robot callers needing distinct
 namespacing pass an explicit prefix (e.g. ``"r0_"``/``"r1_"``).
 
+**World frame:** the compose attach target (``ComposeOptions::world_frame``,
+``description.world_frame``) defaults to ``spawn_frame``. When that frame or body is
+missing, compose falls back to ``worldbody``. An empty ``world_frame`` attaches directly
+to ``worldbody``. Launch args ``attach_prefix`` / ``world_frame`` forward only when
+non-empty, so an empty launch arg keeps these defaults.
+
 Model cache and Reload world
 ----------------------------
 

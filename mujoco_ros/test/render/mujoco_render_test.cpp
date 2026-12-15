@@ -571,10 +571,11 @@ TEST_F(StudioCameraTest, NoRenderPublishesNoCameras)
 TEST_F(StudioCameraTest, PluginOffscreenCameraDeliversFrameLeases)
 {
 	// No ROS camera streams, so the test plugin is the only user of the offscreen host.
-	StartServer({ { "MujocoPlugins.names", rclcpp::ParameterValue(std::vector<std::string>{ "test_plugin" }) },
-	              { "MujocoPlugins.test_plugin.type", rclcpp::ParameterValue(std::string("mujoco_ros/TestPlugin")) },
-	              { "test_plugin_offscreen_frames", rclcpp::ParameterValue(true) } },
-	            CameraWorld(), /*render_offscreen=*/false);
+	StartServer(
+	    { { "MujocoPlugins.names", rclcpp::ParameterValue(std::vector<std::string>{ "test_plugin" }) },
+	      { "MujocoPlugins.test_plugin.type", rclcpp::ParameterValue(std::string("mujoco_nexus_ros/TestPlugin")) },
+	      { "test_plugin_offscreen_frames", rclcpp::ParameterValue(true) } },
+	    CameraWorld(), /*render_offscreen=*/false);
 	ASSERT_EQ(core().ReadyPluginCount(), 1U);
 
 	const auto handles = core().GetPluginHandles();

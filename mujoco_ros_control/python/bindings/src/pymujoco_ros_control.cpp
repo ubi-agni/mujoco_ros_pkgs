@@ -62,7 +62,7 @@ struct ControlPluginHandle
 std::shared_ptr<ControlPluginHandle> Bind(const py::object &plugin)
 {
 	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_control/MujocoRosControlPlugin") {
+	if (handle.Type() != "mujoco_nexus_ros_control/MujocoRosControlPlugin") {
 		throw py::type_error("plugin is not a MujocoRosControlPlugin");
 	}
 	return std::make_shared<ControlPluginHandle>(std::move(handle));

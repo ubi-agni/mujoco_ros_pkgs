@@ -118,6 +118,8 @@ DescriptionBundle ParseDescriptionBundleFromMap(const std::map<std::string, std:
 	bundle.convert_ascii_stl  = ParseOptionalBool(flat_params, "description.convert_ascii_stl");
 	bundle.generate_actuators = ParseOptionalBool(flat_params, "description.generate_actuators");
 	bundle.attach_prefix      = Get(flat_params, "description.attach_prefix").value_or("");
+	if (auto world_frame = Get(flat_params, "description.world_frame"); world_frame.has_value())
+		bundle.world_frame = *world_frame;
 	if (auto base_mode = Get(flat_params, "description.base_mode"); base_mode.has_value())
 		bundle.base_mode = ParseBaseMode(*base_mode);
 	return bundle;

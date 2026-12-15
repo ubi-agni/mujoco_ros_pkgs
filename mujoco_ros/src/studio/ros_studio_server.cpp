@@ -106,6 +106,7 @@ constexpr const char *kBundleKeys[] = { "urdf.source",
 	                                     "description.convert_ascii_stl",
 	                                     "description.generate_actuators",
 	                                     "description.attach_prefix",
+	                                     "description.world_frame",
 	                                     "description.base_mode" };
 
 struct ServerParams

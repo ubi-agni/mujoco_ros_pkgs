@@ -37,6 +37,8 @@
   <arg name="convert_ascii_stl"    default="" description="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
   <arg name="generate_actuators"   default="" description="Optional. 'true'/'false' for description.generate_actuators (native actuators from ros2_control command interfaces). Empty keeps the server default (false)." />
   <arg name="base_mode"            default="" description="Optional. description.base_mode: 'auto', 'fixed', or 'free'. Empty keeps the server default (auto)." />
+  <arg name="attach_prefix"        default="" description="Optional. description.attach_prefix for multi-robot name prefixes. Empty keeps the server default (no prefix)." />
+  <arg name="world_frame"          default="" description="Optional. description.world_frame attach target in the world MJCF (default spawn_frame when unset). Empty launch arg keeps that default." />
 
   <arg name="web_viewer"           default="false" description="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer.*)." />
   <arg name="web_viewer_port"      default=""      description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
@@ -94,6 +96,8 @@
       <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
       <param name="description.generate_actuators" value="$(var generate_actuators)" />
       <param name="description.base_mode" value="$(var base_mode)" />
+      <param name="description.attach_prefix" value="$(var attach_prefix)" />
+      <param name="description.world_frame" value="$(var world_frame)" />
       <param from="$(var initial_joint_states)" />
       <param from="$(var mujoco_plugin_config)" />
     </node>
@@ -128,6 +132,8 @@
       <param name="description.convert_ascii_stl" value="$(var convert_ascii_stl)" />
       <param name="description.generate_actuators" value="$(var generate_actuators)" />
       <param name="description.base_mode" value="$(var base_mode)" />
+      <param name="description.attach_prefix" value="$(var attach_prefix)" />
+      <param name="description.world_frame" value="$(var world_frame)" />
       <param from="$(var initial_joint_states)" />
       <param from="$(var mujoco_plugin_config)" />
     </node>

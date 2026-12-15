@@ -152,7 +152,7 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 	RobotCacheRef robot_ref;
 	std::string composed = SaveDescriptionToTempMjb(urdf_file.path(), srdf_file ? srdf_file->path() : "", world.get(),
 	                                                mesh_options, options.generate_actuators, options.attach_prefix,
-	                                                options.base_mode, nullptr, &robot_ref);
+	                                                options.base_mode, nullptr, &robot_ref, options.world_frame);
 	InitialLoad load{ composed, composed, std::nullopt, nullptr };
 	// Built from the texts the converter was given, so it does not depend on whether the robot cache was hit.
 	load.description =

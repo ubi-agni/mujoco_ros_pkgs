@@ -76,6 +76,16 @@ def _launch_setup(context, *args, **kwargs):
         'description.base_mode',
         LaunchConfiguration('base_mode').perform(context),
     )
+    _maybe_set(
+        params,
+        'description.attach_prefix',
+        LaunchConfiguration('attach_prefix').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.world_frame',
+        LaunchConfiguration('world_frame').perform(context),
+    )
 
     param_files = [
         ParameterFile(LaunchConfiguration('initial_joint_states'), allow_substs=True),
@@ -297,6 +307,18 @@ def generate_launch_description():
                 default_value='',
                 description="Optional. description.base_mode: 'auto', 'fixed', or 'free'. "
                 'Empty keeps the server default (auto).',
+            ),
+            DeclareLaunchArgument(
+                'attach_prefix',
+                default_value='',
+                description='Optional. description.attach_prefix for multi-robot name prefixes. '
+                'Empty keeps the server default (no prefix).',
+            ),
+            DeclareLaunchArgument(
+                'world_frame',
+                default_value='',
+                description='Optional. description.world_frame attach target in the world MJCF '
+                "(default spawn_frame when unset). Empty launch arg keeps that default.",
             ),
             DeclareLaunchArgument(
                 'web_viewer',

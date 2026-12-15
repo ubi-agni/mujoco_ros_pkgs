@@ -10,7 +10,7 @@ Configuration
 .. code-block:: yaml
 
    MujocoPlugins:
-     - type: mujoco_ros_sensors/MujocoRosSensorsPlugin
+     - type: mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin
 
 Topics
 ------

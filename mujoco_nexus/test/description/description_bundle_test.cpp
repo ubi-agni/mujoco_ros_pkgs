@@ -261,6 +261,29 @@ TEST(DescriptionBundle, ParsesExplicitAttachPrefix)
 	EXPECT_EQ(mju::ParseDescriptionBundleFromMap(flat).attach_prefix, "r1_");
 }
 
+TEST(DescriptionBundle, WorldFrameDefaultsSpawnFrameWhenAbsent)
+{
+	std::map<std::string, std::string> flat = {
+		{ "urdf.source", "file" },
+		{ "urdf.path", "/tmp/robot.urdf" },
+	};
+
+	EXPECT_EQ(mju::ParseDescriptionBundleFromMap(flat).world_frame, "spawn_frame");
+}
+
+TEST(DescriptionBundle, ParsesExplicitWorldFrameIncludingEmpty)
+{
+	std::map<std::string, std::string> flat = {
+		{ "urdf.source", "file" },
+		{ "urdf.path", "/tmp/robot.urdf" },
+		{ "description.world_frame", "table_mount" },
+	};
+	EXPECT_EQ(mju::ParseDescriptionBundleFromMap(flat).world_frame, "table_mount");
+
+	flat["description.world_frame"] = "";
+	EXPECT_TRUE(mju::ParseDescriptionBundleFromMap(flat).world_frame.empty());
+}
+
 TEST(DescriptionBundle, BaseModeDefaultsAutoWhenAbsent)
 {
 	std::map<std::string, std::string> flat = {

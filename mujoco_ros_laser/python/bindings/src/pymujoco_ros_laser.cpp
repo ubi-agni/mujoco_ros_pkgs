@@ -56,7 +56,7 @@ struct LaserPluginHandle
 std::shared_ptr<LaserPluginHandle> Bind(const py::object &plugin)
 {
 	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_laser/LaserPlugin") {
+	if (handle.Type() != "mujoco_nexus_ros_laser/LaserPlugin") {
 		throw py::type_error("plugin is not a LaserPlugin");
 	}
 	return std::make_shared<LaserPluginHandle>(std::move(handle));

@@ -36,6 +36,8 @@
   <arg name="convert_ascii_stl"    default="" doc="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
   <arg name="generate_actuators"   default="" doc="Optional. 'true'/'false' for description.generate_actuators (native actuators from ros2_control command interfaces). Empty keeps the server default (false)." />
   <arg name="base_mode"            default="" doc="Optional. description.base_mode: 'auto', 'fixed', or 'free'. Empty keeps the server default (auto)." />
+  <arg name="attach_prefix"        default="" doc="Optional. description.attach_prefix for multi-robot name prefixes. Empty keeps the server default (no prefix)." />
+  <arg name="world_frame"          default="" doc="Optional. description.world_frame attach target in the world MJCF (default spawn_frame when unset). Empty launch arg keeps that default." />
 
   <arg name="web_viewer"           default="false" doc="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer/*)." />
   <arg name="web_viewer_port"      default=""      doc="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
@@ -84,6 +86,8 @@
     <param if="$(eval arg('convert_ascii_stl') != '')" name="description/convert_ascii_stl" value="$(arg convert_ascii_stl)" />
     <param if="$(eval arg('generate_actuators') != '')" name="description/generate_actuators" value="$(arg generate_actuators)" />
     <param if="$(eval arg('base_mode') != '')" name="description/base_mode" value="$(arg base_mode)" />
+    <param if="$(eval arg('attach_prefix') != '')" name="description/attach_prefix" value="$(arg attach_prefix)" />
+    <param if="$(eval arg('world_frame') != '')" name="description/world_frame" value="$(arg world_frame)" />
     <rosparam file="$(arg initial_joint_states)" subst_value="true" />
   </node>
 

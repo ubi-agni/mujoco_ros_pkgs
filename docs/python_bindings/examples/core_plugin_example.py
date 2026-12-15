@@ -19,7 +19,7 @@ model_path = package_share("mujoco_ros") / "assets" / "pendulum_world.xml"
 plugin_config = [
     {
         "name": "python_sensors",
-        "type": "mujoco_ros_sensors/MujocoRosSensorsPlugin",
+        "type": "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin",
     }
 ]
 
