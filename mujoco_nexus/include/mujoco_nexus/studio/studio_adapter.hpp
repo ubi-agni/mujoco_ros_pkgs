@@ -3,8 +3,10 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <vector>
 
+#include <mujoco_nexus/collision_override.hpp>
 #include <mujoco_nexus/generation.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_nexus/middleware/sim_time_policy.hpp>
@@ -79,6 +81,8 @@ public:
 
 	/// For LauncherConfig::on_app_ready.
 	void AttachSimControl(mujoco::studio::SimControl &port);
+	/// Close PluginHandle admission and drain active handle callbacks before Studio teardown starts.
+	void CloseHandleAdmission();
 	/// Before LaunchStudio; the publisher must outlive LaunchStudio.
 	void AttachWebPublisher(web::WebStatePublisher &publisher) { web_publisher_ = &publisher; }
 	/// Clears the publisher pointer so a local publisher can be destroyed before the adapter.
@@ -147,6 +151,9 @@ private:
 	std::atomic<int> last_mutation_guard_state_{ -1 };
 	rendering::FrameStatusCode last_offscreen_error_ = rendering::FrameStatusCode::kOk;
 	web::WebStatePublisher *web_publisher_           = nullptr;
+	/// Held across mj_step so collision workers can consult the geom-pair consumer.
+	std::optional<GeomPairBinding::Lease> step_geom_pair_lease_;
+	CollisionArm step_collision_arm_;
 };
 
 } // namespace mujoco_nexus::studio

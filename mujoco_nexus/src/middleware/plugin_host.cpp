@@ -1,3 +1,4 @@
+#include <mujoco_nexus/collision_override.hpp>
 #include <mujoco_nexus/plugin_host.hpp>
 
 #include <algorithm>
@@ -191,6 +192,16 @@ PluginLoadReport PluginHost::LoadGeneration(const mjModel *model, mjData *data, 
 			if (log_debug_) {
 				log_debug_("Geom-pair owner denied for '" + denied.name + "': already owned by '" + existing_owner.name +
 				           "'");
+			}
+			continue;
+		}
+		if (consumer && consumer->CanSuppress() && CollisionOverride::SpeculativeEnabled(model)) {
+			report_failure(MakeFailure(
+			    entry.adapter.get(), "geom_pair_suppress",
+			    "CanSuppress contact override cannot guarantee native contact suppression while speculative CCD is "
+			    "enabled; disable mjENBL_SPECULATIVE or set CanSuppress() false"));
+			if (log_debug_) {
+				log_debug_("Geom-pair suppress refused for '" + entry.adapter->Name() + "': speculative CCD is enabled");
 			}
 			continue;
 		}

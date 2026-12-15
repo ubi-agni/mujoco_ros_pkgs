@@ -40,6 +40,7 @@ target_include_directories(core_log_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 add_mujoco_nexus_test(runtime_options_test SOURCES middleware/runtime_options_test.cpp)
 add_mujoco_nexus_test(plugin_host_test SOURCES middleware/plugin_host_test.cpp)
+add_mujoco_nexus_test(collision_override_test SOURCES middleware/collision_override_test.cpp)
 add_mujoco_nexus_test(middleware_core_test SOURCES middleware/middleware_core_test.cpp)
 add_mujoco_nexus_test(model_edit_batch_test SOURCES middleware/model_edit_batch_test.cpp)
 add_mujoco_nexus_test(sim_time_policy_test SOURCES middleware/sim_time_policy_test.cpp)

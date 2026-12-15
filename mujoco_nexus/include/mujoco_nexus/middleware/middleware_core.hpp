@@ -253,8 +253,10 @@ public:
 	AfterRecompileResult AfterRecompile(mjModel *model, mjData *data, ModelGeneration model_generation);
 	/// Destroys the active Plugin Generation. No-op without a Plugin Host.
 	void QuiescePlugins();
-	/// Invalidates outstanding PluginHandles (host teardown).
+	/// Closes handle admission and drains admitted calls; call outside a handle callback.
 	void InvalidatePluginHandles();
+	/// Active geom-pair binding from the last RebindPlugins; empty when no consumer owns pairs.
+	const GeomPairBinding &GeomPairs() const { return geom_pairs_; }
 	/// Both are published before the plugins of a rebind load, so a plugin's Load already sees its own generations.
 	PluginGeneration plugin_generation() const { return PluginGeneration(plugin_generation_.load()); }
 	ModelGeneration plugin_model_generation() const { return ModelGeneration(plugin_model_generation_.load()); }
@@ -329,8 +331,9 @@ private:
 	std::shared_ptr<const DescriptionSnapshot> description_;
 
 	// Plugin Host. Declared last so plugins are destroyed first.
-	IPluginAdapterFactory *plugin_factory_ = nullptr;
-	std::shared_ptr<void> plugin_lifetime_ = std::make_shared<int>(0);
+	IPluginAdapterFactory *plugin_factory_                         = nullptr;
+	std::shared_ptr<PluginHandleAccessState> plugin_handle_access_ = PluginHandleAccessState::Create();
+	GeomPairBinding geom_pairs_;
 	/// Keeps geom-pair breadcrumb lambdas safe if a binding outlives this Core.
 	std::shared_ptr<int> log_lifetime_ = std::make_shared<int>(0);
 	std::atomic<std::uint64_t> plugin_generation_{ 0 };
@@ -399,9 +402,11 @@ namespace mujoco_nexus {
 template <typename Func>
 decltype(auto) PluginHandle::WithAccess(Func &&func) const
 {
-	if (core_ == nullptr || lifetime_.expired()) {
+	const auto access_state = access_state_;
+	if (core_ == nullptr || !access_state) {
 		throw std::runtime_error("plugin handle belongs to a destroyed Middleware Core");
 	}
+	auto lease = access_state->Acquire();
 	return core_->WithPluginAccess(model_generation_, generation_, std::forward<Func>(func));
 }
 

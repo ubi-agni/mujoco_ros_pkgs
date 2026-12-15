@@ -1,5 +1,6 @@
 #include <mujoco_nexus/studio/studio_adapter.hpp>
 
+#include <mujoco_nexus/collision_override.hpp>
 #include <mujoco_nexus/studio/web/web_frame.hpp>
 #include <studio/ux/plugin.h>
 
@@ -149,8 +150,17 @@ void StudioAdapter::AttachSimControl(mujoco::studio::SimControl &port)
 	backend_.AttachSimControl(port);
 }
 
+void StudioAdapter::CloseHandleAdmission()
+{
+	core_.InvalidatePluginHandles();
+}
+
 void StudioAdapter::Shutdown()
 {
+	CollisionOverride::Disarm();
+	step_geom_pair_lease_.reset();
+	step_collision_arm_ = {};
+	CloseHandleAdmission();
 	if (mjcb_passive == &StudioAdapter::PassiveInStep) {
 		mjcb_passive = nullptr;
 	}
@@ -382,6 +392,16 @@ void StudioAdapter::PreStep(ModelPlugin * /*self*/, const mjModel *model, mjData
 	auto &adapter = Self();
 	// Another ModelPlugin's do_update may have changed the state after ours.
 	adapter.time_policy_.OnUpdate(*model, *data);
+	adapter.step_geom_pair_lease_.reset();
+	adapter.step_collision_arm_ = {};
+	if (auto lease = adapter.core_.GeomPairs().Acquire()) {
+		adapter.step_collision_arm_.consumer     = &lease->Consumer();
+		adapter.step_collision_arm_.can_suppress = lease->CanSuppress();
+		adapter.step_geom_pair_lease_.emplace(std::move(*lease));
+		CollisionOverride::Arm(&adapter.step_collision_arm_);
+	} else {
+		CollisionOverride::Disarm();
+	}
 	// Passive and Control run inside mj_step (after passive forces, before actuation), so plugins see current
 	// derived state and their qfrc_passive additions are not recomputed away.
 	mjcb_passive     = &StudioAdapter::PassiveInStep;
@@ -392,8 +412,11 @@ void StudioAdapter::PreStep(ModelPlugin * /*self*/, const mjModel *model, mjData
 void StudioAdapter::PostStep(ModelPlugin * /*self*/, const mjModel *model, mjData *data)
 {
 	stepping_adapter = nullptr;
+	CollisionOverride::Disarm();
 	StudioControlBackend::PhysicsScope scope;
 	auto &adapter = Self();
+	adapter.step_geom_pair_lease_.reset();
+	adapter.step_collision_arm_ = {};
 	// Passive and Control catch the reset of a diverged step first. MuJoCo skips both callbacks when springs,
 	// dampers and actuation are disabled; then only this catches it.
 	if (adapter.time_policy_.OnStep(*data)) {

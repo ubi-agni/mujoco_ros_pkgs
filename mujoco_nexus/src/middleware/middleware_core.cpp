@@ -220,7 +220,10 @@ MiddlewareCore::MiddlewareCore(IConfigSource &config_source, ITimePublisher &tim
 
 MiddlewareCore::MiddlewareCore(IControlBackend &control_backend) : control_backend_(&control_backend) {}
 
-MiddlewareCore::~MiddlewareCore() = default;
+MiddlewareCore::~MiddlewareCore()
+{
+	InvalidatePluginHandles();
+}
 
 ModelEditBatchId MiddlewareCore::SubmitModelEditBatch(const ModelEditBatch &batch)
 {
@@ -1576,6 +1579,7 @@ PluginLoadReport MiddlewareCore::RebindPlugins(const mjModel *model, mjData *dat
 	if (!report.failures.empty()) {
 		ClearDofClaims();
 	}
+	geom_pairs_ = report.geom_pairs;
 	return report;
 }
 
@@ -1606,11 +1610,12 @@ void MiddlewareCore::QuiescePlugins()
 	if (plugin_host_) {
 		plugin_host_->QuiesceAndDestroy();
 	}
+	geom_pairs_ = GeomPairBinding{};
 }
 
 void MiddlewareCore::InvalidatePluginHandles()
 {
-	plugin_lifetime_.reset();
+	plugin_handle_access_->CloseAndWait();
 }
 
 void MiddlewareCore::DispatchControl(ModelGeneration generation, const mjModel *model, mjData *data)
@@ -1671,7 +1676,7 @@ std::vector<PluginHandle> MiddlewareCore::GetPluginHandles() const
 	return WithPluginAccess([this](const ScopedPluginAccess &access) {
 		std::vector<PluginHandle> handles;
 		for (const auto &stat : access.Statistics()) {
-			handles.push_back(PluginHandle(const_cast<MiddlewareCore *>(this), plugin_lifetime_, access.Model(),
+			handles.push_back(PluginHandle(const_cast<MiddlewareCore *>(this), plugin_handle_access_, access.Model(),
 			                               access.Generation(), stat.name, stat.type));
 		}
 		return handles;

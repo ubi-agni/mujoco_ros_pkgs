@@ -360,6 +360,7 @@ int RunStudioServer(const StudioServerOptions &options)
 	}
 	std::exception_ptr web_error;
 	config.on_app_quitting = [&] {
+		adapter.CloseHandleAdmission();
 		if (listener) {
 			publisher->Stop();
 			try {

@@ -4,6 +4,7 @@
 #include <mujoco_nexus/plugin_adapter.hpp>
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,6 +12,7 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mujoco_nexus {
@@ -97,6 +99,69 @@ namespace middleware {
 class MiddlewareCore;
 }
 
+/// Closes PluginHandle admission and waits for every already admitted call to return.
+class PluginHandleAccessState
+{
+public:
+	static std::shared_ptr<PluginHandleAccessState> Create()
+	{
+		return std::shared_ptr<PluginHandleAccessState>(new PluginHandleAccessState());
+	}
+
+	class Lease
+	{
+	public:
+		Lease(Lease &&other) noexcept : state_(std::exchange(other.state_, nullptr)) {}
+		Lease &operator=(Lease &&)      = delete;
+		Lease(const Lease &)            = delete;
+		Lease &operator=(const Lease &) = delete;
+		~Lease()
+		{
+			if (state_) {
+				state_->Release();
+			}
+		}
+
+	private:
+		explicit Lease(PluginHandleAccessState *state) : state_(state) {}
+		PluginHandleAccessState *state_;
+		friend class PluginHandleAccessState;
+	};
+
+	Lease Acquire()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (closed_) {
+			throw std::runtime_error("plugin handle belongs to a destroyed Middleware Core");
+		}
+		++active_;
+		return Lease(this);
+	}
+
+	void CloseAndWait()
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		closed_ = true;
+		condition_.wait(lock, [this] { return active_ == 0; });
+	}
+
+private:
+	void Release()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (--active_ == 0) {
+			condition_.notify_all();
+		}
+	}
+
+	std::mutex mutex_;
+	std::condition_variable condition_;
+	std::size_t active_ = 0;
+	bool closed_        = false;
+
+	PluginHandleAccessState() = default;
+};
+
 class PluginHandle
 {
 public:
@@ -117,10 +182,10 @@ public:
 private:
 	// Handles are minted by the Middleware Core, which owns the Plugin Host; they never reference MujocoEnv.
 	friend class middleware::MiddlewareCore;
-	PluginHandle(middleware::MiddlewareCore *core, std::weak_ptr<void> lifetime, ModelGeneration model_generation,
-	             PluginGeneration generation, std::string name, std::string type)
+	PluginHandle(middleware::MiddlewareCore *core, std::shared_ptr<PluginHandleAccessState> access_state,
+	             ModelGeneration model_generation, PluginGeneration generation, std::string name, std::string type)
 	    : core_(core)
-	    , lifetime_(std::move(lifetime))
+	    , access_state_(std::move(access_state))
 	    , model_generation_(model_generation)
 	    , generation_(generation)
 	    , name_(std::move(name))
@@ -129,7 +194,7 @@ private:
 	}
 
 	middleware::MiddlewareCore *core_ = nullptr;
-	std::weak_ptr<void> lifetime_;
+	std::shared_ptr<PluginHandleAccessState> access_state_;
 	ModelGeneration model_generation_;
 	PluginGeneration generation_;
 	std::string name_;

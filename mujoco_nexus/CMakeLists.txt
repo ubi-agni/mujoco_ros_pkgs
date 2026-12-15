@@ -73,6 +73,7 @@ if(ROS_VERSION EQUAL 1)
 endif()
 
 add_library(${PROJECT_NAME} SHARED
+  src/middleware/collision_override.cpp
   src/middleware/middleware_core.cpp
   src/middleware/model_edit_batch.cpp
   src/middleware/plugin_host.cpp

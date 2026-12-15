@@ -8,10 +8,13 @@
 
 #include "middleware_fakes.hpp"
 
+#include <chrono>
+#include <future>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace mujoco_nexus::middleware {
@@ -275,6 +278,90 @@ TEST(MiddlewareCore, RebindPluginsBumpsPluginGenerationAndDropsCrossGenerationSt
 	core.QuiescePlugins();
 	EXPECT_EQ(factory.live, 0);
 	EXPECT_EQ(core.ReadyPluginCount(), 0u);
+}
+
+TEST(MiddlewareCore, PluginHandleInvalidationDrainsAdmittedAccess)
+{
+	FakeControlBackend backend;
+	CountingFactory factory;
+	auto core = std::make_unique<MiddlewareCore>(backend);
+	core->AttachPluginFactory(factory);
+	core->RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+	auto handles = core->GetPluginHandles();
+	ASSERT_EQ(handles.size(), 1u);
+	const auto handle = handles.front();
+
+	std::promise<void> access_entered_promise;
+	auto access_entered = access_entered_promise.get_future();
+	std::promise<void> release_access_promise;
+	auto release_access = release_access_promise.get_future();
+	std::exception_ptr access_error;
+	std::thread active_access([&] {
+		try {
+			handle.WithAccess([&](const ScopedPluginAccess &) {
+				access_entered_promise.set_value();
+				release_access.wait();
+			});
+		} catch (...) {
+			access_error = std::current_exception();
+		}
+	});
+	if (access_entered.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+		release_access_promise.set_value();
+		active_access.join();
+		EXPECT_EQ(access_error, nullptr) << "plugin handle call failed before admission";
+		FAIL() << "plugin handle call was not admitted";
+	}
+
+	std::promise<void> invalidation_started_promise;
+	auto invalidation_started = invalidation_started_promise.get_future();
+	std::promise<void> invalidation_returned_promise;
+	auto invalidation_returned = invalidation_returned_promise.get_future();
+	std::thread invalidation([&] {
+		invalidation_started_promise.set_value();
+		core->InvalidatePluginHandles();
+		invalidation_returned_promise.set_value();
+	});
+	if (invalidation_started.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+		release_access_promise.set_value();
+		active_access.join();
+		invalidation.join();
+		FAIL() << "handle invalidation did not start";
+	}
+
+	std::promise<bool> later_call_rejected_promise;
+	auto later_call_rejected = later_call_rejected_promise.get_future();
+	std::thread later_access([&] {
+		try {
+			handle.WithAccess([](const ScopedPluginAccess &) {});
+			later_call_rejected_promise.set_value(false);
+		} catch (const std::runtime_error &) {
+			later_call_rejected_promise.set_value(true);
+		} catch (...) {
+			later_call_rejected_promise.set_value(false);
+		}
+	});
+	const auto later_call_status = later_call_rejected.wait_for(std::chrono::seconds(2));
+	EXPECT_EQ(later_call_status, std::future_status::ready)
+	    << "new handle access must be rejected before admitted calls drain";
+	if (later_call_status == std::future_status::ready) {
+		EXPECT_TRUE(later_call_rejected.get());
+	}
+	const auto invalidation_status = invalidation_returned.wait_for(std::chrono::milliseconds(100));
+	EXPECT_EQ(invalidation_status, std::future_status::timeout)
+	    << "invalidation must wait for access admitted before shutdown";
+
+	release_access_promise.set_value();
+	active_access.join();
+	later_access.join();
+	invalidation.join();
+	EXPECT_EQ(invalidation_returned.wait_for(std::chrono::milliseconds(0)), std::future_status::ready);
+	try {
+		handle.WithAccess([](const ScopedPluginAccess &) {});
+		FAIL() << "invalidated handle access was admitted";
+	} catch (const std::runtime_error &error) {
+		EXPECT_STREQ(error.what(), "plugin handle belongs to a destroyed Middleware Core");
+	}
 }
 
 TEST(MiddlewareCore, RequestReloadWorldForwardsToBackend)
