@@ -730,7 +730,7 @@ TEST(MujocoRosControlSystem, EffortCommandUsesMotorWhenPresent)
 	    system.initSim(node, hardware_info("effort"), model_data.model.get(), model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(1.25);
+	ASSERT_TRUE(commands[0].set_value(1.25));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 
@@ -754,7 +754,7 @@ TEST(MujocoRosControlSystem, EffortCommandFallsBackToAppliedForce)
 	    system.initSim(node, hardware_info("effort"), model_data.model.get(), model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(1.5);
+	ASSERT_TRUE(commands[0].set_value(1.5));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 
@@ -776,7 +776,7 @@ TEST(MujocoRosControlSystem, PositionCommandUsesActuatorTarget)
 	    system.initSim(node, hardware_info("position"), model_data.model.get(), model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.7);
+	ASSERT_TRUE(commands[0].set_value(0.7));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 
@@ -798,7 +798,7 @@ TEST(MujocoRosControlSystem, VelocityCommandUsesActuatorTarget)
 	    system.initSim(node, hardware_info("velocity"), model_data.model.get(), model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.4);
+	ASSERT_TRUE(commands[0].set_value(0.4));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 
@@ -820,7 +820,7 @@ TEST(MujocoRosControlSystem, PositionCommandWithoutActuatorUsesFallbackEffort)
 	                           model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.5);
+	ASSERT_TRUE(commands[0].set_value(0.5));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 
@@ -842,7 +842,7 @@ TEST(MujocoRosControlSystem, VelocityCommandWithoutActuatorUsesFallbackEffort)
 	                           model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.75);
+	ASSERT_TRUE(commands[0].set_value(0.75));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 
@@ -888,7 +888,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesFallback)
 	    system.initSim(node, hardware_info("effort", true), model_data.model.get(), model_data.data.get(), update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(2.0);
+	ASSERT_TRUE(commands[0].set_value(2.0));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/effort" }, {}), hardware_interface::return_type::OK);
 
@@ -912,7 +912,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesPositionFallback)
 	                           update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.5);
+	ASSERT_TRUE(commands[0].set_value(0.5));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/position" }, {}), hardware_interface::return_type::OK);
 
@@ -936,7 +936,7 @@ TEST(MujocoRosControlSystem, IgnoreActuatorsForcesVelocityFallback)
 	                           update_rate));
 	auto commands = system.export_command_interfaces();
 	ASSERT_EQ(commands.size(), 1u);
-	commands[0].set_value(0.75);
+	ASSERT_TRUE(commands[0].set_value(0.75));
 	ASSERT_EQ(system.prepare_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 	ASSERT_EQ(system.perform_command_mode_switch({ "hinge/velocity" }, {}), hardware_interface::return_type::OK);
 
