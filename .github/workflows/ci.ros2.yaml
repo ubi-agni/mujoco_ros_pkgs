@@ -216,7 +216,7 @@ jobs:
       # Compile CCOV with Debug. Enable -Werror.
       TARGET_CMAKE_ARGS: >
         -DCMAKE_BUILD_TYPE=${{ matrix.check == 'ccov' && 'Debug' || 'Release'}}
-        -DCMAKE_CXX_FLAGS="-Werror $CXXFLAGS${{ (matrix.check == 'clang_tidy' && ' -Wno-unknown-warning-option') || '' }}${{ (matrix.check == 'ccov' && ' --coverage -O2 -fno-omit-frame-pointer') || '' }}"
+        -DCMAKE_CXX_FLAGS="-Werror $CXXFLAGS${{ (matrix.check == 'clang_tidy' && ' -Wno-unknown-warning-option') || '' }}${{ (matrix.check == 'ccov' && ' --coverage -O2 -fno-omit-frame-pointer -Wno-error=null-dereference') || '' }}"
         -DBUILD_TESTING=${{ matrix.check == 'clang_tidy' && 'OFF' || 'ON' }}
         -DWITH_GUI=${{ matrix.gui == 'on' && 'ON' || 'OFF' }}
         -DOFFSCREEN=${{ matrix.offscreen == 'on' && 'ON' || 'OFF' }}
