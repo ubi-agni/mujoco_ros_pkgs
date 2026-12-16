@@ -127,9 +127,9 @@ jobs:
       - id: policy
         name: Build matrix
         run: |
-          # Every leg builds the MuJoCo Studio host (the production physics owner) and runs the
-          # server tests under Xvfb; gui selects WITH_GUI. Supported ROS One CI is Noble only
-          # (Filament/Studio needs GCC >= 13; Jammy is unsupported).
+          # Every leg builds the MuJoCo Studio host and runs server tests under Xvfb.
+          # Axes: gui → WITH_GUI; offscreen → OFFSCREEN (mjrf on/off). CPU vs GPU is runtime
+          # (lavapipe in the image). Supported ROS One CI is Noble only (GCC >= 13).
           full_matrix=false
           coverage=false
 
@@ -153,11 +153,11 @@ jobs:
           fi
 
           if [[ "${full_matrix}" != "true" ]]; then
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"}]}'
           elif [[ "${coverage}" == "true" ]]; then
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"one","image":"one-ci","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
           else
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"one","image":"one-ci","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"}]}'
           fi
 
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
@@ -198,7 +198,7 @@ jobs:
         -DCMAKE_BUILD_TYPE=${{ matrix.check == 'ccov' && 'Debug' || 'Release'}}
         -DCMAKE_CXX_FLAGS="-Werror $CXXFLAGS${{ (matrix.check == 'ccov' && ' --coverage -O2 -fno-omit-frame-pointer') || '' }}"
         -DWITH_GUI=${{ matrix.gui == 'on' && 'ON' || 'OFF' }}
-        -DOFFSCREEN_BACKEND=${{ matrix.offscreen_backend }}
+        -DOFFSCREEN=${{ matrix.offscreen == 'on' && 'ON' || 'OFF' }}
         -DBUILD_PYTHON_BINDINGS=${{ matrix.bindings == 'on' && 'ON' || 'OFF' }}
       UPSTREAM_CMAKE_ARGS: -DCMAKE_CXX_FLAGS= -DCMAKE_CXX_STANDARD=17
 
@@ -206,8 +206,8 @@ jobs:
       BASEDIR: ${{ github.workspace }}/.work
       CCOV: ${{ matrix.check == 'ccov' }}
 
-    name: "${{ matrix.distro }} ${{ matrix.image }} mj-${{ matrix.mujoco }} gui-${{ matrix.gui }} + ${{ matrix.offscreen_backend }}${{ matrix.check == 'plain' && ' + test' || ' ' }}${{ matrix.check == 'ccov' && ' + ccov' || ' '}}"
-    runs-on: ${{ matrix.render_backend == 'EGL' && matrix.distro || 'ubuntu-latest' }}
+    name: "${{ matrix.distro }} ${{ matrix.image }} mj-${{ matrix.mujoco }} gui-${{ matrix.gui }} offscreen-${{ matrix.offscreen }}${{ matrix.check == 'plain' && ' + test' || ' ' }}${{ matrix.check == 'ccov' && ' + ccov' || ' '}}"
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Cache upstream workspace
@@ -230,7 +230,7 @@ jobs:
           restore-keys: ${{ env.CACHE_PREFIX }}
         env:
           GHA_CACHE_SAVE: always
-          CACHE_PREFIX: target_ws${{ matrix.check == 'ccov' && '-ccov' || '' }}-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}-${{ hashFiles('**/CMakeLists.txt', '**/package.xml', '.github/workflows/ci.ros1.yaml') }}
+          CACHE_PREFIX: target_ws${{ matrix.check == 'ccov' && '-ccov' || '' }}-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}-${{ hashFiles('**/CMakeLists.txt', '**/package.xml', '.github/workflows/ci.ros1.yaml') }}
       - name: Cache ccache
         uses: rhaschke/cache@main
         with:
@@ -251,7 +251,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: failure() && (steps.ici.outputs.run_target_test || steps.ici.outputs.target_test_results)
         with:
-          name: test-results-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}
+          name: test-results-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}
           path: ${{ env.BASEDIR }}/target_ws/**/test_results/**/*.xml
       - name: Generate codecov report
         uses: rhaschke/lcov-action@main
@@ -260,12 +260,12 @@ jobs:
           docker: ${{ '$DOCKER_IMAGE' }}
           workdir: ${{ env.BASEDIR }}/target_ws
           ignore: '"*/target_ws/build/*" "*/target_ws/install/*" "*/test/*"'
-          output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}.info
+          output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Upload codecov report
         uses: codecov/codecov-action@v5
         if: always() && matrix.check == 'ccov' && steps.ici.outputs.target_test_results == '0'
         with:
-          files: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}.info
+          files: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.image }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Prepare target_ws for cache
         if: always() && matrix.check != 'ccov'
         run: |

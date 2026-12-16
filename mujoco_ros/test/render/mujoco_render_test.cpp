@@ -594,8 +594,7 @@ TEST_F(StudioCameraTest, PluginOffscreenCameraDeliversFrameLeases)
 	EXPECT_LE(lease_time_ns, util::simTimeToNanoseconds(SimTime()));
 }
 
-#if OFFSCREEN_RENDER_BACKEND == EGL_BACKEND || OFFSCREEN_RENDER_BACKEND == OSMESA_BACKEND || \
-    OFFSCREEN_RENDER_BACKEND == GLFW_BACKEND
+#if OFFSCREEN_RENDER_BACKEND == MJRF_BACKEND
 namespace {
 
 std::shared_ptr<mjModel> RgbDepthSharedPassModel()

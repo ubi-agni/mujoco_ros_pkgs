@@ -30,25 +30,8 @@ if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
   target_compile_definitions(mujoco_ros_render_core PUBLIC MJR_BUILD_TESTING=1)
 endif()
 
-if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "GLFW")
-  # glfw_library.cpp and glfw_dispatch.cc hold process-wide statics; compile into
-  # exactly one library. render_core owns both when offscreen is GLFW (GUI is ON).
-  target_sources(mujoco_ros_render_core PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/glfw_library.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../src/glfw_dispatch.cc)
-  set_property(TARGET mujoco_ros_render_core PROPERTY POSITION_INDEPENDENT_CODE ON)
-  target_compile_definitions(mujoco_ros_render_core PRIVATE MJR_RENDER_BACKEND_GLFW=1)
-  target_link_libraries(mujoco_ros_render_core PRIVATE ${GLFW})
-elseif(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "EGL")
-  target_compile_definitions(mujoco_ros_render_core PRIVATE MJR_RENDER_BACKEND_EGL=1)
-elseif(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA")
-  target_compile_definitions(mujoco_ros_render_core PRIVATE MJR_RENDER_BACKEND_OSMESA=1)
-endif()
-
-if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "EGL" AND TARGET OpenGL::EGL)
-  target_link_libraries(mujoco_ros_render_core PRIVATE OpenGL::EGL)
-elseif(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA" AND TARGET OSMesa::OSMesa)
-  target_link_libraries(mujoco_ros_render_core PRIVATE OSMesa::OSMesa)
+if(_MUJOCO_RESOLVED_OFFSCREEN STREQUAL "MJRF")
+  target_compile_definitions(mujoco_ros_render_core PRIVATE MJR_RENDER_BACKEND_MJRF=1)
 endif()
 
 if(PROJECT_NAME STREQUAL "mujoco_nexus")
@@ -97,10 +80,5 @@ if(PROJECT_NAME STREQUAL "mujoco_nexus")
       ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
       DESTINATION ${render_core_package_dir}
     )
-    if(_MUJOCO_RESOLVED_OFFSCREEN_BACKEND STREQUAL "OSMESA")
-      install(FILES ${CMAKE_CURRENT_LIST_DIR}/../cmake/FindOSMesa.cmake
-        DESTINATION ${render_core_package_dir}
-      )
-    endif()
   endif()
 endif()

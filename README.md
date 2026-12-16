@@ -20,10 +20,10 @@ Format | [![Format](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflow
 CodeCov | [![codecov](https://codecov.io/gh/ubi-agni/mujoco_ros_pkgs/branch/hybrid-devel/graph/badge.svg?token=W7uHKcY0ly)](https://codecov.io/gh/ubi-agni/mujoco_ros_pkgs) |
 
 Pushes and pull requests for `dev/**` branches run a reduced CI matrix by
-default: one GLFW build/test job per ROS version. The ROS 1 and ROS 2 CI
-workflows can be started manually with `full_matrix` and `coverage` enabled
-when a development branch needs the full render-backend matrix and Codecov
-upload before integration.
+default: one `gui=on` + `offscreen=on` build/test job per ROS version. The ROS 1
+and ROS 2 CI workflows can be started manually with `full_matrix` and
+`coverage` enabled when a development branch needs the full `gui` ×
+`offscreen` matrix and Codecov upload before integration.
 
 
 ## Package Status

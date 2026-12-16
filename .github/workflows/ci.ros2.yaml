@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       clang_tidy:
-        description: Include the Jazzy GLFW clang-tidy delta job.
+        description: Include the Jazzy gui=on offscreen=on clang-tidy delta job.
         required: false
         default: false
         type: boolean
@@ -128,16 +128,13 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.policy.outputs.matrix }}
-      osmesa: ${{ steps.policy.outputs.osmesa }}
     steps:
       - id: policy
         name: Build matrix
         run: |
-          # Every leg builds the MuJoCo Studio host (the production physics owner) and runs the
-          # server tests under Xvfb. gui=on uses the GLFW stack (hidden GLFW offscreen; configure
-          # rejects GLFW+OSMesa); gui=off covers OSMESA/DISABLE. Supported ROS 2 CI is Jazzy
-          # only (Filament/Studio needs GCC >= 13; Humble is unsupported). Optional ci.egl.yaml
-          # covers EGL on [self-hosted, egl] behind the run-egl label.
+          # Every leg builds the MuJoCo Studio host and runs server tests under Xvfb.
+          # Axes: gui → WITH_GUI; offscreen → OFFSCREEN (mjrf on/off). CPU vs GPU is runtime
+          # (lavapipe in the image). Supported ROS 2 CI is Jazzy only (GCC >= 13).
           full_matrix=false
           coverage=false
           clang_tidy=false
@@ -166,25 +163,23 @@ jobs:
 
           if [[ "${full_matrix}" != "true" ]]; then
             if [[ "${clang_tidy}" == "true" ]]; then
-              matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"}]}'
+              matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"}]}'
             else
-              matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"}]}'
+              matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"}]}'
             fi
           elif [[ "${coverage}" == "true" ]]; then
             if [[ "${clang_tidy}" == "true" ]]; then
-              matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"},{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
+              matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
             else
-              matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
+              matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
             fi
           elif [[ "${clang_tidy}" == "true" ]]; then
-            matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"}]}'
+            matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"clang_tidy","gui":"on"}]}'
           else
-            matrix='{"include":[{"distro":"jazzy","offscreen_backend":"GLFW","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"}]}'
+            matrix='{"include":[{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"jazzy","offscreen":"on","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"jazzy","offscreen":"off","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"}]}'
           fi
 
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
-          osmesa=true
-          echo "osmesa=${osmesa}" >> "${GITHUB_OUTPUT}"
 
   default:
     needs: ci-policy
@@ -224,7 +219,7 @@ jobs:
         -DCMAKE_CXX_FLAGS="-Werror $CXXFLAGS${{ (matrix.check == 'clang_tidy' && ' -Wno-unknown-warning-option') || '' }}${{ (matrix.check == 'ccov' && ' --coverage -O2 -fno-omit-frame-pointer') || '' }}"
         -DBUILD_TESTING=${{ matrix.check == 'clang_tidy' && 'OFF' || 'ON' }}
         -DWITH_GUI=${{ matrix.gui == 'on' && 'ON' || 'OFF' }}
-        -DOFFSCREEN_BACKEND=${{ matrix.offscreen_backend }}
+        -DOFFSCREEN=${{ matrix.offscreen == 'on' && 'ON' || 'OFF' }}
         -DBUILD_PYTHON_BINDINGS=${{ matrix.bindings == 'on' && 'ON' || 'OFF' }}
       # UPSTREAM_CMAKE_ARGS: -DCMAKE_CXX_FLAGS= -DCMAKE_CXX_STANDARD=17
 
@@ -239,8 +234,8 @@ jobs:
       CLANG_TIDY: ${{ matrix.check == 'clang_tidy' }}
       CCOV: ${{ matrix.check == 'ccov' }}
 
-    name: "${{ matrix.distro }} mj-${{ matrix.mujoco }} gui-${{ matrix.gui }} + ${{ matrix.offscreen_backend }}${{ matrix.check == 'plain' && ' + test' || '' }}${{ matrix.check == 'ccov' && ' + ccov' || '' }}${{ matrix.check == 'clang_tidy' && ' + clang-tidy (delta)' || '' }}"
-    runs-on: ${{ matrix.render_backend == 'EGL' && matrix.distro || 'ubuntu-latest' }}
+    name: "${{ matrix.distro }} mj-${{ matrix.mujoco }} gui-${{ matrix.gui }} offscreen-${{ matrix.offscreen }}${{ matrix.check == 'plain' && ' + test' || '' }}${{ matrix.check == 'ccov' && ' + ccov' || '' }}${{ matrix.check == 'clang_tidy' && ' + clang-tidy (delta)' || '' }}"
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       # Unique domain + display per matrix cell (bash arithmetic — GHA expressions lack '+').
@@ -271,7 +266,7 @@ jobs:
           restore-keys: ${{ env.CACHE_PREFIX }}
         env:
           GHA_CACHE_SAVE: always
-          CACHE_PREFIX: target_ws-${{ matrix.check }}-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}-${{ hashFiles('**/CMakeLists.txt', '**/package.xml', '.github/workflows/ci.ros2.yaml') }}
+          CACHE_PREFIX: target_ws-${{ matrix.check }}-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}-${{ hashFiles('**/CMakeLists.txt', '**/package.xml', '.github/workflows/ci.ros2.yaml') }}
       - name: Cache ccache
         uses: rhaschke/cache@main
         with:
@@ -297,7 +292,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: failure() && (steps.ici.outputs.run_target_test || steps.ici.outputs.target_test_results)
         with:
-          name: test-results-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}-${{ matrix.check }}
+          name: test-results-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}-${{ matrix.check }}
           path: ${{ env.BASEDIR }}/target_ws/**/test_results/**/*.xml
       - name: Generate codecov report
         uses: rhaschke/lcov-action@main
@@ -306,12 +301,12 @@ jobs:
           docker: ${{ '$DOCKER_IMAGE' }}
           workdir: ${{ env.BASEDIR }}/target_ws
           ignore: '"*/target_ws/build/*" "*/target_ws/install/*" "*/test/*"'
-          output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}.info
+          output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Upload codecov report
         uses: codecov/codecov-action@v5
         if: always() && matrix.check == 'ccov' && steps.ici.outputs.target_test_results == '0'
         with:
-          files: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen_backend }}.info
+          files: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Upload clang-tidy changes
         uses: rhaschke/upload-git-patch-action@main
         if: always() && matrix.check == 'clang_tidy'

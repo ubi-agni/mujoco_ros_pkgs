@@ -9,18 +9,13 @@ coverage:
         threshold: 5%
     patch: off
 
-# While UI is not being tested, ignore UI/rendering related files
-# lodepng is external and was tested beforehand (might include original unittests here at some point)
+# Vendor trees and Studio native GUI we do not drive in CI. Keep mjrf / render_backend countable.
 ignore:
-  - mujoco_ros/third_party/
-  - mujoco_ros/include/mujoco_ros/platform_ui_adapter.h
-  - mujoco_ros/include/mujoco_ros/viewer.h
-  - mujoco_ros/src/glfw_adapter.cc
-  - mujoco_ros/src/glfw_dispatch.cc
-  - mujoco_ros/third_party/lodepng/lodepng.cpp
-  - mujoco_ros/src/platform_ui_adapter.cc
-  - mujoco_ros/src/viewer.cpp
-  - mujoco_ros/src/main.cpp
+  - mujoco_nexus/third_party/
+  - mujoco_studio/library/cmake/third_party_deps/
+  - mujoco_studio/library/studio/ux/
+  - mujoco_nexus/src/rendering/glfw_library.cpp
+  - mujoco_nexus/src/glfw_dispatch.cc
   - mujoco_ros/test
   - mujoco_ros_laser/test
   - mujoco_ros_mocap_plugin/test

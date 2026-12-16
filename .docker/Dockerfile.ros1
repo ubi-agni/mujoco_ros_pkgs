@@ -78,7 +78,7 @@ RUN apt-get -q update && \
     apt-get -q -y dist-upgrade && \
     # Install common dependencies
     DEBIAN_FRONTEND=noninteractive apt-get -q install --no-install-recommends -y \
-        libgles2-mesa-dev libosmesa6-dev libglfw3-dev \
+        libgles2-mesa-dev libglfw3-dev \
         # Studio rebuild toolchain and headers, needed when a change touches mujoco_studio/library/
         build-essential cmake ninja-build python3 \
         libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \

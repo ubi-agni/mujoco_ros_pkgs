@@ -421,7 +421,7 @@ std::unique_ptr<IRenderBackend> CreateDisabledRenderBackend()
 
 std::unique_ptr<IRenderBackend> CreateRenderBackend()
 {
-#if defined(MJR_RENDER_BACKEND_GLFW) || defined(MJR_RENDER_BACKEND_EGL) || defined(MJR_RENDER_BACKEND_OSMESA)
+#if defined(MJR_RENDER_BACKEND_MJRF)
 	return std::make_unique<MjrfRenderBackend>();
 #else
 	return CreateDisabledRenderBackend();
@@ -431,7 +431,7 @@ std::unique_ptr<IRenderBackend> CreateRenderBackend()
 // Stable token: any value other than "NONE" means offscreen rendering is available.
 const char *CompiledRenderBackendName() noexcept
 {
-#if defined(MJR_RENDER_BACKEND_GLFW) || defined(MJR_RENDER_BACKEND_EGL) || defined(MJR_RENDER_BACKEND_OSMESA)
+#if defined(MJR_RENDER_BACKEND_MJRF)
 	return "MJRF";
 #else
 	return "NONE";

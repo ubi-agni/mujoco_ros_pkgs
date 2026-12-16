@@ -189,7 +189,6 @@ else()
   install(DIRECTORY include/ DESTINATION include)
   install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
   install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
-  install(FILES cmake/FindOSMesa.cmake DESTINATION share/${PROJECT_NAME}/cmake)
 
   if(BUILD_TESTING)
     add_subdirectory(test)

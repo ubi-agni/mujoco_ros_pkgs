@@ -114,11 +114,11 @@ once by `RenderCore` and is then consumed by both ROS and Python.
 ## Offscreen RenderCore
 
 Offscreen graphics execution lives in the standalone `mujoco_ros_render_core`
-library. It links only `mujoco::mujoco` and the selected offscreen graphics
-target (EGL, OSMesa, or none). Visible GLFW remains outside this target. Select
-visible GLFW GUI with `WITH_GUI=ON` or `WITH_GUI=OFF`, and select the offscreen
-backend with `OFFSCREEN_BACKEND` (`ANY`, `EGL`, `OSMESA`, or `DISABLE`). GLFW
-is not a supported offscreen backend.
+library. It links `mujoco::mujoco` and Studio `mjrf` when `OFFSCREEN=ON`.
+Visible Studio GUI remains outside this target. Select visible GUI with
+`WITH_GUI=ON` or `WITH_GUI=OFF`, and offscreen cameras with `OFFSCREEN=ON` or
+`OFFSCREEN=OFF`. CPU vs GPU is a runtime Vulkan device choice, not a CMake
+backend.
 
 The Frame Boundary inside RenderCore owns bounded frame-slot and byte budgets.
 When configured camera history or byte demand exceeds those budgets, model setup

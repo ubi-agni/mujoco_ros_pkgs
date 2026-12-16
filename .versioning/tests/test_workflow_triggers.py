@@ -154,7 +154,7 @@ def test_release_uses_neutral_naming():
 
 TAG_RELEASE = "tag-release.yaml"
 # Opt-in advisory workflows: never listen to release PRs into hybrid-main.
-ADVISORY_PR_ONLY_DEVEL = ("ci.render-performance.yaml", "ci.egl.yaml")
+ADVISORY_PR_ONLY_DEVEL = ("ci.render-performance.yaml",)
 
 
 @pytest.mark.parametrize("name", ADVISORY_PR_ONLY_DEVEL)
