@@ -78,14 +78,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both images build the Studio library. Jammy has Python 3.10, which cannot install the
-          # mujoco 4.1.0 wheel (it needs Python >= 3.11), so its CI legs build without bindings.
+          # Noble only: Filament (Studio) needs GCC >= 13; Jammy ROS One is unsupported.
           - ROS_DISTRO: one
             BASE_DOCKER_NAME: noble
             IMAGE_TAG: one-ci
-          - ROS_DISTRO: one
-            BASE_DOCKER_NAME: jammy
-            IMAGE_TAG: one-jammy-ci
     runs-on: ubuntu-latest
     permissions:
       packages: write

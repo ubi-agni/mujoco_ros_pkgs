@@ -77,7 +77,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ROS_DISTRO: [humble, jazzy]
+        # Jazzy/Noble only: Filament (Studio) needs GCC >= 13; Humble/Jammy are unsupported.
+        ROS_DISTRO: [jazzy]
     runs-on: ubuntu-latest
     permissions:
       packages: write

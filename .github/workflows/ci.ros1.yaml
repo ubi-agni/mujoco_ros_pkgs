@@ -128,9 +128,8 @@ jobs:
         name: Build matrix
         run: |
           # Every leg builds the MuJoCo Studio host (the production physics owner) and runs the
-          # server tests under Xvfb; gui selects WITH_GUI. The Python bindings attach to Studio and
-          # need the mujoco 4.1.0 wheel, which requires Python >= 3.11, so the jammy leg (Python
-          # 3.10) builds them OFF.
+          # server tests under Xvfb; gui selects WITH_GUI. Supported ROS One CI is Noble only
+          # (Filament/Studio needs GCC >= 13; Jammy is unsupported).
           full_matrix=false
           coverage=false
 
@@ -154,11 +153,11 @@ jobs:
           fi
 
           if [[ "${full_matrix}" != "true" ]]; then
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-jammy-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"off","check":"plain","gui":"off"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"}]}'
           elif [[ "${coverage}" == "true" ]]; then
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"one","image":"one-jammy-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"off","check":"plain","gui":"off"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"ccov","gui":"off"}]}'
           else
-            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"one","image":"one-jammy-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"off","check":"plain","gui":"off"}]}'
+            matrix='{"include":[{"distro":"one","image":"one-ci","offscreen_backend":"ANY","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"on"},{"distro":"one","image":"one-ci","offscreen_backend":"OSMESA","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"},{"distro":"one","image":"one-ci","offscreen_backend":"DISABLE","mujoco":"4.1.0","bindings":"on","check":"plain","gui":"off"}]}'
           fi
 
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"

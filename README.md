@@ -6,15 +6,16 @@ The project uses a hybrid ROS 1 / ROS 2 layout where shared MuJoCo behavior
 lives in one implementation and ROS-version-specific code is isolated at the
 boundary.
 
-The 2.0.0 release line supports ROS 1 Noetic/One-style builds and ROS 2
-Humble-style builds from the same repository.
+The current release line supports ROS One on Ubuntu Noble and ROS 2 Jazzy
+from the same repository. The Studio host (Filament) needs GCC >= 13, so
+Ubuntu 22.04 platforms (ROS 2 Humble, ROS One on Jammy) are not supported.
 
 ### Continuous Integration
 
 Check | Status
 ----- | ----:
-ROS One | [![CI ROS 1](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros1.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros1.yaml?query=branch%3Ahybrid-devel) |
-ROS Humble | [![CI ROS 2](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml?query=branch%3Ahybrid-devel) |
+ROS One (Noble) | [![CI ROS 1](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros1.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros1.yaml?query=branch%3Ahybrid-devel) |
+ROS 2 Jazzy | [![CI ROS 2](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml?query=branch%3Ahybrid-devel) |
 Format | [![Format](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/format.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/format.yaml?query=branch%3Ahybrid-devel) |
 CodeCov | [![codecov](https://codecov.io/gh/ubi-agni/mujoco_ros_pkgs/branch/hybrid-devel/graph/badge.svg?token=W7uHKcY0ly)](https://codecov.io/gh/ubi-agni/mujoco_ros_pkgs) |
 
@@ -22,8 +23,7 @@ Pushes and pull requests for `dev/**` branches run a reduced CI matrix by
 default: one GLFW build/test job per ROS version. The ROS 1 and ROS 2 CI
 workflows can be started manually with `full_matrix` and `coverage` enabled
 when a development branch needs the full render-backend matrix and Codecov
-upload before integration. The ROS 2 workflow also has an optional Humble GLFW
-clang-tidy job for development branches.
+upload before integration.
 
 
 ## Package Status
