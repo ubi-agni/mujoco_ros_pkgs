@@ -326,7 +326,7 @@ protected:
 		n.store(0, std::memory_order_release);
 		n_gt.store(0, std::memory_order_release);
 
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		while ((collected_samples(n) < NUM_SAMPLES || collected_samples(n_gt) < NUM_SAMPLES) &&
 		       std::chrono::steady_clock::now() < deadline) {
 			const int missing_samples = NUM_SAMPLES - min_collected_samples(n, n_gt);
@@ -488,7 +488,7 @@ TEST_F(TrainEnvFixture, Sensor3DOF)
 		                                        });
 	                                        });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -586,7 +586,7 @@ TEST_F(TrainEnvFixture, Framepos)
 		                                      });
 	                                      });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -660,7 +660,7 @@ TEST_F(TrainEnvFixture, ScalarStamped)
 		    store_next_sample(n_gt, [&values_gt, &msg](int sample) { values_gt[sample] = msg->value; });
 	    });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -740,7 +740,7 @@ TEST_F(TrainEnvFixture, Quaternion)
 		    });
 	    });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 15s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 

@@ -455,9 +455,9 @@ TEST_F(StudioBodyGeomEdit, GetGeomPropertiesRoundTrip)
 
 TEST_F(StudioBodyGeomEdit, FromtoGeomSizeRefuseLeavesFrictionUntouched)
 {
-	const int g             = Id(mjOBJ_GEOM, "rod_geom");
-	const double size0      = model()->geom_size[3 * g];
-	const double friction0  = model()->geom_friction[3 * g];
+	const int g              = Id(mjOBJ_GEOM, "rod_geom");
+	const double size0       = model()->geom_size[3 * g];
+	const double friction0   = model()->geom_friction[3 * g];
 	const mjModel *old_model = model();
 
 	GeomPropertiesEdit edit;
