@@ -300,6 +300,8 @@ jobs:
         with:
           docker: ${{ '$DOCKER_IMAGE' }}
           workdir: ${{ env.BASEDIR }}/target_ws
+          # lcov 2.x + GCC coverage: line-range mismatch on some gtest fixtures is not product failure.
+          lcov_args: --ignore-errors mismatch,gcov
           ignore: '"*/target_ws/build/*" "*/target_ws/install/*" "*/test/*"'
           output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Upload codecov report

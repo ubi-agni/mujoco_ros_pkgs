@@ -252,6 +252,11 @@ set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
 file(MAKE_DIRECTORY "${MJR_STUDIO_TEST_HOME}")
 
 # launch_server brings up the Studio-hosted mujoco_server; /clock must follow Studio stepping.
+# Camera e2e needs offscreen mjrf (OFFSCREEN=ON). With OFFSCREEN=OFF the server logs
+# "render backend is disabled" and never publishes images.
+if(NOT DEFINED OFFSCREEN)
+  set(OFFSCREEN "ON")
+endif()
 if(ROS_VERSION EQUAL 1)
   foreach(UNPAUSE true false)
     add_rostest(launch/mujoco_server.test
@@ -259,7 +264,11 @@ if(ROS_VERSION EQUAL 1)
       DEPENDENCIES mujoco_server
     )
   endforeach()
-  foreach(STUDIO_CHECK camera plugins)
+  set(_mjr_studio_checks plugins)
+  if(OFFSCREEN STREQUAL "ON")
+    list(APPEND _mjr_studio_checks camera)
+  endif()
+  foreach(STUDIO_CHECK ${_mjr_studio_checks})
     add_rostest(launch/mujoco_server_${STUDIO_CHECK}.test
       ARGS studio_home:=${MJR_STUDIO_TEST_HOME}
       DEPENDENCIES mujoco_server mujoco_testplugin
@@ -271,12 +280,14 @@ elseif(ROS_VERSION EQUAL 2)
     ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
     TIMEOUT 120
   )
-  add_launch_test(launch/mujoco_server_camera.test.py
-    TARGET mujoco_server_camera_launch_test
-    ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
-      "modelfile:=${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
-    TIMEOUT 120
-  )
+  if(OFFSCREEN STREQUAL "ON")
+    add_launch_test(launch/mujoco_server_camera.test.py
+      TARGET mujoco_server_camera_launch_test
+      ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
+        "modelfile:=${CMAKE_CURRENT_SOURCE_DIR}/resources/studio_offscreen_world.xml"
+      TIMEOUT 120
+    )
+  endif()
   add_launch_test(launch/mujoco_server_plugins.test.py
     TARGET mujoco_server_plugins_launch_test
     ARGS "studio_home:=${MJR_STUDIO_TEST_HOME}"
@@ -899,64 +910,67 @@ if(BUILD_PYTHON_BINDINGS)
   endif()
 endif()
 
-# Lavapipe cannot host many Filament Studio Apps at once; share one GPU lock across those gtests.
-foreach(_filament_studio_test IN ITEMS
-    studio_sim_control_test
-    studio_viewer_ui_context_test
-    studio_filament_feature_level_test
-    studio_adapter_test
-    studio_spec_editor_recompile_test
-    studio_attach_detach_test
-    studio_ros_api_test
-    studio_reload_world_test
-    studio_string_load_test
-    studio_body_geom_edit_test
-    studio_eq_constraint_test
-    studio_initial_joint_states_test
-    studio_lazy_spec_test
-    studio_offscreen_test
-    studio_server_embed_test
-    studio_ros_harness_test
-    web_viewer_listener_test
-    web_frame_test
-    mujoco_render_test
-    mujoco_ros_plugin_test
-    mujoco_server_launch_test
-    mujoco_server_camera_launch_test
-    mujoco_server_plugins_launch_test
+# Lavapipe cannot host many Filament Studio Apps at once; share one GPU lock across those
+# hosts. ROS 1 catkin/rostest ctest names are prefixed (_ctest_<pkg>_gtest_<name>,
+# _ctest_<pkg>_rostest_...), so match by substring against DIRECTORY TESTS — exact
+# `if(TEST short_name)` never fires on ROS 1 and left Studio suites unlocked.
+set(_mjr_filament_lock_needles
+  studio_sim_control_test
+  studio_viewer_ui_context_test
+  studio_filament_feature_level_test
+  studio_adapter_test
+  studio_spec_editor_recompile_test
+  studio_attach_detach_test
+  studio_ros_api_test
+  studio_reload_world_test
+  studio_string_load_test
+  studio_body_geom_edit_test
+  studio_eq_constraint_test
+  studio_initial_joint_states_test
+  studio_lazy_spec_test
+  studio_offscreen_test
+  studio_server_embed_test
+  studio_ros_harness_test
+  web_viewer_listener_test
+  web_frame_test
+  mujoco_render_test
+  mujoco_ros_plugin_test
+  mujoco_server_launch_test
+  mujoco_server_camera_launch_test
+  mujoco_server_plugins_launch_test
+  mujoco_server_
+  python_bindings
+  description_converter_bindings
+  description_bundle_integration_test
 )
-  if(TEST ${_filament_studio_test})
-    set_property(TEST ${_filament_studio_test} APPEND PROPERTY RESOURCE_LOCK filament_vulkan)
-  endif()
-endforeach()
-
 # Default ROS_DOMAIN_ID=0 is shared: parallel servers mix /clock and service replies.
-foreach(_ros_graph_test IN ITEMS
-    mujoco_server_launch_test
-    mujoco_server_camera_launch_test
-    mujoco_server_plugins_launch_test
-    studio_server_embed_test
-    studio_ros_harness_test
-    mujoco_ros_plugin_test
-    mujoco_render_test
-    python_bindings_test
-    python_bindings_plugin_test
-    server_context_test
-    camera_stream_sink_test
-    description_source_resolve_test
+set(_mjr_ros_graph_lock_needles
+  mujoco_server_launch_test
+  mujoco_server_camera_launch_test
+  mujoco_server_plugins_launch_test
+  studio_server_embed_test
+  studio_ros_harness_test
+  mujoco_ros_plugin_test
+  mujoco_render_test
+  python_bindings
+  server_context_test
+  camera_stream_sink_test
+  description_source_resolve_test
+  mujoco_server_
+  description_bundle_integration_test
 )
-  if(TEST ${_ros_graph_test})
-    set_property(TEST ${_ros_graph_test} APPEND PROPERTY RESOURCE_LOCK ros_graph)
-  endif()
-endforeach()
-
-# Scripted mujoco_server_* startups, in-process MujocoEnv bindings, and the
-# description-bundle harness also share domain 0 and lavapipe Studio hosts.
 get_property(_mjr_dir_tests DIRECTORY PROPERTY TESTS)
 foreach(_t IN LISTS _mjr_dir_tests)
-  if(_t MATCHES "^mujoco_server_" OR _t MATCHES "_bindings" OR
-     _t STREQUAL "description_bundle_integration_test")
-    set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK ros_graph)
-    set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK filament_vulkan)
-  endif()
+  foreach(_needle IN LISTS _mjr_filament_lock_needles)
+    if(_t MATCHES "${_needle}")
+      set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK filament_vulkan)
+      break()
+    endif()
+  endforeach()
+  foreach(_needle IN LISTS _mjr_ros_graph_lock_needles)
+    if(_t MATCHES "${_needle}")
+      set_property(TEST ${_t} APPEND PROPERTY RESOURCE_LOCK ros_graph)
+      break()
+    endif()
+  endforeach()
 endforeach()
