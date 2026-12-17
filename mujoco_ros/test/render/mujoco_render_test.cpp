@@ -100,10 +100,12 @@ std::string CameraWorld()
 	return std::string(TEST_RESOURCES_DIR) + "/studio_camera_world.xml";
 }
 
+#if OFFSCREEN_RENDER_BACKEND == MJRF_BACKEND
 std::int64_t StampNs(const builtin_interfaces::msg::Time &stamp)
 {
 	return static_cast<std::int64_t>(stamp.sec) * 1000000000LL + static_cast<std::int64_t>(stamp.nanosec);
 }
+#endif
 
 /// Messages of one topic, as the subscriber callback thread delivers them.
 template <typename MessageT>
@@ -539,6 +541,11 @@ TEST_F(StudioCameraTest, VisibleStudioWithOffscreenPublishesImages)
 	const char *display = std::getenv("DISPLAY");
 	if (display == nullptr || *display == '\0') {
 		GTEST_SKIP() << "a visible Studio needs an X display (run under Xvfb)";
+	}
+	// Filament's OpenGL UI path needs a GLX FBConfig Xvfb still does not provide (GLXBadFBConfig kills the
+	// process via the default X error handler). Keep the case for real displays; skip under CI.
+	if (std::getenv("CI") != nullptr) {
+		GTEST_SKIP() << "Filament OpenGL visible UI is not reliable under CI Xvfb (GLXBadFBConfig)";
 	}
 	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB) }, CameraWorld(),
 	            /*render_offscreen=*/true, /*headless=*/false);

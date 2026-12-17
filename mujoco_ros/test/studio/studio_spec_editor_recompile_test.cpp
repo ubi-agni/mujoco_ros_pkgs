@@ -542,7 +542,8 @@ TEST_F(SpecEditorCompile, ObjectLauncherSecondLaunchKeepsFirstProjectilePose)
 	data()->qpos[qadr + 0] = 3.0;
 	data()->qpos[qadr + 1] = 4.0;
 	data()->qpos[qadr + 2] = 5.0;
-	mj_forward(model(), data());
+	// Do not mj_forward here: App owns the mjData stack on its update path; a foreign forward can leave
+	// "stack is in use" for a later RecompileModel mj_copyDataVisual.
 
 	PressObjectLauncherLaunch();
 	Frames(2);
@@ -574,7 +575,7 @@ TEST_F(SpecEditorCompile, ObjectLauncherExpiryKeepsSurvivorPose)
 	data()->qpos[qadr1 + 1] = 7.0;
 	data()->qpos[qadr1 + 2] = 8.0;
 	data()->time            = 2.5; // projectile0 expired; projectile1 (created at 1.5, life 2) still live
-	mj_forward(model(), data());
+	// Same as SecondLaunch: leave mj_forward to App::Update so RecompileModel does not hit a live stack.
 	Frames(3);
 
 	EXPECT_LT(mj_name2id(model(), mjOBJ_BODY, "projectile0"), 0) << "projectile0 should have expired";
