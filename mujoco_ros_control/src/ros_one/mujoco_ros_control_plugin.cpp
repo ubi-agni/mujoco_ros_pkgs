@@ -37,7 +37,7 @@
 /* Authors: David P. Leins*/
 
 #include <mujoco_ros_control/mujoco_ros_control_plugin.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <pluginlib/class_list_macros.h>
 
@@ -46,7 +46,7 @@
 
 // clang-tidy complains about ROS_LOG in the pluginlib macros
 // NOLINTBEGIN(clang-analyzer-optin.cplusplus.VirtualCall)
-namespace mujoco_ros::control {
+namespace mujoco_nexus::ros::control {
 
 MujocoRosControlPlugin::~MujocoRosControlPlugin() = default;
 
@@ -55,7 +55,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 	ROS_INFO_NAMED("mujoco_ros_control", "Loading mujoco_ros_control plugin ...");
 
 	// Check that ROS has been initialized
-	if (!ros::isInitialized()) {
+	if (!::ros::isInitialized()) {
 		ROS_FATAL_NAMED("mujoco_ros_control", "A ROS node for Mujoco has not been initialized, unable to load plugin.");
 		return false;
 	}
@@ -71,7 +71,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 	if (rosparam_config_.hasMember("robot_namespace")) {
 		robot_namespace_ = (std::string)rosparam_config_["robot_namespace"];
 	}
-	robot_nh_ = ros::NodeHandle("/" + robot_namespace_);
+	robot_nh_ = ::ros::NodeHandle("/" + robot_namespace_);
 
 	if (rosparam_config_["hardware"].getType() != XmlRpc::XmlRpcValue::TypeStruct) {
 		if (rosparam_config_["hardware"].getType() == XmlRpc::XmlRpcValue::TypeArray) {
@@ -95,7 +95,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 	}
 
 	robot_hw_sim_type_str_ = (std::string)rosparam_config_["hardware"]["type"];
-	control_period_        = ros::Duration((double)rosparam_config_["hardware"]["control_period"]);
+	control_period_        = ::ros::Duration((double)rosparam_config_["hardware"]["control_period"]);
 
 	if (control_period_.toSec() < m->opt.timestep) {
 		ROS_WARN_STREAM_NAMED("mujoco_ros_control", "Desired controller update period ("
@@ -127,17 +127,17 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 	}
 
 	try {
-		robot_hw_sim_loader_ = std::make_unique<pluginlib::ClassLoader<mujoco_ros::control::RobotHWSim>>(
-		    "mujoco_ros_control", "mujoco_ros::control::RobotHWSim");
+		robot_hw_sim_loader_ = std::make_unique<pluginlib::ClassLoader<mujoco_nexus::ros::control::RobotHWSim>>(
+		    "mujoco_ros_control", "mujoco_nexus::ros::control::RobotHWSim");
 
-		robot_hw_sim_ = std::unique_ptr<mujoco_ros::control::RobotHWSim>(
+		robot_hw_sim_ = std::unique_ptr<mujoco_nexus::ros::control::RobotHWSim>(
 		    robot_hw_sim_loader_->createUnmanagedInstance(robot_hw_sim_type_str_));
 		urdf::Model urdf_model;
 		const urdf::Model *const urdf_model_ptr = urdf_model.initString(urdf_string) ? &urdf_model : nullptr;
 
 		ROS_DEBUG_STREAM_NAMED("mujoco_ros_control",
 		                       "Trying to initialize robot hw sim of type '" << robot_hw_sim_type_str_ << "'");
-		if (!robot_hw_sim_->InitSim(m, d, env_ptr_, robot_namespace_, robot_nh_, urdf_model_ptr, transmissions_,
+		if (!robot_hw_sim_->InitSim(m, d, &context(), robot_namespace_, robot_nh_, urdf_model_ptr, transmissions_,
 		                            ignore_actuators)) {
 			ROS_FATAL_NAMED("mujoco_ros_control", "Could not initialize robot simulation interface");
 			return false;
@@ -157,7 +157,8 @@ bool MujocoRosControlPlugin::Load(const mjModel *m, mjData *d)
 void MujocoRosControlPlugin::ControlCallback(const mjModel * /*model*/, mjData *data)
 {
 	// data->time is the sim clock; the ROS clock may glitch or lag, which must not look like a sim reset.
-	const ros::Time sim_time_ros = mujoco_ros::util::toRosTime(mujoco_ros::util::simTimeToNanoseconds(data->time));
+	const ::ros::Time sim_time_ros =
+	    mujoco_nexus::ros::util::toRosTime(mujoco_nexus::ros::util::simTimeToNanoseconds(data->time));
 
 	if (sim_time_ros < last_update_sim_time_ros_) {
 		ROS_INFO_NAMED("mujoco_ros_control", "Resetting mujoco_ros_control due to time reset");
@@ -167,8 +168,8 @@ void MujocoRosControlPlugin::ControlCallback(const mjModel * /*model*/, mjData *
 		last_write_sim_time_ros_  = sim_time_ros;
 	}
 
-	ros::Duration sim_period = sim_time_ros - last_update_sim_time_ros_;
-	bool reset_ctrls         = last_update_sim_time_ros_.isZero();
+	::ros::Duration sim_period = sim_time_ros - last_update_sim_time_ros_;
+	bool reset_ctrls           = last_update_sim_time_ros_.isZero();
 
 	robot_hw_sim_->EStopActive(e_stop_active_);
 
@@ -234,8 +235,8 @@ void MujocoRosControlPlugin::EStopCB(const std_msgs::BoolConstPtr &e_stop_active
 {
 	e_stop_active_ = e_stop_active->data;
 }
-} // namespace mujoco_ros::control
+} // namespace mujoco_nexus::ros::control
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::control::MujocoRosControlPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::control::MujocoRosControlPlugin, mujoco_nexus::ros::MujocoPlugin)
 
 // NOLINTEND(clang-analyzer-optin.cplusplus.VirtualCall)

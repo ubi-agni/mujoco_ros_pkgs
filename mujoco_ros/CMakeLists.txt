@@ -46,10 +46,13 @@ if (ROS_VERSION EQUAL "1")
       image_transport
       camera_info_manager
       sensor_msgs
+      std_msgs
+      std_srvs
       rosgraph_msgs
       dynamic_reconfigure
+      mujoco_studio
+      mujoco_nexus
   )
-  find_package(Boost REQUIRED COMPONENTS program_options)
 
   if(BUILD_PYTHON_BINDINGS)
     find_package(py_binding_tools QUIET)
@@ -62,8 +65,7 @@ if (ROS_VERSION EQUAL "1")
   endif()
 
   # Find MuJoCo
-  find_package(mujoco 3.17.0 REQUIRED)
-  find_package(tinyxml2 REQUIRED)
+  find_package(mujoco 4.1.0 REQUIRED)
   include(InstallMujocoToWorkspace)
 else()
   find_package(ament_cmake REQUIRED)
@@ -71,6 +73,7 @@ else()
   find_package(ament_index_cpp REQUIRED)
   find_package(rclcpp REQUIRED)
   find_package(rclcpp_lifecycle REQUIRED)
+  find_package(rclcpp_action REQUIRED)
 
   if(BUILD_PYTHON_BINDINGS)
     find_package(py_binding_tools QUIET)
@@ -91,7 +94,6 @@ else()
     endif()
   endif()
   find_package(pluginlib REQUIRED)
-  find_package(Boost REQUIRED COMPONENTS program_options)
   find_package(tf2 REQUIRED)
   find_package(tf2_ros REQUIRED)
   find_package(image_transport REQUIRED)
@@ -102,11 +104,18 @@ else()
   find_package(rosgraph_msgs REQUIRED)
   find_package(lifecycle_msgs REQUIRED)
   find_package(sensor_msgs REQUIRED)
+  find_package(std_msgs REQUIRED)
   find_package(std_srvs REQUIRED)
-  find_package(tinyxml2 REQUIRED)
-  find_package(mujoco 3.17.0 REQUIRED)
+  find_package(mujoco_studio REQUIRED)
+  find_package(mujoco 4.1.0 REQUIRED)
+  find_package(mujoco_nexus REQUIRED)
   include(InstallMujocoToWorkspace)
 endif()
+
+find_package(ZLIB REQUIRED)
+# Boost.Beast (header-only) serves the web viewer.
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
 
 # cmake-format: off
 configure_project_option(
@@ -169,26 +178,20 @@ if (ROS_VERSION EQUAL "1")
   endif()
 
   set(GENERATED_HEADERS_DIR "${CATKIN_DEVEL_PREFIX}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_PACKAGE_INCLUDE_DESTINATION}")
+  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus/ros")
 else()
   set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "include/${PROJECT_NAME}")
+  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_nexus/ros")
 endif()
 
-include(ConfigureRenderBackend)
+# Provides mujoco::studio for the Studio test suites; mujoco_nexus stages the library.
+include(ConfigureStudio)
 
 configure_file(
   cmake/mujoco_ros-extras.cmake
   ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
   @ONLY
 )
-if(NOT ROS_VERSION EQUAL 2)
-  configure_file(
-    cmake/FindOSMesa.cmake
-    ${CATKIN_DEVEL_PREFIX}/share/${PROJECT_NAME}/cmake/FindOSMesa.cmake
-    COPYONLY
-  )
-endif()
 
 if (ROS_VERSION EQUAL "1")
   # ##################################
@@ -214,13 +217,16 @@ if (ROS_VERSION EQUAL "1")
       image_transport
       camera_info_manager
       sensor_msgs
+      std_msgs
+      std_srvs
       rosgraph_msgs
       dynamic_reconfigure
+      mujoco_nexus
     INCLUDE_DIRS
       include
     LIBRARIES
       ${PROJECT_NAME}
-      mujoco_ros_render_core
+      mujoco_ros_studio
     DEPENDS
       mujoco
     CFG_EXTRAS
@@ -228,14 +234,16 @@ if (ROS_VERSION EQUAL "1")
   )
 endif()
 
-add_subdirectory(render_core)
 add_subdirectory(src)
+if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
+  add_subdirectory(test_support)
+endif()
 
 ### Generate configured headers
-file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/${PROJECT_NAME})
+file(MAKE_DIRECTORY ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros)
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/header_templates/ros_version.hpp.in
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
 )
 
 find_package(Git QUIET)
@@ -283,13 +291,8 @@ if(Git_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
 endif()
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/header_templates/version.hpp.in
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
 )
-
-if (ROS_VERSION EQUAL "1")
-  # Depend on gencfg to ensure build before lib
-  add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}_gencfg)
-endif()
 
 if(BUILD_PYTHON_BINDINGS)
   add_subdirectory(python/bindings)
@@ -300,22 +303,26 @@ endif()
 #############
 
 install(FILES
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
-  ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
+  ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
   DESTINATION ${GENERATED_HEADERS_INSTALL_DIR}
 )
 
 if (ROS_VERSION EQUAL "1")
-  install(DIRECTORY include/${PROJECT_NAME}/
-    DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+  install(DIRECTORY include/mujoco_nexus/
+    DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus
   )
 
-  install(TARGETS ${PROJECT_NAME} mujoco_node
+  install(TARGETS ${PROJECT_NAME}
     EXPORT export_${PROJECT_NAME}
-    RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   )
+  install(TARGETS mujoco_ros_studio
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  )
+  install(TARGETS mujoco_server RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
   install(EXPORT export_${PROJECT_NAME}
     FILE ${PROJECT_NAME}Targets.cmake
@@ -324,7 +331,6 @@ if (ROS_VERSION EQUAL "1")
   )
 
   install(FILES
-    cmake/FindOSMesa.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/cmake
   )
@@ -341,11 +347,11 @@ if (ROS_VERSION EQUAL "1")
 
   catkin_install_python(PROGRAMS
     test/python/python_bindings_test.py
-    test/python/python_bindings_reload_test.py
     test/python/python_bindings_config_test.py
-    test/python/python_bindings_policy_test.py
     test/python/python_bindings_plugin_test.py
     test/python/description_converter_bindings_test.py
+    test/python/mujoco_server_clock_test.py
+    test/python/mujoco_server_studio_test.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
   )
 
@@ -388,6 +394,7 @@ else()
     ament_cmake_python
     rclcpp
     rclcpp_lifecycle
+    rclcpp_action
     pluginlib
     tf2
     tf2_ros
@@ -399,36 +406,35 @@ else()
     rosgraph_msgs
     lifecycle_msgs
     sensor_msgs
+    std_msgs
     std_srvs
     mujoco
+    mujoco_nexus
   )
   if(BUILD_PYTHON_BINDINGS)
     ament_export_dependencies(py_binding_tools pybind11_vendor)
   endif()
 
-  install(DIRECTORY include/${PROJECT_NAME}
+  install(DIRECTORY include/mujoco_nexus
     DESTINATION include
   )
 
   # Explicitly copy the generated header files
   install(FILES
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/ros_version.hpp
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/render_backend.hpp
-    ${GENERATED_HEADERS_DIR}/${PROJECT_NAME}/version.hpp
-    DESTINATION include/${PROJECT_NAME}
+    ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/ros_version.hpp
+    ${GENERATED_HEADERS_DIR}/mujoco_nexus/ros/version.hpp
+    DESTINATION include/mujoco_nexus/ros
   )
 
   install(DIRECTORY launch/ros2/launch config assets examples desktop
     DESTINATION share/${PROJECT_NAME}
   )
 
-  ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR python/src/${PROJECT_NAME})
+  ament_python_install_package(mujoco_nexus PACKAGE_DIR python/src/mujoco_nexus)
 
   install(PROGRAMS
     test/python/python_bindings_test.py
-    test/python/python_bindings_reload_test.py
     test/python/python_bindings_config_test.py
-    test/python/python_bindings_policy_test.py
     test/python/python_bindings_plugin_test.py
     DESTINATION lib/${PROJECT_NAME}
   )
@@ -442,15 +448,14 @@ else()
 
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
-    cmake/FindOSMesa.cmake
     DESTINATION share/${PROJECT_NAME}/cmake
   )
 
-  install(TARGETS mujoco_node
-    LIBRARY DESTINATION lib/${PROJECT_NAME}
-    RUNTIME DESTINATION lib/${PROJECT_NAME}
-    ARCHIVE DESTINATION lib/${PROJECT_NAME}
+  install(TARGETS mujoco_ros_studio
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION lib
   )
+  install(TARGETS mujoco_server RUNTIME DESTINATION lib/${PROJECT_NAME})
 
   ament_package(
     CONFIG_EXTRAS ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros-extras.cmake
@@ -458,7 +463,7 @@ else()
 endif()
 
 if(DEFINED ENV{HOME})
-  set(MUJOCO_ROS_EXEC "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/mujoco_node")
+  set(MUJOCO_ROS_EXEC "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/mujoco_server")
   set(MUJOCO_ROS_ICON "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/assets/mj_ros_icon.png")
   configure_file(
     desktop/mujoco_ros.desktop.in

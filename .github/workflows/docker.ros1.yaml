@@ -15,6 +15,12 @@ on:
         required: false
         default: true
 
+# Image tags are versioned: <stem>-mj<MUJOCO_VERSIONS>. This branch pushes only
+# versioned tags (no floating *-ci). Merge to hybrid-devel retags *-ci-devel; merge
+# to hybrid-main retags *-ci-latest (those retag jobs are not part of this workflow yet).
+env:
+  MUJOCO_VERSIONS: 4.1.0
+
 # Fixed group (not github.workflow): CI may call this via workflow_call; using
 # github.workflow would collide with the caller concurrency group.
 concurrency:
@@ -71,15 +77,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ROS_DISTRO: [one]
+        include:
+          # Noble only: Filament (Studio) needs GCC >= 13; Jammy ROS One is unsupported.
+          - ROS_DISTRO: one
+            BASE_DOCKER_NAME: noble
+            IMAGE_TAG: one-ci
     runs-on: ubuntu-latest
     permissions:
       packages: write
       contents: read
     env:
-      # Must match CI DOCKER_IMAGE (…/<distro>-ci), not github.job.
-      IMAGE: ubiagni/mujoco_ros:${{ matrix.ROS_DISTRO }}-ci
-      MUJOCO_VERSIONS: 3.17.0
+      # Must match CI DOCKER_IMAGE (…/<IMAGE_TAG>-mj<MUJOCO>), not github.job.
+      # Job-level env cannot use the env context; keep the mj suffix in lockstep with
+      # workflow env MUJOCO_VERSIONS (used in steps below).
+      IMAGE: ubiagni/mujoco_ros:${{ matrix.IMAGE_TAG }}-mj4.1.0
 
     steps:
       - name: Check for apt updates
@@ -108,7 +119,7 @@ jobs:
           file: .docker/Dockerfile.ros1
           build-args: |
             ROS_DISTRO=${{ matrix.ROS_DISTRO }}
-            BASE_DOCKER_NAME=${{ matrix.ROS_DISTRO == 'one' && 'jammy' || matrix.ROS_DISTRO }}
+            BASE_DOCKER_NAME=${{ matrix.BASE_DOCKER_NAME }}
             MUJOCO_VERSIONS=${{ env.MUJOCO_VERSIONS }}
             IMAGE_PREFIX=${{ matrix.ROS_DISTRO == 'one' && 'ubiagni/' || '' }}
           push: true

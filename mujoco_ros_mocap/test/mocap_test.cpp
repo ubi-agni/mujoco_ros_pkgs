@@ -36,105 +36,36 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_mocap/mocap_plugin.hpp>
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
+#include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <mujoco_ros_msgs/MocapState.h>
-#include <mujoco_ros_msgs/SetMocapState.h>
-#include <ros/master.h>
-#include <ros/package.h>
-#include <ros/ros.h>
-#else
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <mujoco_ros_msgs/msg/mocap_state.hpp>
 #include <mujoco_ros_msgs/srv/set_mocap_state.hpp>
 #include <rclcpp/rclcpp.hpp>
-#endif
 
 #include <chrono>
-#include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
+
 namespace {
 
-#if MJR_ROS_VERSION == ROS_1
-using MocapState    = mujoco_ros_msgs::MocapState;
-using SetMocapState = mujoco_ros_msgs::SetMocapState;
-#else
 using MocapState    = mujoco_ros_msgs::msg::MocapState;
 using SetMocapState = mujoco_ros_msgs::srv::SetMocapState;
-#endif
 
 std::string get_mocap_model_path()
 {
-#if MJR_ROS_VERSION == ROS_1
-	return ros::package::getPath("mujoco_ros_mocap") + "/assets/mocap_world.xml";
-#else
 	return ament_index_cpp::get_package_share_directory("mujoco_ros_mocap") + "/assets/mocap_world.xml";
-#endif
-}
-
-void configure_plugin_params(testing::TestNodeHandle &nh)
-{
-#if MJR_ROS_VERSION == ROS_2
-	nh.setParam("MujocoPlugins.names", std::vector<std::string>{ "mujoco_ros_mocap" });
-	nh.setParam("MujocoPlugins.mujoco_ros_mocap.type", "mujoco_ros_mocap/MocapPlugin");
-#else
-	(void)nh;
-#endif
-}
-
-void clear_test_params(testing::TestNodeHandle &nh)
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::param::del(nh.getNamespace());
-#else
-	nh.clearNode();
-#endif
-}
-
-void init_ros(int argc, char **argv)
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::init(argc, argv, "mujoco_ros_mocap_test");
-	ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Debug);
-	ros::console::notifyLoggerLevelsChanged();
-#else
-	rclcpp::init(argc, argv);
-#endif
-}
-
-int run_all_tests()
-{
-#if MJR_ROS_VERSION == ROS_1
-	ros::AsyncSpinner spinner(1);
-	spinner.start();
-	const int ret = RUN_ALL_TESTS();
-	spinner.stop();
-	ros::shutdown();
-	return ret;
-#else
-	const int ret = RUN_ALL_TESTS();
-	rclcpp::shutdown();
-	return ret;
-#endif
-}
-
-std::string mocap_topic_name(MujocoEnvTestWrapper *env_ptr)
-{
-	return env_ptr->GetHandleNamespace() + "/mocap_poses";
-}
-
-std::string mocap_service_name(MujocoEnvTestWrapper *env_ptr)
-{
-	return env_ptr->GetHandleNamespace() + "/set_mocap_state";
 }
 
 MocapState make_mocap_state(const std::string &body_name, const std::string &frame_id, double x, double y, double z,
@@ -154,18 +85,12 @@ MocapState make_mocap_state(const std::string &body_name, const std::string &fra
 	return state;
 }
 
-int mocap_id_for_body(mjModel *model, const std::string &body_name)
+void expect_mocap_pose(const mjModel *model, const mjData *data, const std::string &body_name, double x, double y,
+                       double z, double qw, double qx, double qy, double qz)
 {
 	const int body_id = mj_name2id(model, mjOBJ_BODY, body_name.c_str());
-	if (body_id == -1) {
-		return -1;
-	}
-	return model->body_mocapid[body_id];
-}
-
-void expect_mocap_pose(mjData *data, int mocap_id, double x, double y, double z, double qw, double qx, double qy,
-                       double qz)
-{
+	ASSERT_GE(body_id, 0) << body_name;
+	const int mocap_id = model->body_mocapid[body_id];
 	ASSERT_GE(mocap_id, 0);
 	EXPECT_NEAR(data->mocap_pos[mocap_id * 3], x, 1e-9);
 	EXPECT_NEAR(data->mocap_pos[mocap_id * 3 + 1], y, 1e-9);
@@ -176,163 +101,79 @@ void expect_mocap_pose(mjData *data, int mocap_id, double x, double y, double z,
 	EXPECT_NEAR(data->mocap_quat[mocap_id * 4 + 3], qz, 1e-9);
 }
 
-template <typename MessageT>
-auto create_publisher(MujocoEnvTestWrapper *env_ptr, testing::TestNodeHandle *nh, const std::string &topic,
-                      int queue_size)
-{
-#if MJR_ROS_VERSION == ROS_1
-	(void)env_ptr;
-	return nh->template advertise<MessageT>(topic, queue_size);
-#else
-	(void)nh;
-	return env_ptr->template create_publisher<MessageT>(topic, rclcpp::QoS(queue_size));
-#endif
-}
-
-void publish_mocap_state(MujocoEnvTestWrapper *env_ptr, testing::TestNodeHandle *nh, const MocapState &state)
-{
-	auto publisher      = create_publisher<MocapState>(env_ptr, nh, mocap_topic_name(env_ptr), 1);
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-	while (std::chrono::steady_clock::now() < deadline) {
-#if MJR_ROS_VERSION == ROS_1
-		if (publisher.getNumSubscribers() > 0) {
-			break;
-		}
-#else
-		if (publisher->get_subscription_count() > 0) {
-			break;
-		}
-#endif
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-#if MJR_ROS_VERSION == ROS_1
-	publisher.publish(state);
-#else
-	publisher->publish(state);
-#endif
-	std::this_thread::sleep_for(std::chrono::milliseconds(100));
-}
-
-bool call_set_mocap_state(MujocoEnvTestWrapper *env_ptr, testing::ServiceCall<SetMocapState> &srv)
-{
-	return testing::service_call_for_test(env_ptr, mocap_service_name(env_ptr), srv);
-}
-
-std::vector<testing::TopicInfo> wait_for_mocap_topic(MujocoEnvTestWrapper *env_ptr)
-{
-	std::vector<testing::TopicInfo> topics;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-	while (std::chrono::steady_clock::now() < deadline) {
-#if MJR_ROS_VERSION == ROS_1
-		XmlRpc::XmlRpcValue request;
-		XmlRpc::XmlRpcValue response;
-		XmlRpc::XmlRpcValue payload;
-		request[0] = ros::this_node::getName();
-		ros::master::execute("getSystemState", request, response, payload, true);
-		topics.clear();
-		if (payload.getType() == XmlRpc::XmlRpcValue::TypeArray && payload.size() >= 2 &&
-		    payload[1].getType() == XmlRpc::XmlRpcValue::TypeArray) {
-			for (int i = 0; i < payload[1].size(); ++i) {
-				if (payload[1][i].getType() == XmlRpc::XmlRpcValue::TypeArray && payload[1][i].size() >= 1) {
-					topics.push_back({ static_cast<std::string>(payload[1][i][0]) });
-				}
-			}
-		}
-#else
-		topics = testing::get_available_topics_for_test(env_ptr);
-#endif
-		if (testing::has_topic(topics, mocap_topic_name(env_ptr))) {
-			return topics;
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-	return topics;
-}
-
-bool wait_for_mocap_service(MujocoEnvTestWrapper *env_ptr)
-{
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-	while (std::chrono::steady_clock::now() < deadline) {
-		if (testing::service_exists(env_ptr, mocap_service_name(env_ptr), true)) {
-			return true;
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-	return false;
-}
-
 } // namespace
-
-int main(int argc, char **argv)
-{
-#if MJR_ROS_VERSION == ROS_1
-	::testing::InitGoogleTest(&argc, argv);
-	init_ros(argc, argv);
-#else
-	init_ros(argc, argv);
-	::testing::InitGoogleTest(&argc, argv);
-#endif
-	return run_all_tests();
-}
 
 class MocapPluginFixture : public ::testing::Test
 {
 protected:
-	std::unique_ptr<testing::TestNodeHandle> nh;
-	std::unique_ptr<MujocoEnvTestWrapper> env_ptr;
-	mjModel *m = nullptr;
-	mjData *d  = nullptr;
-
 	void SetUp() override
 	{
-		nh = std::make_unique<testing::TestNodeHandle>("~");
-		nh->setParam("unpause", false);
-		nh->setParam("no_render", true);
-#if MJR_ROS_VERSION == ROS_1
-		nh->setParam("use_sim_time", true);
-#endif
-		configure_plugin_params(*nh);
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		StudioRosHarnessOptions options;
+		options.modelfile = get_mocap_model_path();
+		options.param_overrides.emplace_back("MujocoPlugins.names",
+		                                     rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_mocap" }));
+		options.param_overrides.emplace_back("MujocoPlugins.mujoco_ros_mocap.type",
+		                                     rclcpp::ParameterValue(std::string("mujoco_nexus_ros_mocap/MocapPlugin")));
+		harness_.Start(options);
+		client_ = std::make_unique<testing::SpinningClientNode>("mocap_test_client");
 
-		env_ptr = std::make_unique<MujocoEnvTestWrapper>("", nh.get());
-
-		const std::string xml_path = get_mocap_model_path();
-		env_ptr->StartWithXML(xml_path);
-
-		float seconds = 0;
-		while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001f;
-		}
-		ASSERT_EQ(env_ptr->getFilename(), xml_path) << "Model was not loaded correctly!";
-
-		m = env_ptr->getModelPtr();
-		d = env_ptr->getDataPtr();
-
-		ASSERT_EQ(env_ptr->GetPluginStats().size(), 1u);
-		ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+		ASSERT_EQ(core().PluginStatistics().size(), 1u);
+		ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	}
 
 	void TearDown() override
 	{
-		if (env_ptr != nullptr) {
-			env_ptr->shutdown();
-		}
-		if (nh != nullptr) {
-			clear_test_params(*nh);
-		}
+		client_.reset();
+		harness_.Shutdown();
 	}
+
+	mujoco_nexus::middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+	std::string topic_name() const { return harness_.server_namespace() + "/mocap_poses"; }
+	std::string service_name() const { return harness_.server_namespace() + "/set_mocap_state"; }
+
+	bool CallSetMocapState(testing::ServiceCall<SetMocapState> &srv)
+	{
+		return testing::service_call_for_test(client_->get(), service_name(), srv);
+	}
+
+	bool WaitForTopic()
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (testing::has_topic(testing::get_available_topics_for_test(client_->get()), topic_name())) {
+				return true;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return false;
+	}
+
+	void PublishMocapState(const MocapState &state)
+	{
+		auto publisher      = client_->get()->create_publisher<MocapState>(topic_name(), rclcpp::QoS(1));
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (publisher->get_subscription_count() == 0 && std::chrono::steady_clock::now() < deadline) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		ASSERT_GT(publisher->get_subscription_count(), 0u) << "Mocap plugin never subscribed to " << topic_name();
+		publisher->publish(state);
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	}
+
+	StudioRosHarness harness_;
+	std::unique_ptr<testing::SpinningClientNode> client_;
 };
 
 TEST_F(MocapPluginFixture, PluginLoaded)
 {
-	EXPECT_EQ(env_ptr->GetPluginStats().front().type, "mujoco_ros_mocap/MocapPlugin");
+	EXPECT_EQ(core().PluginStatistics().front().type, "mujoco_nexus_ros_mocap/MocapPlugin");
 }
 
 TEST_F(MocapPluginFixture, TopicAndServiceCreated)
 {
-	const auto topics = wait_for_mocap_topic(env_ptr.get());
-	EXPECT_TRUE(testing::has_topic(topics, mocap_topic_name(env_ptr.get())));
-	EXPECT_TRUE(wait_for_mocap_service(env_ptr.get()));
+	EXPECT_TRUE(WaitForTopic());
+	EXPECT_TRUE(testing::service_exists(client_->get(), service_name(), true));
 }
 
 TEST_F(MocapPluginFixture, ServiceUpdatesMocapPose)
@@ -340,38 +181,22 @@ TEST_F(MocapPluginFixture, ServiceUpdatesMocapPose)
 	testing::ServiceCall<SetMocapState> srv;
 	srv.request.mocap_state = make_mocap_state("mocap", "world", 1.0, 2.0, 3.0, 2.0);
 
-	ASSERT_TRUE(call_set_mocap_state(env_ptr.get(), srv));
+	ASSERT_TRUE(CallSetMocapState(srv));
 	EXPECT_TRUE(srv.response.success);
 
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	ASSERT_TRUE(env_ptr->step());
-
-	const int mocap_id = mocap_id_for_body(m, "mocap");
-	expect_mocap_pose(d, mocap_id, 1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0);
+	ASSERT_TRUE(core().Step(1));
+	harness_.handle().WithBorrowedModel(
+	    [&](const mjModel *m, const mjData *d) { expect_mocap_pose(m, d, "mocap", 1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0); });
 }
 
 TEST_F(MocapPluginFixture, TopicUpdatesMocapPose)
 {
-	const MocapState state = make_mocap_state("mocap2", "world", 0.4, 0.5, 0.6, 1.0);
-	publish_mocap_state(env_ptr.get(), nh.get(), state);
+	PublishMocapState(make_mocap_state("mocap2", "world", 0.4, 0.5, 0.6, 1.0));
 
-	float seconds = 0;
-	while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		seconds += 0.001f;
-	}
-	m = env_ptr->getModelPtr();
-	d = env_ptr->getDataPtr();
-	ASSERT_NE(m, nullptr);
-	ASSERT_NE(d, nullptr);
-
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	for (int i = 0; i < 10; ++i) {
-		ASSERT_TRUE(env_ptr->step());
-	}
-
-	const int mocap_id = mocap_id_for_body(m, "mocap2");
-	expect_mocap_pose(d, mocap_id, 0.4, 0.5, 0.6, 1.0, 0.0, 0.0, 0.0);
+	ASSERT_TRUE(core().Step(10));
+	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+		expect_mocap_pose(m, d, "mocap2", 0.4, 0.5, 0.6, 1.0, 0.0, 0.0, 0.0);
+	});
 }
 
 TEST_F(MocapPluginFixture, RejectsUnknownBody)
@@ -379,7 +204,7 @@ TEST_F(MocapPluginFixture, RejectsUnknownBody)
 	testing::ServiceCall<SetMocapState> srv;
 	srv.request.mocap_state = make_mocap_state("unknown_body", "world", 1.0, 2.0, 3.0, 1.0);
 
-	ASSERT_TRUE(call_set_mocap_state(env_ptr.get(), srv));
+	ASSERT_TRUE(CallSetMocapState(srv));
 	EXPECT_FALSE(srv.response.success);
 }
 
@@ -388,7 +213,7 @@ TEST_F(MocapPluginFixture, RejectsNonWorldFrame)
 	testing::ServiceCall<SetMocapState> srv;
 	srv.request.mocap_state = make_mocap_state("mocap", "map", 1.0, 2.0, 3.0, 1.0);
 
-	ASSERT_TRUE(call_set_mocap_state(env_ptr.get(), srv));
+	ASSERT_TRUE(CallSetMocapState(srv));
 	EXPECT_FALSE(srv.response.success);
 }
 
@@ -397,6 +222,15 @@ TEST_F(MocapPluginFixture, RejectsNonMocapBody)
 	testing::ServiceCall<SetMocapState> srv;
 	srv.request.mocap_state = make_mocap_state("box", "world", 1.0, 2.0, 3.0, 1.0);
 
-	ASSERT_TRUE(call_set_mocap_state(env_ptr.get(), srv));
+	ASSERT_TRUE(CallSetMocapState(srv));
 	EXPECT_FALSE(srv.response.success);
+}
+
+int main(int argc, char **argv)
+{
+	rclcpp::init(argc, argv);
+	::testing::InitGoogleTest(&argc, argv);
+	const int ret = RUN_ALL_TESTS();
+	rclcpp::shutdown();
+	return ret;
 }

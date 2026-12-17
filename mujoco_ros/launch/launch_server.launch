@@ -9,6 +9,7 @@
   <arg name="render_offscreen"     default="true"  doc="Whether offscreen rendering should be enabled." />
   <arg name="no_render"            default="false" doc="Set to true to disabling rendering on- and off screen. (shorthand for render_offscreen:=false headless:=true)"/>
   <arg name="eval_mode"            default="false" doc="Whether to run mujoco_ros in evaluation mode." />
+  <arg name="sim_time_rewind"      default="false" doc="Let /clock follow the state backwards on reload and history scrub. Disabled keeps /clock monotonic." />
   <arg name="admin_hash"           default="''"    doc="Hash to verify critical operations in evaluation mode." />
   <arg name="debug"                default="false" doc="Whether to run with gdb." />
   <arg name="debug_server"         default="false" doc="Whether to run with gdbserver on port 1234" />
@@ -33,6 +34,14 @@
   <arg name="srdf_path"            default="" doc="SRDF file path when srdf_source:=file." />
   <arg name="srdf_topic"           default="" doc="Topic publishing SRDF as a latched std_msgs/String when srdf_source:=topic. Server defaults to robot_description_semantic if unset." />
   <arg name="convert_ascii_stl"    default="" doc="Optional. 'true'/'false' for description.convert_ascii_stl (ASCII STL → temp binary cache). Empty = false (OBJ fallback)." />
+  <arg name="generate_actuators"   default="" doc="Optional. 'true'/'false' for description.generate_actuators (native actuators from ros2_control command interfaces). Empty keeps the server default (false)." />
+  <arg name="base_mode"            default="" doc="Optional. description.base_mode: 'auto', 'fixed', or 'free'. Empty keeps the server default (auto)." />
+  <arg name="attach_prefix"        default="" doc="Optional. description.attach_prefix for multi-robot name prefixes. Empty keeps the server default (no prefix)." />
+  <arg name="world_frame"          default="" doc="Optional. description.world_frame attach target in the world MJCF (default spawn_frame when unset). Empty launch arg keeps that default." />
+
+  <arg name="web_viewer"           default="false" doc="Whether to serve the browser viewer. Bind address and client directories are node parameters (web_viewer/*)." />
+  <arg name="web_viewer_port"      default=""      doc="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port." />
+  <arg name="web_viewer_allow_active" default="true" doc="Whether a browser UI may take control of the simulation. Set false to keep every browser view-only." />
 
   <arg name="use_sim_time" />
 
@@ -52,7 +61,7 @@
     <rosparam file="$(arg mujoco_plugin_config)" subst_value="true" />
   </group>
 
-  <node pkg="mujoco_ros" type="mujoco_node" name="mujoco_server" output="screen" launch-prefix="$(arg launch_prefix)" args="--admin-hash $(arg admin_hash)" >
+  <node pkg="mujoco_ros" type="mujoco_server" name="mujoco_server" output="screen" launch-prefix="$(arg launch_prefix)" args="--admin-hash $(arg admin_hash)" >
     <param name="ns"                   value="$(arg ns)" />
     <param name="unpause"              value="$(arg unpause)" />
     <param name="headless"             value="$(arg headless)" />
@@ -60,10 +69,14 @@
     <param name="no_render"            value="$(arg no_render)" />
     <param name="num_steps"            value="$(arg num_sim_steps)" />
     <param name="eval_mode"            value="$(arg eval_mode)" />
+    <param name="sim_time_rewind"      value="$(arg sim_time_rewind)" />
     <param name="modelfile"            value="$(arg modelfile)" />
     <param name="wait_for_xml"         value="$(arg wait_for_xml)" />
     <param name="realtime"             value="$(arg realtime)" />
     <param name="num_mj_threads"       value="$(arg mujoco_threads)" />
+    <param name="web_viewer/enable"    value="$(arg web_viewer)" />
+    <param name="web_viewer/allow_active" value="$(arg web_viewer_allow_active)" />
+    <param if="$(eval arg('web_viewer_port') != '')" name="web_viewer/port" value="$(arg web_viewer_port)" type="int" />
     <param if="$(eval arg('urdf_source') != '')" name="urdf/source" value="$(arg urdf_source)" />
     <param if="$(eval arg('urdf_path') != '')" name="urdf/path" value="$(arg urdf_path)" />
     <param if="$(eval arg('urdf_topic') != '')" name="urdf/topic" value="$(arg urdf_topic)" />
@@ -71,6 +84,10 @@
     <param if="$(eval arg('srdf_path') != '')" name="srdf/path" value="$(arg srdf_path)" />
     <param if="$(eval arg('srdf_topic') != '')" name="srdf/topic" value="$(arg srdf_topic)" />
     <param if="$(eval arg('convert_ascii_stl') != '')" name="description/convert_ascii_stl" value="$(arg convert_ascii_stl)" />
+    <param if="$(eval arg('generate_actuators') != '')" name="description/generate_actuators" value="$(arg generate_actuators)" />
+    <param if="$(eval arg('base_mode') != '')" name="description/base_mode" value="$(arg base_mode)" />
+    <param if="$(eval arg('attach_prefix') != '')" name="description/attach_prefix" value="$(arg attach_prefix)" />
+    <param if="$(eval arg('world_frame') != '')" name="description/world_frame" value="$(arg world_frame)" />
     <rosparam file="$(arg initial_joint_states)" subst_value="true" />
   </node>
 

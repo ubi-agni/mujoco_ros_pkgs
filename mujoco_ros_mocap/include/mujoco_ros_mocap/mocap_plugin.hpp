@@ -36,29 +36,28 @@
 
 #pragma once
 
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <ros/ros.h>
 
-#include <mujoco_ros/ros_one/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
 #include <mujoco_ros_msgs/MocapState.h>
 #include <mujoco_ros_msgs/SetMocapState.h>
 #else
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 #include <mujoco_ros_msgs/msg/mocap_state.hpp>
 #include <mujoco_ros_msgs/srv/set_mocap_state.hpp>
 #endif
 
-#include <mujoco_ros/common_types.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_nexus/ros/common_types.hpp>
 
 #include <memory>
 
-namespace mujoco_ros::mocap {
+namespace mujoco_nexus::ros::mocap {
 
 #if MJR_ROS_VERSION == ROS_1
 using MocapState         = mujoco_ros_msgs::MocapState;
@@ -70,7 +69,7 @@ using MocapStateConstPtr = mujoco_ros_msgs::msg::MocapState::ConstSharedPtr;
 using SetMocapState      = mujoco_ros_msgs::srv::SetMocapState;
 #endif
 
-class MocapPlugin : public mujoco_ros::MujocoPlugin
+class MocapPlugin : public mujoco_nexus::ros::MujocoPlugin
 {
 public:
 	~MocapPlugin() override = default;
@@ -97,8 +96,8 @@ protected:
 	mjData *d_{ nullptr };
 
 #if MJR_ROS_VERSION == ROS_1
-	ros::Subscriber pose_subscriber_;
-	ros::ServiceServer pose_service_;
+	::ros::Subscriber pose_subscriber_;
+	::ros::ServiceServer pose_service_;
 #else
 	rclcpp::Subscription<MocapState>::SharedPtr pose_subscriber_;
 	rclcpp::Service<SetMocapState>::SharedPtr pose_service_;
@@ -107,4 +106,4 @@ protected:
 	MocapState last_mocap_state_;
 };
 
-} // namespace mujoco_ros::mocap
+} // namespace mujoco_nexus::ros::mocap

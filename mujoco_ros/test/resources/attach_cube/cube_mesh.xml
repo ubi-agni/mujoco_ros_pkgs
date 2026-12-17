@@ -1,0 +1,12 @@
+<mujoco>
+  <compiler meshdir="meshes"/>
+  <asset>
+    <mesh name="cube_mesh" file="cube.obj"/>
+  </asset>
+  <worldbody>
+    <body name="mesh_cube" pos="0 0 1">
+      <freejoint/>
+      <geom name="mesh_cube_geom" type="mesh" mesh="cube_mesh"/>
+    </body>
+  </worldbody>
+</mujoco>

@@ -1,0 +1,49 @@
+// Types shared by every Control API request, reply and payload.
+#ifndef MUJOCO_NEXUS_DDS_COMMON_IDL
+#define MUJOCO_NEXUS_DDS_COMMON_IDL
+
+module mujoco_nexus {
+module dds {
+
+// Leads every request and its reply. The server copies it into the reply; a client filters replies on its own
+// requester_id and matches them by sequence_number. Keyed per client so one client's replies never evict another's.
+@appendable struct RequestHeader {
+    @key octet requester_id[16];
+    uint64 sequence_number;
+};
+
+@appendable struct Vec3 {
+    double x;
+    double y;
+    double z;
+};
+
+// ROS order (x y z w), as the ROS services take it.
+@appendable struct Quat {
+    double x;
+    double y;
+    double z;
+    double w;
+};
+
+// World frame: the ROS PoseStamped / TwistStamped header is dropped.
+@appendable struct Pose {
+    Vec3 position;
+    Quat orientation;
+};
+
+@appendable struct Twist {
+    Vec3 linear;
+    Vec3 angular;
+};
+
+// Simulation time the server publishes on <ns>clock (<ns> ends in '/'), split like builtin_interfaces/Time.
+@appendable struct SimTime {
+    int32 sec;
+    uint32 nanosec;
+};
+
+};
+};
+
+#endif

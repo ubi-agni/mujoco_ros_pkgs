@@ -6,9 +6,8 @@ import tempfile
 import time
 import unittest
 
-import pymujoco_ros
-
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
+from mujoco_nexus.ros import load_model_from_description
 
 # Test resources (two_link_robot.urdf/.srdf) live alongside this test's
 # source tree, not under the installed package share directory -- mirrors
@@ -33,10 +32,6 @@ def require_python_mujoco():
         raise unittest.SkipTest("Python mujoco package is not available")
 
 
-def wait_for_idle(env, timeout=5.0):
-    env.wait_for_operational_status_idle(timeout)
-
-
 def shutdown_rclpy_if_needed():
     try:
         import rclpy
@@ -57,7 +52,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         urdf_path = self._resource("two_link_robot.urdf")
         srdf_path = self._resource("two_link_robot.srdf")
 
-        model, data = pymujoco_ros.load_model_from_description(urdf_path, srdf_path)
+        model, data = load_model_from_description(urdf_path, srdf_path)
 
         self.assertIsInstance(model, mujoco.MjModel)
         self.assertIsInstance(data, mujoco.MjData)
@@ -71,7 +66,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         require_python_mujoco()
         import mujoco
 
-        model, data = pymujoco_ros.load_model_from_description(
+        model, data = load_model_from_description(
             self._resource("ros2_control_robot.urdf"),
             "",
             generate_actuators=True,
@@ -87,7 +82,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         require_python_mujoco()
         import mujoco
 
-        model, data = pymujoco_ros.load_model_from_description(
+        model, data = load_model_from_description(
             self._resource("two_link_robot.urdf"),
             self._resource("two_link_robot.srdf"),
             attach_prefix="py_",
@@ -109,7 +104,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         sys.meta_path.insert(0, import_hook)
         try:
             with self.assertRaisesRegex(ImportError, "forced mujoco import failure"):
-                pymujoco_ros.load_model_from_description(
+                load_model_from_description(
                     self._resource("two_link_robot.urdf"),
                     self._resource("two_link_robot.srdf"),
                 )
@@ -130,7 +125,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         srdf_path = self._resource("two_link_robot.srdf")
 
         with self.assertRaises(RuntimeError):
-            pymujoco_ros.load_model_from_description(urdf_path, srdf_path)
+            load_model_from_description(urdf_path, srdf_path)
 
     def test_mujoco_env_from_description_loads_a_valid_model(self):
         require_python_mujoco()
@@ -139,41 +134,8 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         srdf_path = self._resource("two_link_robot.srdf")
 
         with MujocoEnv.from_description(urdf_path, srdf_path) as env:
-            wait_for_idle(env)
             self.assertTrue(env.model_valid)
-            self.assertIn("two_link_robot.urdf", env.filename)
-            self.assertIsNotNone(env.model)
-            self.assertIsNotNone(env.data)
-
-    def test_count_free_joints_on_body_happy_and_errors(self):
-        require_python_mujoco()
-
-        with tempfile.TemporaryDirectory() as tmp:
-            model_path = Path(tmp) / "free_body.xml"
-            model_path.write_text(
-                """
-<mujoco>
-  <worldbody>
-    <body name="free_box">
-      <freejoint/>
-      <geom type="box" size="0.05 0.05 0.05"/>
-    </body>
-    <body name="fixed_box">
-      <geom type="box" size="0.05 0.05 0.05"/>
-    </body>
-  </worldbody>
-</mujoco>
-""",
-                encoding="utf-8",
-            )
-            with MujocoEnv(model_path=str(model_path)) as env:
-                wait_for_idle(env)
-                self.assertEqual(env.binding.count_free_joints_on_body("free_box"), 1)
-                self.assertEqual(env.binding.count_free_joints_on_body("fixed_box"), 0)
-                with self.assertRaises(ValueError):
-                    env.binding.count_free_joints_on_body("")
-                with self.assertRaises(ValueError):
-                    env.binding.count_free_joints_on_body("missing_body")
+            self.assertIn("two_link_robot.urdf", env.sim_info.model_path)
 
     def test_mujoco_env_from_description_raises_on_missing_urdf(self):
         require_python_mujoco()
@@ -181,7 +143,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         urdf_path = self._resource("does_not_exist.urdf")
         srdf_path = self._resource("two_link_robot.srdf")
 
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "failed to start"):
             MujocoEnv.from_description(urdf_path, srdf_path)
 
     def _latch_publish(self, node_or_none, topic, content):
@@ -243,10 +205,7 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
             with MujocoEnv.from_description_topic(
                 "/description_topic_test/urdf", "/description_topic_test/srdf"
             ) as env:
-                wait_for_idle(env)
                 self.assertTrue(env.model_valid)
-                self.assertIsNotNone(env.model)
-                self.assertIsNotNone(env.data)
         finally:
             if pub_node is not None:
                 pub_node.destroy_node()
@@ -286,7 +245,6 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
                 srdf_path=srdf_path,
                 timeout=0.2,
             ) as env:
-                wait_for_idle(env)
                 self.assertTrue(env.model_valid)
         finally:
             if pub_node is not None:
@@ -299,7 +257,6 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
         srdf_path = self._resource("two_link_robot.srdf")
 
         with MujocoEnv.from_description(urdf_path, srdf_path, ros_params={"domain_id": 7}) as env:
-            wait_for_idle(env)
             self.assertTrue(env.model_valid)
             if not is_ros1():
                 self.assertIsNotNone(env._temp_param_file)
@@ -330,7 +287,6 @@ class DescriptionConverterBindingsTest(unittest.TestCase):
                 srdf_path=self._resource("two_link_robot.srdf"),
                 ros_params={"domain_id": 3},
             ) as env:
-                wait_for_idle(env)
                 self.assertTrue(env.model_valid)
                 if not is_ros1():
                     self.assertIsNotNone(env._temp_param_file)

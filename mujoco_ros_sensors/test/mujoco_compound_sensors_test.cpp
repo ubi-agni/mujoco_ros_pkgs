@@ -7,38 +7,39 @@
 
 #include <gtest/gtest.h>
 
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/studio/studio_ros_harness.hpp>
 #include <mujoco_ros_sensors/sensor_stream.hpp>
-#include <mujoco_ros_testing_utils/mujoco_env_fixture.hpp>
+#include <mujoco_ros_testing_utils/ros_client_test_helpers.hpp>
+#include <mujoco_ros_testing_utils/spinning_client_node.hpp>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <ros/package.h>
-#include <ros/ros.h>
-#else
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <geometry_msgs/msg/accel_stamped.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/wrench_stamped.hpp>
-#include <mujoco_ros_msgs/srv/register_sensor_noise_models.hpp>
 #include <mujoco_ros_msgs/msg/sensor_noise_model.hpp>
+#include <mujoco_ros_msgs/srv/register_sensor_noise_models.hpp>
 #include <nav_msgs/msg/odometry.hpp>
-#include <sensor_msgs/msg/imu.hpp>
 #include <rclcpp/rclcpp.hpp>
-#endif
+#include <sensor_msgs/msg/imu.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
-using namespace mujoco_ros;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
+using mujoco_nexus::ros::studio::testing::StudioRosHarness;
+using mujoco_nexus::ros::studio::testing::StudioRosHarnessOptions;
 
 namespace {
 
@@ -52,32 +53,28 @@ struct CompoundParams
 
 std::string compound_world_path()
 {
-#if MJR_ROS_VERSION == ROS_1
-	return ros::package::getPath("mujoco_ros_sensors") + "/test/sensors_compound_world.xml";
-#else
 	return ament_index_cpp::get_package_share_directory("mujoco_ros_sensors") + "/test/sensors_compound_world.xml";
-#endif
 }
 
 class CompoundLoadFixture : public ::testing::Test
 {
 protected:
-	std::unique_ptr<testing::TestNodeHandle> nh;
-	std::unique_ptr<MujocoEnvTestWrapper> env_ptr;
-
-	// compound_sensors cannot be nested in ROS 2 params from this fixture; ROS 1 supplies them via launch rosparam.
+	// compound_sensors are nested ROS 2 params; Start returns once the first plugin load finished, loaded or not.
 	void Start(const std::vector<CompoundParams> &compounds, bool eval_mode = false)
 	{
-		nh = std::make_unique<testing::TestNodeHandle>("~");
-		nh->setParam("eval_mode", eval_mode);
-		nh->setParam("unpause", true);
-		nh->setParam("no_render", true);
-#if MJR_ROS_VERSION == ROS_1
-		nh->setParam("use_sim_time", true);
-		ASSERT_TRUE(compounds.empty()) << "ROS 1 fixture cannot inject compound_sensors";
-#else
-		nh->setParam("MujocoPlugins.names", std::vector<std::string>{ "mujoco_ros_sensors" });
-		nh->setParam("MujocoPlugins.mujoco_ros_sensors.type", "mujoco_ros_sensors/MujocoRosSensorsPlugin");
+		ASSERT_EQ(setenv("HOME", TEST_STUDIO_HOME, 1), 0);
+		StudioRosHarnessOptions options;
+		options.modelfile = compound_world_path();
+		auto set          = [&options](const std::string &name, rclcpp::ParameterValue value) {
+         options.param_overrides.emplace_back(name, std::move(value));
+		};
+		set("eval_mode", rclcpp::ParameterValue(eval_mode));
+		if (eval_mode) {
+			options.admin_hash = "some_hash";
+		}
+		set("MujocoPlugins.names", rclcpp::ParameterValue(std::vector<std::string>{ "mujoco_ros_sensors" }));
+		set("MujocoPlugins.mujoco_ros_sensors.type",
+		    rclcpp::ParameterValue(std::string("mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin")));
 		if (!compounds.empty()) {
 			const std::string base = "MujocoPlugins.mujoco_ros_sensors.compound_sensors";
 			std::vector<std::string> names;
@@ -87,78 +84,72 @@ protected:
 				if (compound.name.empty()) {
 					continue;
 				}
-				nh->setParam(base + "." + compound.name + ".type", compound.type);
+				set(base + "." + compound.name + ".type", rclcpp::ParameterValue(compound.type));
 				if (compound.update_rate > 0.0) {
-					nh->setParam(base + "." + compound.name + ".update_rate", compound.update_rate);
+					set(base + "." + compound.name + ".update_rate", rclcpp::ParameterValue(compound.update_rate));
 				}
 				for (const auto &[role, sensor] : compound.roles) {
-					nh->setParam(base + "." + compound.name + "." + role, sensor);
+					set(base + "." + compound.name + "." + role, rclcpp::ParameterValue(sensor));
 				}
 			}
-			nh->setParam(base, names);
+			set(base, rclcpp::ParameterValue(names));
 		}
-#endif
-		env_ptr                    = std::make_unique<MujocoEnvTestWrapper>(eval_mode ? "some_hash" : "", nh.get());
-		const std::string xml_path = compound_world_path();
-		env_ptr->StartWithXML(xml_path);
-
-		float seconds = 0;
-		while (env_ptr->GetOperationalStatus() != 0 && seconds < 2) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			seconds += 0.001f;
-		}
-		ASSERT_EQ(env_ptr->getFilename(), xml_path) << "Model was not loaded correctly!";
+		harness_.Start(options);
+		client_ = std::make_unique<testing::SpinningClientNode>("compound_sensors_test_client");
 	}
 
 	void TearDown() override
 	{
-		if (env_ptr != nullptr) {
-			env_ptr->shutdown();
-		}
-		if (nh != nullptr) {
-#if MJR_ROS_VERSION == ROS_1
-			ros::param::del(nh->getNamespace());
-#else
-			nh->clearNode();
-#endif
-		}
+		client_.reset();
+		harness_.Shutdown();
+	}
+
+	middleware::MiddlewareCore &core() { return harness_.handle().core(); }
+
+	std::vector<testing::TopicInfo> AvailableTopics() { return testing::get_available_topics_for_test(client_->get()); }
+
+	double SimTime()
+	{
+		double time = 0.0;
+		harness_.handle().WithBorrowedModel([&](const mjModel *, const mjData *d) { time = d->time; });
+		return time;
+	}
+
+	double Timestep()
+	{
+		double step = 0.0;
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *) { step = m->opt.timestep; });
+		return step;
 	}
 
 	void ExpectLoadFails(const std::vector<CompoundParams> &compounds)
 	{
 		Start(compounds);
-		EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 0) << "plugin must not come up with an invalid compound config";
-		EXPECT_TRUE(env_ptr->sensors().Native().Names().empty())
+		EXPECT_EQ(core().ReadyPluginCount(), 0u) << "plugin must not come up with an invalid compound config";
+		EXPECT_TRUE(harness_.sensors().Native().Names().empty())
 		    << "failed Load must not leave the provider registered on the hub";
 	}
 
 	void ExpectLoads(const std::vector<CompoundParams> &compounds)
 	{
 		Start(compounds);
-		EXPECT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-		EXPECT_FALSE(env_ptr->sensors().Native().Names().empty());
+		EXPECT_EQ(core().ReadyPluginCount(), 1u);
+		EXPECT_FALSE(harness_.sensors().Native().Names().empty());
 	}
+
+	StudioRosHarness harness_;
+	std::unique_ptr<testing::SpinningClientNode> client_;
 };
 
 } // namespace
 
 int main(int argc, char **argv)
 {
-#if MJR_ROS_VERSION == ROS_1
-	::testing::InitGoogleTest(&argc, argv);
-	ros::init(argc, argv, "mujoco_compound_sensors_test");
-	ros::AsyncSpinner spinner(1);
-	spinner.start();
-	const int ret = RUN_ALL_TESTS();
-	spinner.stop();
-	return ret;
-#else
 	rclcpp::init(argc, argv);
 	::testing::InitGoogleTest(&argc, argv);
 	const int ret = RUN_ALL_TESTS();
 	rclcpp::shutdown();
 	return ret;
-#endif
 }
 
 TEST_F(CompoundLoadFixture, AbsentCompoundSensorsLoads)
@@ -166,27 +157,6 @@ TEST_F(CompoundLoadFixture, AbsentCompoundSensorsLoads)
 	ExpectLoads({});
 }
 
-#if MJR_ROS_VERSION == ROS_1
-// compound_sensors reach ROS 1 only through the launch file's rosparam; these two run from their own rostest launch
-// files (mujoco_compound_sensors_rosparam*.test) and are filtered out of the default launch.
-using Ros1Rosparam = CompoundLoadFixture;
-
-TEST_F(Ros1Rosparam, CompoundLoads)
-{
-	ExpectLoads({});
-	const auto native = env_ptr->sensors().Native();
-	EXPECT_NE(native.Get("ee_wrench"), nullptr) << "compound from rosparam must be a public stream";
-	EXPECT_EQ(native.Get("force_a"), nullptr) << "claimed part must be demoted";
-	EXPECT_EQ(native.Get("torque_a"), nullptr) << "claimed part must be demoted";
-}
-
-TEST_F(Ros1Rosparam, InvalidCompoundFailsLoad)
-{
-	ExpectLoadFails({});
-}
-#endif
-
-#if MJR_ROS_VERSION == ROS_2
 TEST_F(CompoundLoadFixture, ValidCompoundsLoad)
 {
 	ExpectLoads({
@@ -414,16 +384,22 @@ constexpr double kRelTol = 2e-2;
 class CompoundStreamFixture : public CompoundLoadFixture
 {
 protected:
-	std::string TopicOf(const std::string &sensor) { return env_ptr->GetHandleNamespace() + "/" + sensor; }
+	std::string TopicOf(const std::string &sensor) { return harness_.server_namespace() + "/" + sensor; }
 
 	/// Sensor value as the native streams publish it (float cast, divided by the sensor cutoff).
 	double Sensor(const std::string &name, int i = 0)
 	{
-		const mjModel *m = env_ptr->getModelPtr();
-		const int id     = mj_name2id(m, mjOBJ_SENSOR, name.c_str());
-		EXPECT_GE(id, 0) << name;
-		const double cutoff = m->sensor_cutoff[id] > 0 ? m->sensor_cutoff[id] : 1;
-		return static_cast<float>(env_ptr->getDataPtr()->sensordata[m->sensor_adr[id] + i] / cutoff);
+		double value = 0.0;
+		harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+			const int id = mj_name2id(m, mjOBJ_SENSOR, name.c_str());
+			EXPECT_GE(id, 0) << name;
+			if (id < 0) {
+				return;
+			}
+			const double cutoff = m->sensor_cutoff[id] > 0 ? m->sensor_cutoff[id] : 1;
+			value               = static_cast<float>(d->sensordata[m->sensor_adr[id] + i] / cutoff);
+		});
+		return value;
 	}
 
 	template <typename MsgT>
@@ -447,12 +423,13 @@ protected:
 				slot.got = true;
 			};
 		};
-		ASSERT_TRUE(env_ptr->pauseBlocking());
-		auto value_sub = env_ptr->template create_subscription<MsgT>(TopicOf(compound), rclcpp::QoS(10), make_cb(v));
-		auto gt_sub = env_ptr->template create_subscription<MsgT>(TopicOf(compound + "_GT"), rclcpp::QoS(10), make_cb(g));
+		auto value_sub =
+		    client_->get()->template create_subscription<MsgT>(TopicOf(compound), rclcpp::QoS(10), make_cb(v));
+		auto gt_sub =
+		    client_->get()->template create_subscription<MsgT>(TopicOf(compound + "_GT"), rclcpp::QoS(10), make_cb(g));
 		std::this_thread::sleep_for(std::chrono::milliseconds(250));
-		env_ptr->step(steps);
-		const double final_time = env_ptr->getDataPtr()->time;
+		core().Step(steps);
+		const double final_time = SimTime();
 
 		auto at_final = [&](Latest<MsgT> &slot) {
 			std::lock_guard<std::mutex> lock(slot.mutex);
@@ -472,11 +449,11 @@ protected:
 	/// Compound public in the hub, claimed parts gone from hub and topic graph.
 	void ExpectDemoted(const std::string &compound, const std::vector<std::string> &parts)
 	{
-		const auto native = env_ptr->sensors().Native();
+		const auto native = harness_.sensors().Native();
 		EXPECT_NE(native.Get(compound), nullptr);
 		const auto names = native.Names();
 		EXPECT_NE(std::find(names.begin(), names.end(), compound), names.end());
-		const auto topics = testing::get_available_topics_for_test(env_ptr.get());
+		const auto topics = AvailableTopics();
 		EXPECT_TRUE(testing::has_topic(topics, TopicOf(compound))) << compound;
 		for (const auto &part : parts) {
 			EXPECT_EQ(native.Get(part), nullptr) << part << " must not be a public stream";
@@ -493,7 +470,7 @@ protected:
 TEST_F(CompoundStreamFixture, WrenchCompoundPublishesAndDemotesParts)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_wrench", { "force_a", "torque_a" });
 
 	geometry_msgs::msg::WrenchStamped value, gt;
@@ -517,7 +494,7 @@ TEST_F(CompoundStreamFixture, TwistCompoundPublishesAndDemotesParts)
 {
 	// World-frame pair: a velocity measured relative to its own body would be 0 and prove nothing
 	Start({ { "ee_twist", "Twist", { { "linear", "linvel_world" }, { "angular", "angvel_world" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_twist", { "linvel_world", "angvel_world" });
 
 	geometry_msgs::msg::TwistStamped value, gt;
@@ -538,7 +515,7 @@ TEST_F(CompoundStreamFixture, TwistCompoundPublishesAndDemotesParts)
 TEST_F(CompoundStreamFixture, AccelCompoundPublishesAndDemotesParts)
 {
 	Start({ { "ee_accel", "Accel", { { "linear", "linacc_tip" }, { "angular", "angacc_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_accel", { "linacc_tip", "angacc_a" });
 
 	geometry_msgs::msg::AccelStamped value, gt;
@@ -557,7 +534,7 @@ TEST_F(CompoundStreamFixture, PoseCompoundSharesPositionAndOrientationReference)
 {
 	// pos_b_in_a and quat_b_in_a measure link_b relative to link_a
 	Start({ { "ee_pose", "Pose", { { "position", "pos_b_in_a" }, { "orientation", "quat_b_in_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_pose", { "pos_b_in_a", "quat_b_in_a" });
 
 	geometry_msgs::msg::PoseStamped value, gt;
@@ -580,7 +557,7 @@ TEST_F(CompoundStreamFixture, ImuCompoundPublishesAndDemotesParts)
 	Start({ { "ee_imu",
 	          "IMU",
 	          { { "linear_acceleration", "acc_a" }, { "angular_velocity", "gyro_a" }, { "orientation", "quat_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_imu", { "acc_a", "gyro_a", "quat_a" });
 
 	sensor_msgs::msg::Imu value, gt;
@@ -625,7 +602,7 @@ TEST_F(CompoundStreamFixture, ImuWorldParentBallquatAndBallangvelPublish)
 	          { { "linear_acceleration", "acc_c" },
 	            { "angular_velocity", "ballangvel_c" },
 	            { "orientation", "ballquat_c" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("imu_c", { "acc_c", "ballangvel_c", "ballquat_c" });
 
 	sensor_msgs::msg::Imu value, gt;
@@ -649,7 +626,7 @@ TEST_F(CompoundStreamFixture, OdometryCompoundUsesPoseParentAndTwistChildFrame)
 	            { "orientation", "quat_b_in_a" },
 	            { "linear", "linvel_b_world" },
 	            { "angular", "angvel_b_world" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	ExpectDemoted("ee_odom", { "pos_b_in_a", "quat_b_in_a", "linvel_b_world", "angvel_b_world" });
 
 	nav_msgs::msg::Odometry value, gt;
@@ -688,14 +665,15 @@ TEST_F(CompoundStreamFixture, InProcessReadDoesNotLeaveStalePartValuesForNextSte
 	// if LastStage did not invalidate every cache before publishing, the next step would compose that stale part
 	// state and republish the previous sample.
 	Start({ { "a_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	env_ptr->step(1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
+	core().Step(1);
 
-	auto *stream = static_cast<mujoco_ros::sensors::ISensorStream *>(env_ptr->sensors().Native().Get("a_wrench"));
+	auto *stream = static_cast<mujoco_nexus::ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("a_wrench"));
 	ASSERT_NE(stream, nullptr);
-	const auto read = std::any_cast<const geometry_msgs::msg::WrenchStamped &>(
-	    stream->Value(env_ptr->getModelPtr(), env_ptr->getDataPtr()));
+	geometry_msgs::msg::WrenchStamped read;
+	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+		read = std::any_cast<const geometry_msgs::msg::WrenchStamped &>(stream->Value(m, d));
+	});
 
 	geometry_msgs::msg::WrenchStamped next, next_gt;
 	ReceiveValueAndGt("a_wrench", next, next_gt, 1);
@@ -726,13 +704,12 @@ protected:
 			srv.request.noise_models.push_back(model);
 		}
 		srv.request.admin_hash = "";
-		EXPECT_TRUE(env_ptr->pauseBlocking());
-		const std::string name = env_ptr->GetHandleNamespace() + "/mujoco_ros_sensors/sensors/register_noise_models";
+		const std::string name = TopicOf("mujoco_ros_sensors/sensors/register_noise_models");
 		const auto deadline    = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-		while (!testing::service_exists_for_test(env_ptr.get(), name) && std::chrono::steady_clock::now() < deadline) {
+		while (!testing::service_exists(client_->get(), name, false) && std::chrono::steady_clock::now() < deadline) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
-		EXPECT_TRUE(testing::service_call_for_test(env_ptr.get(), name, srv)) << "service call itself failed";
+		EXPECT_TRUE(testing::service_call_for_test(client_->get(), name, srv)) << "service call itself failed";
 		return srv.response.success;
 	}
 };
@@ -742,7 +719,7 @@ protected:
 TEST_F(CompoundNoiseFixture, WrenchRoleNoiseShiftsOnlyThatRoleAndNotGt)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_TRUE(RegisterShift("ee_wrench.force"));
 
 	geometry_msgs::msg::WrenchStamped value, gt;
@@ -760,7 +737,7 @@ TEST_F(CompoundNoiseFixture, ImuRoleNoiseShiftsValueKeepsCovarianceUnknown)
 	Start({ { "ee_imu",
 	          "IMU",
 	          { { "linear_acceleration", "acc_a" }, { "angular_velocity", "gyro_a" }, { "orientation", "quat_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_TRUE(RegisterShift("ee_imu.linear_acceleration"));
 
 	sensor_msgs::msg::Imu value, gt;
@@ -785,7 +762,7 @@ TEST_F(CompoundNoiseFixture, ImuRoleNoiseShiftsValueKeepsCovarianceUnknown)
 TEST_F(CompoundNoiseFixture, UnknownCompoundOrRoleIsRejected)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_FALSE(RegisterShift("ee_wrench.bogus"));
 	EXPECT_FALSE(RegisterShift("ee_wrench."));
 	EXPECT_FALSE(RegisterShift("ee_wrench.force.extra"));
@@ -799,7 +776,7 @@ TEST_F(CompoundNoiseFixture, UnknownCompoundOrRoleIsRejected)
 TEST_F(CompoundNoiseFixture, BareCompoundNameIsRejectedNotSilentlySkipped)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_FALSE(RegisterShift("ee_wrench")) << "noise is addressed as compound.role, a bare name must not succeed";
 
 	geometry_msgs::msg::WrenchStamped value, gt;
@@ -811,7 +788,7 @@ TEST_F(CompoundNoiseFixture, BareCompoundNameIsRejectedNotSilentlySkipped)
 TEST_F(CompoundNoiseFixture, NoiseOnDemotedPartNameAloneDoesNotChangeCompound)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_FALSE(RegisterShift("force_a")) << "part is no public noise target";
 
 	geometry_msgs::msg::WrenchStamped value, gt;
@@ -825,7 +802,7 @@ TEST_F(CompoundNoiseFixture, DottedNameWithoutCompoundPrefixTakesNativePath)
 	// here. What is testable: with no compound "ft", "ft.force" is routed as a plain name (legacy unknown-sensor skip,
 	// success) and not rejected as compound.role; "ee_wrench.bogus" has a known compound prefix and is rejected.
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_TRUE(RegisterShift("ft.force"));
 	EXPECT_TRUE(RegisterShift("no_such.force"));
 	EXPECT_FALSE(RegisterShift("ee_wrench.bogus"));
@@ -839,7 +816,7 @@ TEST_F(CompoundNoiseFixture, RejectedEntryAppliesNothingFromTheSameRequest)
 {
 	// all-or-nothing on rejection: the valid first entry must not apply when a later entry is rejected
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 	EXPECT_FALSE(RegisterShifts({ "ee_wrench.force", "ee_wrench.bogus" }));
 
 	geometry_msgs::msg::WrenchStamped value, gt;
@@ -856,26 +833,29 @@ TEST_F(CompoundNoiseFixture, RejectedEntryAppliesNothingFromTheSameRequest)
 TEST_F(CompoundStreamFixture, EvalModeCompoundHasNoGroundTruth)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } }, true);
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-	const auto topics = testing::get_available_topics_for_test(env_ptr.get());
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
+	const auto topics = AvailableTopics();
 	EXPECT_TRUE(testing::has_topic(topics, TopicOf("ee_wrench")));
 	EXPECT_FALSE(testing::has_topic(topics, TopicOf("ee_wrench_GT"))) << "GT topic must not exist in eval mode";
 
-	auto *stream = static_cast<mujoco_ros::sensors::ISensorStream *>(env_ptr->sensors().Native().Get("ee_wrench"));
+	auto *stream =
+	    static_cast<mujoco_nexus::ros::sensors::ISensorStream *>(harness_.sensors().Native().Get("ee_wrench"));
 	ASSERT_NE(stream, nullptr);
 	// Python gt_data reads through this call
-	EXPECT_THROW(stream->GroundTruth(env_ptr->getModelPtr(), env_ptr->getDataPtr()), std::runtime_error);
-	EXPECT_NO_THROW(stream->Value(env_ptr->getModelPtr(), env_ptr->getDataPtr()));
+	harness_.handle().WithBorrowedModel([&](const mjModel *m, const mjData *d) {
+		EXPECT_THROW(stream->GroundTruth(m, d), std::runtime_error);
+		EXPECT_NO_THROW(stream->Value(m, d));
+	});
 }
 
 TEST_F(CompoundStreamFixture, UnclaimedSensorsStayPublic)
 {
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } } } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
-	const auto native = env_ptr->sensors().Native();
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
+	const auto native = harness_.sensors().Native();
 	EXPECT_NE(native.Get("acc_a"), nullptr);
 	EXPECT_NE(native.Get("quat_b"), nullptr);
-	const auto topics = testing::get_available_topics_for_test(env_ptr.get());
+	const auto topics = AvailableTopics();
 	EXPECT_TRUE(testing::has_topic(topics, TopicOf("acc_a")));
 }
 
@@ -884,23 +864,21 @@ TEST_F(CompoundStreamFixture, CompoundUpdateRateThrottlesRosPublish)
 {
 	constexpr double RATE_HZ = 10.0;
 	Start({ { "ee_wrench", "Wrench", { { "force", "force_a" }, { "torque", "torque_a" } }, RATE_HZ } });
-	ASSERT_EQ(env_ptr->GetNumCBReadyPlugins(), 1);
+	ASSERT_EQ(core().ReadyPluginCount(), 1u);
 
 	int received = 0;
 	std::mutex mutex;
-	ASSERT_TRUE(env_ptr->pauseBlocking());
-	auto sub = env_ptr->template create_subscription<geometry_msgs::msg::WrenchStamped>(
+	auto sub = client_->get()->template create_subscription<geometry_msgs::msg::WrenchStamped>(
 	    TopicOf("ee_wrench"), rclcpp::QoS(1000), [&](geometry_msgs::msg::WrenchStamped::ConstSharedPtr) {
 		    std::lock_guard<std::mutex> lock(mutex);
 		    received++;
 	    });
 	std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
-	const mjModel *m = env_ptr->getModelPtr();
-	const int steps  = static_cast<int>(std::ceil(1.0 / m->opt.timestep));
-	const double t0  = env_ptr->getDataPtr()->time;
-	env_ptr->step(steps);
-	const double elapsed = env_ptr->getDataPtr()->time - t0;
+	const int steps = static_cast<int>(std::ceil(1.0 / Timestep()));
+	const double t0 = SimTime();
+	core().Step(steps);
+	const double elapsed = SimTime() - t0;
 	std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
 	std::lock_guard<std::mutex> lock(mutex);
@@ -909,5 +887,3 @@ TEST_F(CompoundStreamFixture, CompoundUpdateRateThrottlesRosPublish)
 	EXPECT_LT(received, steps / 2);
 	EXPECT_GE(received, 1);
 }
-
-#endif

@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<launch>
+  <test test-name="mujoco_mocap_context_test" pkg="mujoco_ros_mocap" type="mocap_context_test" />
+</launch>

@@ -34,36 +34,35 @@
 
 /* Authors: David P. Leins*/
 
-#include <mujoco_ros/ros_two/plugin_utils.hpp>
+#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
 
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 
 #include <utility>
 
-namespace mujoco_ros::plugin_utils {
+namespace mujoco_nexus::ros::plugin_utils {
 
 namespace {
 
 std::unique_ptr<pluginlib::ClassLoader<MujocoPlugin>> plugin_loader_ptr_;
 int plugin_loader_refcount_ = 0;
 
-std::vector<std::string> GetConfiguredPluginNames(MujocoEnv *env_ptr)
+std::vector<std::string> GetConfiguredPluginNames(rclcpp::Node &node)
 {
 	const std::string names_param = MUJOCO_PLUGIN_PARAM_NAME + ".names";
-	if (!env_ptr->has_parameter(names_param)) {
+	if (!node.has_parameter(names_param)) {
 		return {};
 	}
-	return env_ptr->get_parameter(names_param).as_string_array();
+	return node.get_parameter(names_param).as_string_array();
 }
 
-std::string GetPluginType(MujocoEnv *env_ptr, const std::string &plugin_name)
+std::string GetPluginType(rclcpp::Node &node, const std::string &plugin_name)
 {
 	const std::string type_param = MUJOCO_PLUGIN_PARAM_NAME + "." + plugin_name + ".type";
-	if (!env_ptr->has_parameter(type_param)) {
+	if (!node.has_parameter(type_param)) {
 		return {};
 	}
-	return env_ptr->get_parameter(type_param).as_string();
+	return node.get_parameter(type_param).as_string();
 }
 
 } // namespace
@@ -101,9 +100,9 @@ private:
 
 } // namespace
 
-bool ParsePlugins(MujocoEnv *env_ptr, std::vector<std::string> &plugin_names)
+bool ParsePlugins(rclcpp::Node &node, std::vector<std::string> &plugin_names)
 {
-	plugin_names = GetConfiguredPluginNames(env_ptr);
+	plugin_names = GetConfiguredPluginNames(node);
 	if (plugin_names.empty()) {
 		MJR_INFO_NAMED("mujoco_ros_pluginloader", "No plugins to load listed in parameter server!");
 		return false;
@@ -114,39 +113,9 @@ bool ParsePlugins(MujocoEnv *env_ptr, std::vector<std::string> &plugin_names)
 	return true;
 }
 
-void RegisterPlugins(const std::vector<std::string> &plugin_names, std::vector<MujocoPluginPtr> &plugins,
-                     MujocoEnv *env_ptr)
+RosPluginAdapterFactory::RosPluginAdapterFactory(ros_two::RosServerContext &context) : context_(context)
 {
-	for (const auto &plugin_name : plugin_names) {
-		MJR_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader", "Processing plugin with name " << plugin_name);
-
-		MJR_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader", "Checking for 'type' member in plugin config at "
-		                                                       << MUJOCO_PLUGIN_PARAM_NAME + "." + plugin_name + ".type");
-
-		std::string type = GetPluginType(env_ptr, plugin_name);
-
-		if (type.empty()) {
-			MJR_ERROR_STREAM_NAMED("mujoco_ros_plugin_loader", "Error while parsing MujocoPlugins rosparam: Every listed "
-			                                                   "plugin should provide a 'type' member!");
-			continue;
-		}
-
-		MJR_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader", "Registering plugin of type " << type);
-
-		try {
-			MujocoPlugin *mjplugin_ptr = plugin_loader_ptr_->createUnmanagedInstance(type);
-			mjplugin_ptr->Init(plugin_name, env_ptr, type);
-			env_ptr->AddNodeToExecutor(mjplugin_ptr->get_node()->get_node_base_interface());
-			mjplugin_ptr->get_node()->configure();
-			plugins.emplace_back(std::unique_ptr<MujocoPlugin>(mjplugin_ptr));
-			MJR_DEBUG_STREAM_NAMED("mujoco_ros_plugin_loader",
-			                       "Added " << type << " to the list of loaded plugins in namespace '" << plugin_name
-			                                << "'. List now contains " << plugins.size() << " plugin(s)");
-		} catch (const pluginlib::PluginlibException &ex) {
-			MJR_ERROR_STREAM_NAMED("mujoco_ros_plugin_loader",
-			                       "Plugin " << plugin_name << " of type " << type << " failed to load: " << ex.what());
-		}
-	}
+	InitPluginLoader();
 }
 
 RosPluginAdapterFactory::~RosPluginAdapterFactory()
@@ -158,12 +127,12 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 {
 	std::vector<std::unique_ptr<IPluginAdapter>> adapters;
 	std::vector<std::string> plugin_names;
-	if (!ParsePlugins(env_, plugin_names)) {
+	if (!ParsePlugins(context_.node(), plugin_names)) {
 		return adapters;
 	}
 
 	for (const auto &plugin_name : plugin_names) {
-		const std::string type = GetPluginType(env_, plugin_name);
+		const std::string type = GetPluginType(context_.node(), plugin_name);
 		if (type.empty()) {
 			adapters.emplace_back(std::make_unique<FailedPluginAdapter>(
 			    plugin_name, "", "ROS 2 plugin configuration entry is missing type"));
@@ -172,8 +141,8 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 
 		try {
 			auto plugin = MujocoPluginPtr(plugin_loader_ptr_->createUnmanagedInstance(type));
-			plugin->Init(plugin_name, env_, type);
-			env_->AddNodeToExecutor(plugin->get_node()->get_node_base_interface());
+			plugin->Init(plugin_name, context_, type);
+			context_.AddNodeToExecutor(plugin->get_node()->get_node_base_interface());
 			plugin->get_node()->configure();
 			adapters.emplace_back(std::make_unique<RosPluginAdapter>(std::move(plugin)));
 		} catch (const pluginlib::PluginlibException &ex) {
@@ -185,13 +154,12 @@ std::vector<std::unique_ptr<IPluginAdapter>> RosPluginAdapterFactory::CreateAdap
 
 void InitPluginLoader()
 {
-	// Refcount: overlapping MujocoEnv lifetimes (e.g. unique_ptr reassignment constructs
-	// the new env before destroying the old) must not replace/destroy the ClassLoader
-	// while plugins from another env still reference it.
+	// Refcount: overlapping factory lifetimes (e.g. unique_ptr reassignment constructs the new server before
+	// destroying the old) must not replace/destroy the ClassLoader while plugins of another factory still use it.
 	if (plugin_loader_refcount_ == 0) {
 		// NOLINTBEGIN(clang-analyzer-optin.cplusplus.VirtualCall)
-		plugin_loader_ptr_ =
-		    std::make_unique<pluginlib::ClassLoader<mujoco_ros::MujocoPlugin>>("mujoco_ros", "mujoco_ros::MujocoPlugin");
+		plugin_loader_ptr_ = std::make_unique<pluginlib::ClassLoader<mujoco_nexus::ros::MujocoPlugin>>(
+		    "mujoco_ros", "mujoco_nexus::ros::MujocoPlugin");
 		// NOLINTEND(clang-analyzer-optin.cplusplus.VirtualCall)
 	}
 	++plugin_loader_refcount_;
@@ -207,4 +175,4 @@ void UnloadPluginloader()
 	}
 }
 
-} // namespace mujoco_ros::plugin_utils
+} // namespace mujoco_nexus::ros::plugin_utils

@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>mujoco_nexus</name>
+  <version>2.2.0</version>
+  <description>Middleware-neutral MuJoCo simulation core: Simulation Middleware Core, Runtime Options, the Robot Description Converter, RenderCore and the Studio host.</description>
+
+  <maintainer email="dleins@techfak.uni-bielefeld.de">David P. Leins</maintainer>
+  <license>BSD 3-Clause</license>
+  <author>David P. Leins</author>
+
+  <url type="repository">https://github.com/DavidPL1/mujoco_ros_pkgs</url>
+  <url type="bugtracker">https://github.com/DavidPL1/mujoco_ros_pkgs/issues</url>
+
+  <buildtool_depend condition="$ROS_VERSION == 1">catkin</buildtool_depend>
+  <buildtool_depend condition="$ROS_VERSION == 2">ament_cmake</buildtool_depend>
+
+  <!-- package:// resolution only; neither links a ROS middleware. -->
+  <depend condition="$ROS_VERSION == 1">roslib</depend>
+  <depend condition="$ROS_VERSION == 2">ament_index_cpp</depend>
+  <depend>tinyxml2</depend>
+  <depend>zlib</depend>
+  <depend>boost</depend>
+  <!-- Sole stager of libmujoco_studio.so into the install space. -->
+  <depend>mujoco_studio</depend>
+
+  <test_depend condition="$ROS_VERSION == 1">rosunit</test_depend>
+  <test_depend condition="$ROS_VERSION == 2">ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type condition="$ROS_VERSION == 1">catkin</build_type>
+    <build_type condition="$ROS_VERSION == 2">ament_cmake</build_type>
+  </export>
+</package>

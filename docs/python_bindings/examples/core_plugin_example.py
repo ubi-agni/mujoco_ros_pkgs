@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mujoco_ros import MujocoEnv
+from mujoco_nexus.ros import MujocoEnv
 
 
 def package_share(package_name):
@@ -19,21 +19,19 @@ model_path = package_share("mujoco_ros") / "assets" / "pendulum_world.xml"
 plugin_config = [
     {
         "name": "python_sensors",
-        "type": "mujoco_ros_sensors/MujocoRosSensorsPlugin",
+        "type": "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin",
     }
 ]
 
-with MujocoEnv(plugin_config=plugin_config) as env:
-    env.load_model_from_string(model_path)
-    env.pause()
-
+# Studio loads the model before the constructor returns; the env starts paused.
+with MujocoEnv(model_path=model_path, plugin_config=plugin_config) as env:
     env.settings.rt_factor = 0.5
     env.settings.gravity = [0.0, 0.0, -3.71]
     env.step(100)
 
     info = env.sim_info
     print(f"model: {info.model_path}")
-    print(f"valid: {info.model_valid}, loads: {info.load_count}")
+    print(f"valid: {info.model_valid}")
     print(f"rt setting: {info.rt_setting}")
     print(f"gravity: {env.settings.gravity}")
 

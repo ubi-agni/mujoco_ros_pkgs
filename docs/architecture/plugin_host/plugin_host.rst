@@ -36,3 +36,8 @@ Scoped access for backend objects
 --------------------------------------
 
 ``PluginHost::AcquireScopedAccess()`` (and its generation-pinned overloads) returns a ``ScopedPluginAccess`` that holds ``PluginHost``'s mutex for its own lifetime and is tied to the ``ModelGeneration``/``PluginGeneration`` it was acquired against. Acquiring it with an expected generation that no longer matches throws immediately, rather than handing back access that could act on an adapter set that has already been torn down. This is the mechanism a caller uses to reach a specific adapter's backend object (``ScopedPluginAccess::BackendObject<Backend>``) without ever holding a raw, un-pinned pointer to it.
+
+Geom-pair binding is a seam only
+--------------------------------------
+
+``GeomPairBinding`` is a seam only: it is not yet wired into the collision callbacks. A holder must release its lease before ``Quiesce``/rebind, and that release happens on the stepping thread.

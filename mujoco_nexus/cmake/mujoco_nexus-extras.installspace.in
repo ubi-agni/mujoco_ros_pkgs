@@ -1,0 +1,47 @@
+# catkin exports no CMake targets, so define the ones consumers link.
+# Public headers expose tinyxml2 types; the exported target links it.
+include(CMakeFindDependencyMacro)
+find_dependency(tinyxml2)
+
+set(_MUJOCO_NEXUS_MUJOCO_DIR "@MUJOCO_DIR@")
+if(NOT TARGET mujoco::mujoco)
+  find_library(_MUJOCO_NEXUS_MUJOCO_LIB
+    NAMES mujoco libmujoco.so
+    PATHS "${_MUJOCO_NEXUS_MUJOCO_DIR}/lib"
+    NO_DEFAULT_PATH
+  )
+  if(NOT _MUJOCO_NEXUS_MUJOCO_LIB)
+    message(FATAL_ERROR "mujoco_nexus: configured libmujoco not found under ${_MUJOCO_NEXUS_MUJOCO_DIR}/lib")
+  endif()
+  add_library(mujoco::mujoco SHARED IMPORTED GLOBAL)
+  set_target_properties(mujoco::mujoco PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_MUJOCO_LIB}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_MUJOCO_DIR}/include"
+  )
+endif()
+
+get_filename_component(_MUJOCO_NEXUS_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+if(NOT TARGET mujoco_nexus::mujoco_nexus)
+  add_library(mujoco_nexus::mujoco_nexus SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_nexus PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_PREFIX}/lib/libmujoco_nexus.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco::mujoco;tinyxml2::tinyxml2"
+  )
+endif()
+if(NOT TARGET mujoco_nexus::mujoco_ros_render_core)
+  add_library(mujoco_nexus::mujoco_ros_render_core SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_ros_render_core PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_PREFIX}/lib/libmujoco_ros_render_core.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco::mujoco;mujoco_nexus::mujoco_nexus"
+  )
+endif()
+if(NOT TARGET mujoco_nexus::mujoco_nexus_studio)
+  add_library(mujoco_nexus::mujoco_nexus_studio SHARED IMPORTED)
+  set_target_properties(mujoco_nexus::mujoco_nexus_studio PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_PREFIX}/lib/libmujoco_nexus_studio.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_PREFIX}/include"
+    INTERFACE_LINK_LIBRARIES "mujoco_nexus::mujoco_nexus;mujoco_nexus::mujoco_ros_render_core"
+  )
+endif()

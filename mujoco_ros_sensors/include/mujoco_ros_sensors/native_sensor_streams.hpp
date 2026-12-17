@@ -14,7 +14,7 @@
 #include <memory>
 #include <string>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 /// Types that never get a stream, publisher or hub entry (no meaningful ROS message).
 bool IsIgnoredSensorType(int sensor_type);
@@ -42,4 +42,4 @@ bool ResolveGapFrameId(const mjModel *model, int sensor_id, std::string &frame_i
 std::unique_ptr<ISensorStream> MakeNativeStream(const mjModel *model, int sensor_id, std::string name,
                                                 const SensorConfig &config, NoiseSource &noise, bool eval_mode);
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

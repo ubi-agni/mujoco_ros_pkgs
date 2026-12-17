@@ -39,8 +39,8 @@
 
 #include <memory>
 
-#include <mujoco_ros/ros_version.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
 #include <mujoco_ros_control/mujoco_ros_control_plugin.hpp>
@@ -50,19 +50,19 @@
 
 namespace py = pybind11;
 
-namespace mujoco_ros::python::control {
+namespace mujoco_nexus::ros::python::control {
 namespace {
 
 struct ControlPluginHandle
 {
-	explicit ControlPluginHandle(mujoco_ros::PluginHandle handle) : handle(std::move(handle)) {}
-	mujoco_ros::PluginHandle handle;
+	explicit ControlPluginHandle(mujoco_nexus::PluginHandle handle) : handle(std::move(handle)) {}
+	mujoco_nexus::PluginHandle handle;
 };
 
 std::shared_ptr<ControlPluginHandle> Bind(const py::object &plugin)
 {
-	auto handle = py::cast<mujoco_ros::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_control/MujocoRosControlPlugin") {
+	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
+	if (handle.Type() != "mujoco_nexus_ros_control/MujocoRosControlPlugin") {
 		throw py::type_error("plugin is not a MujocoRosControlPlugin");
 	}
 	return std::make_shared<ControlPluginHandle>(std::move(handle));
@@ -72,23 +72,23 @@ std::shared_ptr<ControlPluginHandle> Bind(const py::object &plugin)
 
 PYBIND11_MODULE(pymujoco_ros_control, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 
 	py::class_<ControlPluginHandle, std::shared_ptr<ControlPluginHandle>> cls(module, "MujocoRosControlPlugin");
 
 	cls.def_property_readonly("robot_description_param",
 	                          [](const ControlPluginHandle &handle) {
-		                          return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                          return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                              [](const auto &plugin) { return std::string(plugin.GetRobotDescriptionParam()); });
 	                          })
 	    .def_property_readonly("control_period",
 	                           [](const ControlPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                               [](const auto &plugin) { return plugin.GetControlPeriodSec(); });
 	                           })
 	    .def_property_readonly("has_controller_manager",
 	                           [](const ControlPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                               [](const auto &plugin) { return plugin.HasControllerManager(); });
 	                           })
 	    .def("__repr__", [](const ControlPluginHandle &plugin) {
@@ -98,36 +98,36 @@ PYBIND11_MODULE(pymujoco_ros_control, module)
 #if MJR_ROS_VERSION == ROS_1
 	cls.def_property_readonly("robot_namespace",
 	                          [](const ControlPluginHandle &handle) {
-		                          return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                          return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                              [](const auto &plugin) { return std::string(plugin.GetRobotNamespace()); });
 	                          })
 	    .def_property_readonly("robot_hw_sim_type",
 	                           [](const ControlPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                               [](const auto &plugin) { return std::string(plugin.GetRobotHWSimType()); });
 	                           })
 	    .def_property_readonly("transmission_count",
 	                           [](const ControlPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                               [](const auto &plugin) { return plugin.GetTransmissionCount(); });
 	                           })
 	    .def_property_readonly("has_robot_hw_sim",
 	                           [](const ControlPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                               [](const auto &plugin) { return plugin.HasRobotHWSim(); });
 	                           })
 	    .def_property_readonly("e_stop_active", [](const ControlPluginHandle &handle) {
-		    return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		    return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		        [](const auto &plugin) { return plugin.IsEStopActive(); });
 	    });
 #else
 	cls.def_property_readonly("robot_description_node",
 	                          [](const ControlPluginHandle &handle) {
-		                          return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		                          return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		                              [](const auto &plugin) { return std::string(plugin.GetRobotDescriptionNode()); });
 	                          })
 	    .def_property_readonly("update_rate", [](const ControlPluginHandle &handle) {
-		    return handle.handle.WithBackend<mujoco_ros::control::MujocoRosControlPlugin>(
+		    return handle.handle.WithBackend<mujoco_nexus::ros::control::MujocoRosControlPlugin>(
 		        [](const auto &plugin) { return plugin.GetUpdateRate(); });
 	    });
 #endif
@@ -135,4 +135,4 @@ PYBIND11_MODULE(pymujoco_ros_control, module)
 	module.def("bind", &Bind, py::arg("plugin"));
 }
 
-} // namespace mujoco_ros::python::control
+} // namespace mujoco_nexus::ros::python::control

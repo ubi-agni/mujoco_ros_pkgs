@@ -47,8 +47,8 @@
 
 #include <memory>
 
-#include <mujoco_ros/mujoco_env.hpp>
-#include <mujoco_ros/ros_version.hpp>
+#include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/ros/ros_version.hpp>
 #include <mujoco_ros_sensors/mujoco_sensor_handler_plugin.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
@@ -109,10 +109,10 @@ using WrenchStamped        = geometry_msgs::msg::WrenchStamped;
 
 namespace py = pybind11;
 
-namespace mujoco_ros::python::sensors {
+namespace mujoco_nexus::ros::python::sensors {
 namespace {
 
-using SensorsPlugin = mujoco_ros::sensors::MujocoRosSensorsPlugin;
+using SensorsPlugin = mujoco_nexus::ros::sensors::MujocoRosSensorsPlugin;
 
 std::array<double, 3> CopyArray(const double values[3])
 {
@@ -121,8 +121,8 @@ std::array<double, 3> CopyArray(const double values[3])
 
 struct SensorsPluginHandle
 {
-	explicit SensorsPluginHandle(mujoco_ros::PluginHandle handle) : handle(std::move(handle)) {}
-	mujoco_ros::PluginHandle handle;
+	explicit SensorsPluginHandle(mujoco_nexus::PluginHandle handle) : handle(std::move(handle)) {}
+	mujoco_nexus::PluginHandle handle;
 };
 
 template <typename MsgT>
@@ -158,10 +158,11 @@ py::object AnyToPython(const std::any &value)
  * By-value reference to one stream: plugin handle + name, never a stream pointer.
  * Every access re-resolves under the plugin access (physics_thread_mutex_ held), so after
  * a reload/Clear the generation check fails loud instead of touching a freed stream.
+ * `func` may run on the Studio physics thread without the GIL: it must not touch Python objects.
  */
 struct SensorStreamHandle
 {
-	mujoco_ros::PluginHandle handle;
+	mujoco_nexus::PluginHandle handle;
 	std::string name;
 
 	template <typename Func>
@@ -188,8 +189,8 @@ std::vector<std::string> Names(const SensorMap &map)
 
 std::shared_ptr<SensorsPluginHandle> Bind(const py::object &plugin)
 {
-	auto handle = py::cast<mujoco_ros::PluginHandle>(plugin);
-	if (handle.Type() != "mujoco_ros_sensors/MujocoRosSensorsPlugin") {
+	auto handle = py::cast<mujoco_nexus::PluginHandle>(plugin);
+	if (handle.Type() != "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin") {
 		throw py::type_error("plugin is not a MujocoRosSensorsPlugin");
 	}
 	return std::make_shared<SensorsPluginHandle>(std::move(handle));
@@ -199,7 +200,7 @@ std::shared_ptr<SensorsPluginHandle> Bind(const py::object &plugin)
 
 PYBIND11_MODULE(pymujoco_ros_sensors, module)
 {
-	py::module_::import("pymujoco_ros");
+	py::module_::import("_mujoco_nexus_ros");
 
 	py::class_<SensorMap, std::shared_ptr<SensorMap>>(module, "_SensorMap")
 	    .def("__getitem__",
@@ -208,6 +209,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 			         if (plugin.Find(name) == nullptr) {
 				         throw py::key_error(name);
 			         }
+			         plugin.PinSensorToStep(name);
 			         return std::make_shared<SensorStreamHandle>(SensorStreamHandle{ map.plugin->handle, name });
 		         });
 	         })
@@ -222,18 +224,18 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	    .def("__repr__",
 	         [](const SensorMap &map) { return "<SensorMap " + std::string(py::repr(py::cast(Names(map)))) + ">"; });
 
-	py::class_<mujoco_ros::sensors::SensorConfig>(module, "_SensorConfig")
+	py::class_<mujoco_nexus::ros::sensors::SensorConfig>(module, "_SensorConfig")
 	    .def_property_readonly("frame_id",
-	                           [](const mujoco_ros::sensors::SensorConfig &config) { return config.frame_id; })
-	    .def_property_readonly("mean",
-	                           [](const mujoco_ros::sensors::SensorConfig &config) { return CopyArray(config.mean); })
-	    .def_property_readonly("sigma",
-	                           [](const mujoco_ros::sensors::SensorConfig &config) { return CopyArray(config.sigma); })
+	                           [](const mujoco_nexus::ros::sensors::SensorConfig &config) { return config.frame_id; })
+	    .def_property_readonly(
+	        "mean", [](const mujoco_nexus::ros::sensors::SensorConfig &config) { return CopyArray(config.mean); })
+	    .def_property_readonly(
+	        "sigma", [](const mujoco_nexus::ros::sensors::SensorConfig &config) { return CopyArray(config.sigma); })
 	    .def_property_readonly("is_set",
-	                           [](const mujoco_ros::sensors::SensorConfig &config) { return config.is_set != 0; })
+	                           [](const mujoco_nexus::ros::sensors::SensorConfig &config) { return config.is_set != 0; })
 	    .def_property_readonly("update_rate",
-	                           [](const mujoco_ros::sensors::SensorConfig &config) { return config.update_rate; })
-	    .def("__repr__", [](const mujoco_ros::sensors::SensorConfig &config) {
+	                           [](const mujoco_nexus::ros::sensors::SensorConfig &config) { return config.update_rate; })
+	    .def("__repr__", [](const mujoco_nexus::ros::sensors::SensorConfig &config) {
 		    std::ostringstream stream;
 		    stream << "<SensorConfig frame_id='" << config.frame_id << "' mean=(" << config.mean[0] << ", "
 		           << config.mean[1] << ", " << config.mean[2] << ") sigma=(" << config.sigma[0] << ", "
@@ -248,13 +250,13 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	                           [](const SensorStreamHandle &stream) {
 		                           return stream.With([&](auto &plugin) {
 			                           // Native sensor or compound; With() already proved the stream exists.
-			                           return mujoco_ros::sensors::SensorConfig(*plugin.FindConfig(stream.name));
+			                           return mujoco_nexus::ros::sensors::SensorConfig(*plugin.FindConfig(stream.name));
 		                           });
 	                           })
 	    .def_property_readonly(
 	        "data",
 	        [](const SensorStreamHandle &stream) {
-		        return stream.With([&](auto &plugin) { return AnyToPython(plugin.ReadSensorValue(stream.name)); });
+		        return AnyToPython(stream.With([&](auto &plugin) { return plugin.ReadSensorValue(stream.name); }));
 	        },
 	        "Latest sensor value as a message. Cached per step until the next LastStage/step: "
 	        "edits made while paused (e.g. changing mjData) are NOT visible until you step "
@@ -262,7 +264,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	    .def_property_readonly(
 	        "gt_data",
 	        [](const SensorStreamHandle &stream) {
-		        return stream.With([&](auto &plugin) { return AnyToPython(plugin.ReadSensorGroundTruth(stream.name)); });
+		        return AnyToPython(stream.With([&](auto &plugin) { return plugin.ReadSensorGroundTruth(stream.name); }));
 	        },
 	        "Latest noise-free ground-truth value as a message. Cached per step until the next "
 	        "LastStage/step, like `data`: edits made while paused need a step before fresh values.")
@@ -276,7 +278,7 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	                           })
 	    .def_property_readonly("config_count",
 	                           [](const SensorsPluginHandle &handle) {
-		                           return handle.handle.WithBackend<mujoco_ros::sensors::MujocoRosSensorsPlugin>(
+		                           return handle.handle.WithBackend<mujoco_nexus::ros::sensors::MujocoRosSensorsPlugin>(
 		                               [](const auto &plugin) { return plugin.GetSensorConfigs().size(); });
 	                           })
 	    .def("__repr__", [](const SensorsPluginHandle &plugin) {
@@ -286,4 +288,4 @@ PYBIND11_MODULE(pymujoco_ros_sensors, module)
 	module.def("bind", &Bind, py::arg("plugin"));
 }
 
-} // namespace mujoco_ros::python::sensors
+} // namespace mujoco_nexus::ros::python::sensors

@@ -42,8 +42,8 @@
 #include <pluginlib/class_list_macros.hpp>
 #endif
 
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -51,22 +51,23 @@
 #include <string>
 #include <vector>
 
-using namespace mujoco_ros;
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
 
-namespace mujoco_ros::sensors::laser {
+namespace mujoco_nexus::ros::sensors::laser {
 
 namespace {
 static constexpr std::size_t LASER_PUBLISHER_QUEUE_SIZE = 10;
 
 #if MJR_ROS_VERSION == ROS_1
 template <typename MessageT>
-ros::Publisher CreatePublisher(ros::NodeHandle &node, const std::string &topic)
+::ros::Publisher CreatePublisher(::ros::NodeHandle &node, const std::string &topic)
 {
 	return node.advertise<MessageT>(topic, LASER_PUBLISHER_QUEUE_SIZE);
 }
 
 template <typename MessageT>
-void Publish(const mujoco_ros::sensors::SensorConfig &config, const MessageT &message)
+void Publish(const mujoco_nexus::ros::sensors::SensorConfig &config, const MessageT &message)
 {
 	config.value_pub.publish(message);
 }
@@ -116,7 +117,7 @@ typename rclcpp::Publisher<MessageT>::SharedPtr CreatePublisher(rclcpp_lifecycle
 }
 
 template <typename MessageT>
-void Publish(const mujoco_ros::sensors::SensorConfig &config, const MessageT &message)
+void Publish(const mujoco_nexus::ros::sensors::SensorConfig &config, const MessageT &message)
 {
 	std::any_cast<typename rclcpp::Publisher<MessageT>::SharedPtr>(config.value_pub)->publish(message);
 }
@@ -221,9 +222,9 @@ LaserConfig::LaserConfig(std::string frame_id, std::string name, int site_attach
 
 namespace {
 // Defined below next to the stream class; Load only needs to construct streams.
-std::unique_ptr<mujoco_ros::sensors::ISensorStream> MakeLaserStream(const LaserConfig &config, mjvGeom *geoms,
-                                                                    std::mt19937 &generator,
-                                                                    std::normal_distribution<double> &noise_dist);
+std::unique_ptr<mujoco_nexus::ros::sensors::ISensorStream>
+MakeLaserStream(const LaserConfig &config, mjvGeom *geoms, std::mt19937 &generator,
+                std::normal_distribution<double> &noise_dist);
 } // namespace
 
 bool LaserPlugin::Load(const mjModel *model, mjData *data)
@@ -235,7 +236,7 @@ bool LaserPlugin::Load(const mjModel *model, mjData *data)
 	if (rosparam_config_.hasMember("namespace")) {
 		lasers_namespace = static_cast<std::string>(rosparam_config_["namespace"]);
 	}
-	lasers_nh_ = ros::NodeHandle(lasers_namespace);
+	lasers_nh_ = ::ros::NodeHandle(lasers_namespace);
 #else
 	lasers_nh_ = get_node();
 #endif
@@ -260,12 +261,12 @@ bool LaserPlugin::Load(const mjModel *model, mjData *data)
 	}
 #else
 	const std::string sensors_param = "MujocoPlugins." + get_name() + ".sensors";
-	if (!env_ptr_->has_parameter(sensors_param)) {
+	if (!context().node().has_parameter(sensors_param)) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Laser plugin needs sensor names in parameter '" << sensors_param << "'");
 		return false;
 	}
 
-	const auto sensor_names = env_ptr_->get_parameter(sensors_param).as_string_array();
+	const auto sensor_names = context().node().get_parameter(sensors_param).as_string_array();
 	for (const auto &sensor_name : sensor_names) {
 		if (!InitSensor(model, sensor_name)) {
 			return false;
@@ -311,7 +312,7 @@ bool LaserPlugin::Load(const mjModel *model, mjData *data)
 	// A public name already taken by a native stream (or another provider) must fail the load loudly: silently
 	// shadowing a stream would make hub lookups ambiguous.
 	try {
-		env_ptr_->sensors().RegisterProvider(*this);
+		context().sensors().RegisterProvider(*this);
 		hub_registered_ = true;
 	} catch (const std::exception &e) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Could not register laser streams on the sensor hub: " << e.what());
@@ -335,14 +336,14 @@ bool LaserPlugin::InitSensor(const mjModel *model, const XmlRpc::XmlRpcValue &co
 bool LaserPlugin::InitSensor(const mjModel *model, const std::string &sensor_name)
 {
 	const std::string site_param = SensorParamName(get_name(), sensor_name, "site_attached");
-	if (!env_ptr_->has_parameter(site_param)) {
+	if (!context().node().has_parameter(site_param)) {
 		MJR_ERROR_STREAM_NAMED("lasers", "Laser sensor '" << sensor_name << "' needs a 'site_attached' parameter!");
 		return false;
 	}
 
-	const std::string site_attached = env_ptr_->get_parameter(site_param).as_string();
+	const std::string site_attached = context().node().get_parameter(site_param).as_string();
 	const std::string topic_name =
-	    GetStringParam(env_ptr_, SensorParamName(get_name(), sensor_name, "name"), sensor_name);
+	    GetStringParam(&context().node(), SensorParamName(get_name(), sensor_name, "name"), sensor_name);
 #endif
 
 	int site_id = mj_name2id(const_cast<mjModel *>(model), mjOBJ_SITE, site_attached.c_str());
@@ -357,19 +358,20 @@ bool LaserPlugin::InitSensor(const mjModel *model, const std::string &sensor_nam
 	LaserConfig laser_config(config, body_frame, topic_name, site_id);
 #else
 	const std::string frame_id =
-	    GetStringParam(env_ptr_, SensorParamName(get_name(), sensor_name, "frame_id"), body_frame);
+	    GetStringParam(&context().node(), SensorParamName(get_name(), sensor_name, "frame_id"), body_frame);
 	LaserConfig laser_config(
 	    frame_id, topic_name, site_id,
-	    GetBoolParam(env_ptr_, SensorParamName(get_name(), sensor_name, "visualize"), DEFAULT_VISUALIZE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "update_rate"), DEFAULT_UPDATE_RATE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "min_range"), DEFAULT_MIN_RANGE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "max_range"), DEFAULT_MAX_RANGE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "range_resolution"), DEFAULT_RANGE_RESOLUTION),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "angular_resolution"),
+	    GetBoolParam(&context().node(), SensorParamName(get_name(), sensor_name, "visualize"), DEFAULT_VISUALIZE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "update_rate"), DEFAULT_UPDATE_RATE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "min_range"), DEFAULT_MIN_RANGE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "max_range"), DEFAULT_MAX_RANGE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "range_resolution"),
+	                   DEFAULT_RANGE_RESOLUTION),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "angular_resolution"),
 	                   DEFAULT_ANGULAR_RESOLUTION),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "min_angle"), DEFAULT_MIN_ANGLE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "max_angle"), DEFAULT_MAX_ANGLE),
-	    GetDoubleParam(env_ptr_, SensorParamName(get_name(), sensor_name, "sensor_std"), DEFAULT_SENSOR_STD));
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "min_angle"), DEFAULT_MIN_ANGLE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "max_angle"), DEFAULT_MAX_ANGLE),
+	    GetDoubleParam(&context().node(), SensorParamName(get_name(), sensor_name, "sensor_std"), DEFAULT_SENSOR_STD));
 #endif
 
 	laser_config.RegisterPub(CreatePublisher<LaserScan>(lasers_nh_, topic_name));
@@ -420,7 +422,7 @@ namespace {
  * (sim reset) must clear it, otherwise scans would be skipped until sim time catches up with the old last publish.
  * Scans are built and published regardless of subscribers: visualization geoms come out of the same build.
  */
-class LaserStream : public mujoco_ros::sensors::ISensorStream
+class LaserStream : public mujoco_nexus::ros::sensors::ISensorStream
 {
 public:
 	LaserStream(const LaserConfig &config, mjvGeom *geoms, std::mt19937 &generator,
@@ -514,9 +516,9 @@ private:
 	bool has_render_data_ = false;
 };
 
-std::unique_ptr<mujoco_ros::sensors::ISensorStream> MakeLaserStream(const LaserConfig &config, mjvGeom *geoms,
-                                                                    std::mt19937 &generator,
-                                                                    std::normal_distribution<double> &noise_dist)
+std::unique_ptr<mujoco_nexus::ros::sensors::ISensorStream> MakeLaserStream(const LaserConfig &config, mjvGeom *geoms,
+                                                                           std::mt19937 &generator,
+                                                                           std::normal_distribution<double> &noise_dist)
 {
 	return std::make_unique<LaserStream>(config, geoms, generator, noise_dist);
 }
@@ -562,7 +564,7 @@ bool LaserPlugin::HasRenderData() const
 	                   [](const auto &stream) { return static_cast<LaserStream &>(*stream).HasRenderData(); });
 }
 
-mujoco_ros::SensorStreamBase *LaserPlugin::Find(const std::string &name) const
+mujoco_nexus::ros::SensorStreamBase *LaserPlugin::Find(const std::string &name) const
 {
 	for (const auto &stream : streams_) {
 		if (stream->name() == name && stream->is_public()) {
@@ -586,12 +588,12 @@ std::vector<std::string> LaserPlugin::PublicNames() const
 LaserPlugin::~LaserPlugin()
 {
 	if (hub_registered_) {
-		env_ptr_->sensors().UnregisterProvider(*this);
+		context().sensors().UnregisterProvider(*this);
 	}
 	streams_.clear();
 	delete[] laser_geoms_;
 }
 
-} // namespace mujoco_ros::sensors::laser
+} // namespace mujoco_nexus::ros::sensors::laser
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::sensors::laser::LaserPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::sensors::laser::LaserPlugin, mujoco_nexus::ros::MujocoPlugin)

@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- Starts the Studio-hosted mujoco_server with a configured MujocoPlugins entry and checks it runs Control. -->
+<launch>
+  <arg name="studio_home" />
+
+  <!-- Studio persists its settings in $HOME/.mujoco.ini. -->
+  <env name="HOME" value="$(arg studio_home)" />
+
+  <include file="$(find mujoco_ros)/launch/launch_server.launch">
+    <arg name="modelfile"            value="$(find mujoco_ros)/assets/pendulum_world.xml" />
+    <arg name="unpause"              value="true" />
+    <arg name="headless"             value="true" />
+    <arg name="use_sim_time"         value="false" />
+    <arg name="mujoco_plugin_config" value="$(dirname)/mujoco_server_plugins.ros1.yaml" />
+  </include>
+
+  <test test-name="mujoco_server_plugins" pkg="mujoco_ros" type="mujoco_server_studio_test.py"
+        args="--check plugins" time-limit="60.0" />
+</launch>

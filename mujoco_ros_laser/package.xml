@@ -28,7 +28,6 @@
   <test_depend condition="$ROS_VERSION == 1">rostest</test_depend>
   <test_depend condition="$ROS_VERSION == 2">ament_cmake_gtest</test_depend>
   <test_depend condition="$ROS_VERSION == 2">ament_index_cpp</test_depend>
-  <test_depend condition="$ROS_VERSION == 2">launch_testing_ament_cmake</test_depend>
 
   <export>
     <mujoco_ros plugin="${prefix}/mujoco_laser_plugin.xml" />

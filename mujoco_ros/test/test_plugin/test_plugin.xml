@@ -1,8 +1,8 @@
 <library path="lib/libmujoco_testplugin">
   <class
-    name="mujoco_ros/TestPlugin"
-    type="mujoco_ros::TestPlugin"
-    base_class_type="mujoco_ros::MujocoPlugin">
+    name="mujoco_nexus_ros/TestPlugin"
+    type="mujoco_nexus::ros::TestPlugin"
+    base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>
       Mujoco dummy plugin for unit tests.
     </description>

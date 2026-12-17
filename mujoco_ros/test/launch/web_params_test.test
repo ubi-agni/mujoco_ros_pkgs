@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<launch>
+
+  <test test-name="web_params_test"
+        pkg="mujoco_ros" type="web_params_test"
+        time-limit="60.0"/>
+</launch>

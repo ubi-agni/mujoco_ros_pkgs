@@ -40,9 +40,12 @@ add_service_files(
     SetGravity.srv
     GetGravity.srv
     Reload.srv
+    ReloadWorld.srv
     SetMocapState.srv
     GetSimInfo.srv
     GetPluginStats.srv
+    AttachModel.srv
+    DetachBody.srv
 )
 
 add_action_files(

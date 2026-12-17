@@ -12,7 +12,7 @@ ROS 1 Configuration
 .. code-block:: yaml
 
    MujocoPlugins:
-     - type: mujoco_ros_laser/LaserPlugin
+     - type: mujoco_nexus_ros_laser/LaserPlugin
        sensors:
          - site_attached: laser_site
            name: scan
@@ -35,7 +35,7 @@ ROS 2 Configuration
      names:
        - mujoco_ros_laser
      mujoco_ros_laser:
-       type: mujoco_ros_laser/LaserPlugin
+       type: mujoco_nexus_ros_laser/LaserPlugin
        sensors:
          - scan
        scan:

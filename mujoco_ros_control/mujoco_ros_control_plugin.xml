@@ -1,8 +1,8 @@
 <library path="lib/libmujoco_ros_control">
   <class
-    name="mujoco_ros_control/MujocoRosControlPlugin"
-    type="mujoco_ros::control::MujocoRosControlPlugin"
-    base_class_type="mujoco_ros::MujocoPlugin">
+    name="mujoco_nexus_ros_control/MujocoRosControlPlugin"
+    type="mujoco_nexus::ros::control::MujocoRosControlPlugin"
+    base_class_type="mujoco_nexus::ros::MujocoPlugin">
     <description>
       Mujoco plugin that is able to load simulated robort hardware interfaces, enabling to use ros control with mujoco.
     </description>

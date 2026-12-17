@@ -1,9 +1,0 @@
-#ifndef RENDER_BACKEND
-#define GLFW_BACKEND 3
-#define EGL_BACKEND 2
-#define OSMESA_BACKEND 1
-#define NO_BACKEND 0
-
-#define RENDER_BACKEND ${_render_backend_header_value}_BACKEND
-#define OFFSCREEN_RENDER_BACKEND ${_offscreen_render_backend_header_value}_BACKEND
-#endif

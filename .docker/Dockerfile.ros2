@@ -9,7 +9,7 @@ ENV IN_DOCKER=1
 
 ###################################################################################
 FROM base AS prepare
-ARG MUJOCO_VERSIONS=3.17.0  # ARG must be declared in stage were it is used!
+ARG MUJOCO_VERSIONS=4.1.0  # ARG must be declared in stage were it is used!
 
 # Setup temporary ROS workspace
 WORKDIR /root/ws_mujoco
@@ -26,6 +26,35 @@ RUN apt-get -q update && \
 # Install MuJoCo versions
 RUN src/mujoco_ros_pkgs/.docker/mujoco_installer.sh
 
+# Build the MuJoCo Studio library from the mujoco_studio package in the build context, using the
+# same ConfigureStudio module the packages use, so the installed library carries the stamp that
+# configure checks. The FetchContent source trees (Filament, SDL, Abseil, ...) are kept outside
+# the build tree and pointed to by MJR_STUDIO_DEPS_DIR in the final image: a change to
+# mujoco_studio/library/ makes CI rebuild the library there without network access. The git
+# metadata is dropped (Filament's alone is hundreds of MB; offline configure does not use it), and
+# the trees stay writable because the build copies its custom CMakeLists into them.
+RUN apt-get -q update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -q install --no-install-recommends -y \
+        build-essential cmake ninja-build python3 \
+        libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+        libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev && \
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir /tmp/studio_seed && \
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.16)' \
+        'project(studio_seed LANGUAGES NONE)' \
+        'list(APPEND CMAKE_MODULE_PATH /root/ws_mujoco/src/mujoco_ros_pkgs/mujoco_studio/cmake)' \
+        'include(ConfigureStudio)' \
+        > /tmp/studio_seed/CMakeLists.txt && \
+    cmake -S /tmp/studio_seed -B /tmp/studio_seed/build \
+        -DMUJOCO_DIR=/root/mujoco/${MUJOCO_VERSIONS} \
+        -DMJR_STAGE_STUDIO_LIBRARY=OFF \
+        -DMJR_STUDIO_BUILD_DIR=/tmp/studio_build && \
+    mkdir /opt/mujoco_studio_deps && \
+    mv /tmp/studio_build/_deps/*-src /opt/mujoco_studio_deps/ && \
+    rm -rf /opt/mujoco_studio_deps/*/.git /tmp/studio_build /tmp/studio_seed && \
+    chmod -R a+rwX /opt/mujoco_studio_deps
+
 ## Previously needed for timing issues with time resets. TODO: check if something similar is necessary in ROS 2
 # Download upstream repo dependencies
 # RUN vcs import --shallow --input src/mujoco_ros_pkgs/.github/workflows/upstream.ros2.rosinstall src
@@ -39,14 +68,22 @@ RUN chmod 755 /tmp/deps.sh
 ###################################################################################
 FROM base AS final
 
+# Source trees for an offline Studio rebuild (see the prepare stage).
+ENV MJR_STUDIO_DEPS_DIR=/opt/mujoco_studio_deps
+
 COPY --from=prepare /root/mujoco /root/mujoco
+COPY --from=prepare /opt/mujoco_studio_deps /opt/mujoco_studio_deps
 COPY --from=prepare /tmp/deps.sh /tmp/deps.sh
 
 RUN apt-get -q update && \
     apt-get -q -y dist-upgrade && \
     # Install common dependencies
     DEBIAN_FRONTEND=noninteractive apt-get -q install --no-install-recommends -y \
-        libgles2-mesa-dev libosmesa6-dev libglfw3-dev \
+        libgles2-mesa-dev libglfw3-dev \
+        # Studio rebuild toolchain and headers, needed when a change touches mujoco_studio/library/
+        build-essential cmake ninja-build python3 \
+        libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+        libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libvulkan-dev libvulkan1 mesa-vulkan-drivers \
         curl git sudo python3-vcstool \
         python3-colcon-common-extensions \
         clang clang-format clang-tidy clang-tools \

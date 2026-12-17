@@ -64,14 +64,54 @@ The interactive viewer calls ``ApplyInteractiveViewerGeomDefaults`` after
 description collision hulls while keeping visual meshes visible. Users can
 re-enable group 2 in the viewer UI.
 
+Text inject before convert
+--------------------------
+
+A linked downstream shared library may register URDF and/or SRDF text-rewrite
+handlers at process load (``mujoco_nexus::RegisterUrdfInjectHandler`` /
+``RegisterSrdfInjectHandler`` in
+``mujoco_nexus/include/mujoco_nexus/description_text_inject.hpp``). On the Studio
+host those chains run on the resolved description text **before** convert.
+Handlers run in registration order. An empty registry leaves the text unchanged.
+A throwing handler aborts the load. Topic vs file resolution for each of URDF and
+SRDF is independent; see the Description Bundle section in
+:doc:`../../ros_api/mujoco_server_options/mujoco_server_options`.
+
+Resolved description for plugins
+--------------------------------
+
+A plugin reads the description its model was converted from through
+``ServerContext::description()``. It returns a
+``std::shared_ptr<const mujoco_nexus::DescriptionSnapshot>`` holding the URDF text,
+the optional SRDF text (both **after** the inject handlers above), and the
+``attach_prefix`` the conversion applied. It is null when the model is not from a
+description bundle (plain MJCF) at session start.
+
+The snapshot is available from the plugin's ``Load`` on, needs no lock, and can be
+read from any thread. It is taken from the texts handed to the converter, so a
+robot-cache hit exposes the same texts as a miss. Core does not parse the texts;
+a plugin reads its own tags (for example its ``extended_params`` children) from
+them. The snapshot is not refreshed by **Reload world** or a SpecEditor
+recompile: both keep the robot the session already converted.
+
+The snapshot belongs to the description the session started with. It is not cleared
+when a viewer later loads a different model by hand (for example an MJCF file), so
+``description()`` can keep describing the startup robot while the live model is
+another one. A plugin that depends on it must also check the model, for example its
+joint names, before trusting the snapshot.
+
+Extended Params handlers run only while the robot is converted, so a robot-cache
+hit skips them (the Studio host passes no ``ConverterExtensionContext``). A plugin
+must not rely on them having run; read ``ServerContext::description()`` instead.
+
 Extended Params
 ---------------
 
 Extended Params is a generic, public SRDF extension carrying per-joint
 physical characterization. See ``docs/GLOSSARY.md``'s "Extended Params"
 glossary entry for the one-paragraph definition; this page describes the
-canonical ``mujoco_ros::ParseSrdfExtensions`` path
-(``mujoco_ros/include/mujoco_ros/extended_params.hpp``,
+canonical ``mujoco_nexus::ParseSrdfExtensions`` path
+(``mujoco_nexus/include/mujoco_nexus/extended_params.hpp``,
 ``mujoco_ros/src/extended_params.cpp``).
 
 Document shape
@@ -103,7 +143,7 @@ Core parses only two built-in child elements:
 
 All other child elements are custom tags. Core preserves their XML and sends
 each tag to a handler registered with
-``mujoco_ros::RegisterExtendedParamsHandler``. A handler receives the joint
+``mujoco_nexus::RegisterExtendedParamsHandler``. A handler receives the joint
 name, tag name, XML element, and a pass-through
 ``ConverterExtensionContext``. Core does not validate custom-tag attributes or
 interpret their values. If no handler is registered, core warns and skips the
@@ -114,7 +154,7 @@ Fields
 ------
 
 Built-in ``mujoco_actuator`` values are stored in
-``mujoco_ros::ExtendedParamsByJoint``. Custom-tag fields are not part of the
+``mujoco_nexus::ExtendedParamsByJoint``. Custom-tag fields are not part of the
 core schema. The package that registers the handler defines, validates, and
 consumes them.
 
@@ -131,9 +171,9 @@ URDF joint friction
 
 A ``<joint>`` element may carry the ROS ``<friction>`` extension (``ds``,
 ``vd``, ``k1``, ``k2``, ``k3``). MuJoCo's URDF importer ignores that tag, so
-the converter parses it itself (``mujoco_ros::ParseUrdfJointFriction``) and
+the converter parses it itself (``mujoco_nexus::ParseUrdfJointFriction``) and
 applies it to the joint's **child link** geoms
-(``mujoco_ros::ApplyUrdfJointFriction``):
+(``mujoco_nexus::ApplyUrdfJointFriction``):
 
 * ``ds`` (dry friction coefficient) scales MuJoCo's conventional
   slide/spin/roll ratio: ``fric = [ds, ds*0.005, ds*0.0001]``.
@@ -198,3 +238,59 @@ on the follower. It throws if that native equality is missing or ambiguous.
 ``description.attach_prefix``) defaults to an empty string, not a hardcoded value -- a
 single-robot bundle produces unprefixed names by default. Multi-robot callers needing distinct
 namespacing pass an explicit prefix (e.g. ``"r0_"``/``"r1_"``).
+
+**World frame:** the compose attach target (``ComposeOptions::world_frame``,
+``description.world_frame``) defaults to ``spawn_frame``. When that frame or body is
+missing, compose falls back to ``worldbody``. An empty ``world_frame`` attaches directly
+to ``worldbody``. Launch args ``attach_prefix`` / ``world_frame`` forward only when
+non-empty, so an empty launch arg keeps these defaults.
+
+Model cache and Reload world
+----------------------------
+
+The converted robot is cached on disk by its own inputs only: the URDF, SRDF,
+mesh files, and conversion options. The world MJCF named by ``modelfile`` is
+not part of that key. A world edit therefore never forces the robot to be
+converted again.
+
+Startup and **Reload world** share one compose path. At startup, a cache miss
+converts the robot and writes it to the cache; a hit loads the cached robot.
+**Reload world** never converts: it needs the cached robot entry (under the
+temp directory) to still exist and fails loud when it does not. Either way the
+world is parsed fresh, the robot is attached into it, and the result is
+compiled. Failure at any step keeps the prior model running.
+
+Launches without a caller-supplied world still use a compiled default-world
+model cached next to the robot entry, so an unchanged load skips compiling.
+Reload world is only available for a session started from a description bundle
+(``urdf_source`` set).
+
+.. code-block:: text
+
+   flowchart TD
+     subgraph startup [Initial load]
+       U[URDF/SRDF resolve + inject] --> C{Robot cache hit?}
+       C -->|yes| R[Load robot mjSpec from cache]
+       C -->|no| V[ConvertDescription]
+       V --> W[Write robot-only cache]
+       W --> R
+       R --> P[Parse world modelfile]
+       P --> A[ComposeIntoWorld]
+       A --> M[Compile + load Studio]
+     end
+
+     subgraph reload [Reload world Active-only]
+       RW[UI / ControlRequestReloadWorld] --> P2[Re-parse world]
+       P2 --> A2[ComposeIntoWorld with cached robot]
+       A2 --> S[Compile + SpecEditor-style migrate]
+       S -->|ok| Swap[Install new model]
+       S -->|fail| Keep[Keep prior model + error]
+     end
+
+The diagram is the Mermaid flowchart source. Sphinx here has no Mermaid
+extension, so it is shown as a literal block.
+
+Reload world re-reads only the world file. It does not re-resolve the URDF or
+SRDF topics and does not re-run inject handlers. It reuses the robot that the
+session already converted at startup, so a topic-sourced robot description is
+not fetched again.

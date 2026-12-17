@@ -36,8 +36,9 @@
 
 #pragma once
 
-#include <mujoco_ros/common_types.hpp>
-using namespace mujoco_ros;
+#include <mujoco_nexus/ros/common_types.hpp>
+using namespace mujoco_nexus;
+using namespace mujoco_nexus::ros;
 
 inline void compare_array(const char *label, const double *actual, const std::string &joint_name,
                           const std::vector<double> &values, const std::vector<double> &tolerances = {})

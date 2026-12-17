@@ -4,51 +4,6 @@ find_package(mujoco_ros_testing_utils REQUIRED)
 if(ROS_VERSION EQUAL 1)
   find_package(rostest REQUIRED)
 
-  add_rostest_gtest(mujoco_sensors_test
-    launch/mujoco_sensors.test
-    mujoco_sensors_test.cpp
-  )
-
-  add_dependencies(mujoco_sensors_test
-    ${${PROJECT_NAME}_EXPORTED_TARGETS}
-    ${catkin_EXPORTED_TARGETS}
-  )
-
-  target_link_libraries(mujoco_sensors_test
-    ${PROJECT_NAME}
-    ${catkin_LIBRARIES}
-    Eigen3::Eigen
-  )
-
-  add_rostest_gtest(mujoco_compound_sensors_test
-    launch/mujoco_compound_sensors.test
-    mujoco_compound_sensors_test.cpp
-  )
-
-  add_dependencies(mujoco_compound_sensors_test
-    ${${PROJECT_NAME}_EXPORTED_TARGETS}
-    ${catkin_EXPORTED_TARGETS}
-  )
-
-  target_link_libraries(mujoco_compound_sensors_test
-    ${PROJECT_NAME}
-    ${catkin_LIBRARIES}
-  )
-
-  # compound_sensors can only be injected on ROS 1 through launch rosparam: one happy path, one Load failure.
-  add_rostest(launch/mujoco_compound_sensors_rosparam.test
-    DEPENDENCIES mujoco_compound_sensors_test
-  )
-  add_rostest(launch/mujoco_compound_sensors_rosparam_invalid.test
-    DEPENDENCIES mujoco_compound_sensors_test
-  )
-
-  target_include_directories(mujoco_compound_sensors_test SYSTEM
-    PRIVATE
-      ${catkin_INCLUDE_DIRS}
-      ${mujoco_ros_testing_utils_INCLUDE_DIRS}
-  )
-
   # Master-free unit: compile stream + hub sources only. Linking ${PROJECT_NAME}
   # pulls libmujoco_ros / plugin NodeHandle paths that advertise against a ROS
   # master and hang with Connection refused when none is running.
@@ -80,19 +35,25 @@ if(ROS_VERSION EQUAL 1)
     ${MJR_ROS1_ROSLIB_LIBRARY}
     ${MJR_ROS1_ROSCONSOLE_LIBRARY}
   )
-
-  target_include_directories(mujoco_sensors_test SYSTEM
-    PRIVATE
-      ${catkin_INCLUDE_DIRS}
-      ${mujoco_ros_testing_utils_INCLUDE_DIRS}
-  )
 elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest_executable(mujoco_sensors_test
-    mujoco_sensors_test.cpp
+  # The sensors e2e runs the ROS Simulation Server in-process (StudioRosHarness); Studio is ROS 2 only.
+  if(NOT TARGET mujoco_ros::mujoco_ros_studio_test_support)
+    message(FATAL_ERROR
+      "mujoco_ros::mujoco_ros_studio_test_support is missing: build mujoco_ros with tests to install the Studio harness")
+  endif()
+
+  set(MJR_SENSORS_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+  file(MAKE_DIRECTORY "${MJR_SENSORS_STUDIO_TEST_HOME}")
+
+  ament_add_gtest(mujoco_sensors_test mujoco_sensors_test.cpp TIMEOUT 180)
+
+  target_compile_definitions(mujoco_sensors_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_SENSORS_STUDIO_TEST_HOME}"
   )
 
   target_link_libraries(mujoco_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_studio_test_support
     Eigen3::Eigen
   )
 
@@ -106,12 +67,15 @@ elseif(ROS_VERSION EQUAL 2)
     tf2_geometry_msgs
   )
 
-  ament_add_gtest_executable(mujoco_compound_sensors_test
-    mujoco_compound_sensors_test.cpp
+  ament_add_gtest(mujoco_compound_sensors_test mujoco_compound_sensors_test.cpp TIMEOUT 180)
+
+  target_compile_definitions(mujoco_compound_sensors_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_SENSORS_STUDIO_TEST_HOME}"
   )
 
   target_link_libraries(mujoco_compound_sensors_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_studio_test_support
   )
 
   ament_target_dependencies(mujoco_compound_sensors_test
@@ -122,11 +86,6 @@ elseif(ROS_VERSION EQUAL 2)
     nav_msgs
     rclcpp
     sensor_msgs
-  )
-
-  add_launch_test(launch/mujoco_compound_sensors.test.py
-    TARGET mujoco_compound_sensors_test_launch
-    ARGS "test_binary:=$<TARGET_FILE:mujoco_compound_sensors_test>"
   )
 
   ament_add_gtest(sensor_stream_test
@@ -142,18 +101,18 @@ elseif(ROS_VERSION EQUAL 2)
     mujoco_ros_msgs
   )
 
-  add_launch_test(launch/mujoco_sensors.test.py
-    TARGET mujoco_sensors_test_launch
-    ARGS "test_binary:=$<TARGET_FILE:mujoco_sensors_test>"
-  )
-
   if(BUILD_PYTHON_BINDINGS)
+    # MujocoEnv hosts Studio, which persists its settings in $HOME/.mujoco.ini.
+    set(SENSORS_STUDIO_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+    file(MAKE_DIRECTORY "${SENSORS_STUDIO_HOME}")
     add_launch_test(launch/sensor_stream_python.test.py
       TARGET sensor_stream_python_test
       ARGS
         "test_script:=${CMAKE_CURRENT_SOURCE_DIR}/test_sensor_stream_python.py"
         "python_module_path:=$<TARGET_FILE_DIR:pymujoco_ros_sensors>"
         "python_package_path:=${PROJECT_SOURCE_DIR}/python/src"
+        "studio_home:=${SENSORS_STUDIO_HOME}"
+      TIMEOUT 180
     )
   endif()
 endif()
