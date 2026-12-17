@@ -302,8 +302,8 @@ jobs:
         with:
           docker: ${{ '$DOCKER_IMAGE' }}
           workdir: ${{ env.BASEDIR }}/target_ws
-          # lcov 2.x + GCC coverage: mismatch/negative/empty and missing ROS/system headers are not product failure.
-          lcov_args: --ignore-errors mismatch,gcov,negative,source,empty
+          # lcov 2.x + GCC coverage: mismatch/negative/empty/unused excludes and missing headers are not product failure.
+          lcov_args: --ignore-errors mismatch,gcov,negative,source,empty,unused
           ignore: '"*/target_ws/build/*" "*/target_ws/install/*" "*/test/*" "/usr/include/*" "/opt/ros/*"'
           output: ${{ env.BASEDIR }}/target_ws/coverage-${{ matrix.distro }}-gui-${{ matrix.gui }}-${{ matrix.offscreen }}.info
       - name: Upload codecov report

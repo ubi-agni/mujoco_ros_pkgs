@@ -538,14 +538,14 @@ TEST_F(StudioCameraTest, VisibleStudioWithOffscreenPublishesImages)
 #if RENDER_BACKEND != GLFW_BACKEND
 	GTEST_SKIP() << "visible Studio needs WITH_GUI=ON";
 #else
+	// Opt-in: Filament OpenGL needs a real GLX FBConfig. industrial_ci's Docker does not forward CI=, and Xvfb
+	// still yields GLXBadFBConfig which kills the process via the default X error handler.
+	if (std::getenv("MJR_RUN_VISIBLE_STUDIO") == nullptr) {
+		GTEST_SKIP() << "set MJR_RUN_VISIBLE_STUDIO=1 on a real GLX display to run this case";
+	}
 	const char *display = std::getenv("DISPLAY");
 	if (display == nullptr || *display == '\0') {
-		GTEST_SKIP() << "a visible Studio needs an X display (run under Xvfb)";
-	}
-	// Filament's OpenGL UI path needs a GLX FBConfig Xvfb still does not provide (GLXBadFBConfig kills the
-	// process via the default X error handler). Keep the case for real displays; skip under CI.
-	if (std::getenv("CI") != nullptr) {
-		GTEST_SKIP() << "Filament OpenGL visible UI is not reliable under CI Xvfb (GLXBadFBConfig)";
+		GTEST_SKIP() << "a visible Studio needs an X display";
 	}
 	StartServer({ StreamParam(mujoco_nexus::ros::rendering::StreamType::RGB) }, CameraWorld(),
 	            /*render_offscreen=*/true, /*headless=*/false);
