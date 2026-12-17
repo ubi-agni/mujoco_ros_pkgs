@@ -1,20 +1,25 @@
 #include <gtest/gtest.h>
 
+#include <mujoco/mujoco.h>
 #include <mujoco_nexus/middleware/i_config_source.hpp>
 #include <mujoco_nexus/middleware/detail/i_control_backend.hpp>
 #include <mujoco_nexus/middleware/i_time_publisher.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/model_edit_batch.hpp>
 #include <mujoco_nexus/plugin_host.hpp>
 
 #include "middleware_fakes.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace mujoco_nexus::middleware {
@@ -516,8 +521,172 @@ TEST(MiddlewareCore, PluginApiWithoutFactoryFailsLoud)
 {
 	FakeControlBackend backend;
 	MiddlewareCore core(backend);
-	EXPECT_THROW(core.RebindPlugins(nullptr, nullptr, ModelGeneration(1)), std::logic_error);
-	EXPECT_THROW(core.WithPluginAccess([](const ScopedPluginAccess &) {}), std::runtime_error);
+	try {
+		core.RebindPlugins(nullptr, nullptr, ModelGeneration(1));
+		FAIL() << "expected logic_error";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("no plugin factory attached"), std::string::npos) << e.what();
+	}
+	try {
+		core.WithPluginAccess([](const ScopedPluginAccess &) {});
+		FAIL() << "expected runtime_error";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("Plugin Host is not initialized"), std::string::npos) << e.what();
+	}
+}
+
+struct OwnedModel
+{
+	mjModel *model = nullptr;
+	mjData *data   = nullptr;
+	~OwnedModel()
+	{
+		if (data != nullptr) {
+			mj_deleteData(data);
+		}
+		if (model != nullptr) {
+			mj_deleteModel(model);
+		}
+	}
+};
+
+OwnedModel CompileXml(const char *xml)
+{
+	char error[256] = {};
+	mjSpec *spec    = mj_parseXMLString(xml, nullptr, error, sizeof(error));
+	if (spec == nullptr) {
+		throw std::runtime_error(error);
+	}
+	OwnedModel owned;
+	owned.model = mj_compile(spec, nullptr);
+	mj_deleteSpec(spec);
+	if (owned.model == nullptr) {
+		throw std::runtime_error("model compile failed");
+	}
+	owned.data = mj_makeData(owned.model);
+	if (owned.data == nullptr) {
+		throw std::runtime_error("mj_makeData failed");
+	}
+	mj_forward(owned.model, owned.data);
+	return owned;
+}
+
+constexpr char kFreeBodyXml[] =
+    R"(<mujoco><worldbody><body name="box"><freejoint/><geom name="box_geom" size="0.1" mass="1"/></body></worldbody></mujoco>)";
+constexpr char kHingeXml[] =
+    R"(<mujoco><worldbody><body name="b"><joint name="hinge" type="hinge"/><geom size="0.1" mass="1"/></body></worldbody></mujoco>)";
+
+TEST(MiddlewareCore, SetBodyStateFailsLoudForEmptyNameAndUnknownAndEmptyEdit)
+{
+	auto owned = CompileXml(kFreeBodyXml);
+	FakeControlBackend backend;
+	backend.model = owned.model;
+	backend.data  = owned.data;
+	MiddlewareCore core(backend);
+
+	BodyStateEdit empty_name;
+	empty_name.body = "";
+	empty_name.mass = 1.0;
+	try {
+		core.SetBodyState(empty_name, backend.admin_hash);
+		FAIL() << "expected invalid_argument for empty body name";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("body name is empty"), std::string::npos) << e.what();
+	}
+
+	BodyStateEdit ghost;
+	ghost.body = "ghost";
+	ghost.mass = 1.0;
+	try {
+		core.SetBodyState(ghost, backend.admin_hash);
+		FAIL() << "expected invalid_argument for unknown body";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("neither a body nor a geom"), std::string::npos) << e.what();
+	}
+
+	BodyStateEdit no_fields;
+	no_fields.body = "box";
+	try {
+		core.SetBodyState(no_fields, backend.admin_hash);
+		FAIL() << "expected invalid_argument for empty edit";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("sets no field"), std::string::npos) << e.what();
+	}
+}
+
+TEST(MiddlewareCore, SetGeomPropertiesUnknownGeomFailsLoud)
+{
+	auto owned = CompileXml(kFreeBodyXml);
+	FakeControlBackend backend;
+	backend.model = owned.model;
+	backend.data  = owned.data;
+	MiddlewareCore core(backend);
+
+	GeomPropertiesEdit edit;
+	edit.geom      = "missing_geom";
+	edit.body_mass = 2.0;
+	try {
+		core.SetGeomProperties(edit, backend.admin_hash);
+		FAIL() << "expected invalid_argument for unknown geom";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("unknown geom"), std::string::npos) << e.what();
+	}
+}
+
+TEST(MiddlewareCore, LoadInitialJointStatesFailsLoud)
+{
+	auto owned = CompileXml(kHingeXml);
+	FakeControlBackend backend;
+	backend.model = owned.model;
+	backend.data  = owned.data;
+	MiddlewareCore core(backend);
+
+	InitialJointStates unknown;
+	unknown.positions["nope"] = { 0.1 };
+	try {
+		core.LoadInitialJointStates(unknown);
+		FAIL() << "expected invalid_argument for unknown joint";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("unknown joint"), std::string::npos) << e.what();
+	}
+
+	InitialJointStates arity;
+	arity.positions["hinge"] = { 0.1, 0.2 };
+	try {
+		core.LoadInitialJointStates(arity);
+		FAIL() << "expected invalid_argument for wrong arity";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("needs exactly 1 values"), std::string::npos) << e.what();
+	}
+
+	InitialJointStates nonfinite;
+	nonfinite.positions["hinge"] = { std::numeric_limits<double>::quiet_NaN() };
+	try {
+		core.LoadInitialJointStates(nonfinite);
+		FAIL() << "expected invalid_argument for non-finite value";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("non-finite value"), std::string::npos) << e.what();
+	}
+}
+
+TEST(MiddlewareCore, SetBodyStateFromPhysicsCallbackFailsLoud)
+{
+	auto owned = CompileXml(kFreeBodyXml);
+	FakeControlBackend backend;
+	backend.model             = owned.model;
+	backend.data              = owned.data;
+	backend.on_physics_thread = true;
+	MiddlewareCore core(backend);
+
+	BodyStateEdit edit;
+	edit.body = "box";
+	edit.mass = 1.5;
+	try {
+		core.SetBodyState(edit, backend.admin_hash);
+		FAIL() << "expected logic_error on physics thread";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("cannot run inside a physics callback"), std::string::npos) << e.what();
+	}
 }
 
 TEST(MiddlewareCore, PendingRuntimeOptionsReapplyOnceToReboundModel)

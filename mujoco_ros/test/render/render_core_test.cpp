@@ -2232,4 +2232,87 @@ TEST(RenderCore, InvalidCameraReconfigureDoesNotMutateGeneration)
 	core.Shutdown();
 }
 
+TEST(RenderBackend, DisabledBackendReportsUnavailable)
+{
+	auto backend     = CreateDisabledRenderBackend();
+	const auto model = ColoredGeometryModel();
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(16, 16);
+	const auto initialized     = backend->Initialize(*model, configuration);
+	EXPECT_EQ(initialized.code, RenderStatusCode::kBackendUnavailable);
+	EXPECT_NE(initialized.message.find("render backend is disabled"), std::string::npos) << initialized.message;
+
+	FrameBoundary boundary(1);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(16, 16)).ok());
+	CameraDescriptor camera{ CameraId(1), "camera", 16, 16, PlaneMask::kRgb };
+	RenderSnapshot snapshot;
+	const auto resized = backend->Resize(configuration);
+	EXPECT_EQ(resized.code, RenderStatusCode::kBackendUnavailable);
+	const auto rendered = backend->Render(snapshot, camera, PlaneMask::kRgb, boundary);
+	EXPECT_EQ(rendered.code, RenderStatusCode::kBackendUnavailable);
+	EXPECT_NE(rendered.message.find("render backend is disabled"), std::string::npos) << rendered.message;
+}
+
+TEST(RenderBackend, FailLoudLifecycleAndSnapshotGuards)
+{
+#if OFFSCREEN_RENDER_BACKEND == NO_BACKEND
+	GTEST_SKIP() << "offscreen rendering is disabled in this build";
+#else
+	const auto model = ColoredGeometryModel();
+	RenderConfiguration configuration;
+	configuration.generation   = FrameGeneration(1);
+	configuration.frame_layout = FrameLayout(16, 16);
+	auto backend               = CreateRenderBackend();
+
+	FrameBoundary boundary(1);
+	ASSERT_TRUE(boundary.Reconfigure(FrameGeneration(1), FrameLayout(16, 16)).ok());
+	CameraDescriptor camera{ CameraId(1), "camera", 16, 16, PlaneMask::kRgb };
+	RenderSnapshot incomplete;
+
+	const auto resize_before = backend->Resize(configuration);
+	EXPECT_EQ(resize_before.code, RenderStatusCode::kNotInitialized);
+	EXPECT_NE(resize_before.message.find("backend is not initialized"), std::string::npos) << resize_before.message;
+
+	const auto render_before = backend->Render(incomplete, camera, PlaneMask::kRgb, boundary);
+	EXPECT_EQ(render_before.code, RenderStatusCode::kNotInitialized);
+	EXPECT_NE(render_before.message.find("backend is not initialized"), std::string::npos) << render_before.message;
+
+	const auto initialized = backend->Initialize(*model, configuration);
+	if (!initialized.ok()) {
+		backend->ShutdownOnRenderThread();
+		GTEST_SKIP() << initialized.message;
+	}
+
+	const auto second_init = backend->Initialize(*model, configuration);
+	EXPECT_EQ(second_init.code, RenderStatusCode::kBackendFailure);
+	EXPECT_NE(second_init.message.find("backend initialized twice"), std::string::npos) << second_init.message;
+
+	backend->RequestStop();
+	const auto stopped = backend->Render(incomplete, camera, PlaneMask::kRgb, boundary);
+	EXPECT_EQ(stopped.code, RenderStatusCode::kStopped);
+	EXPECT_NE(stopped.message.find("render backend stop requested"), std::string::npos) << stopped.message;
+
+	backend->PrepareReinitializeOnRenderThread();
+	ASSERT_TRUE(backend->Initialize(*model, configuration).ok());
+	const auto incomplete_status = backend->Render(incomplete, camera, PlaneMask::kRgb, boundary);
+	EXPECT_EQ(incomplete_status.code, RenderStatusCode::kFrameUnavailable);
+	EXPECT_NE(incomplete_status.message.find("render snapshot is incomplete"), std::string::npos)
+	    << incomplete_status.message;
+
+	auto data = std::shared_ptr<mjData>(mj_makeData(const_cast<mjModel *>(model.get())), mj_deleteData);
+	ASSERT_NE(data, nullptr);
+	mj_forward(const_cast<mjModel *>(model.get()), data.get());
+	RenderSnapshot snapshot;
+	snapshot.model = model;
+	snapshot.data  = data;
+	CameraDescriptor bad_camera{ CameraId(0), "missing", 16, 16, PlaneMask::kRgb };
+	const auto bad_id = backend->Render(snapshot, bad_camera, PlaneMask::kRgb, boundary);
+	EXPECT_EQ(bad_id.code, RenderStatusCode::kFrameUnavailable);
+	EXPECT_NE(bad_id.message.find("camera id 0 is not in the model"), std::string::npos) << bad_id.message;
+
+	backend->ShutdownOnRenderThread();
+#endif
+}
+
 } // namespace mujoco_nexus::rendering

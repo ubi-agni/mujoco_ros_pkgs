@@ -56,7 +56,7 @@ public:
 	void ControlSetAdminHash(const std::string &hash) override { admin_hash = hash; }
 	std::string ControlAdminHash() const override { return admin_hash; }
 	bool ControlEvalMode() const override { return eval_mode; }
-	bool ControlOnPhysicsThread() const override { return false; }
+	bool ControlOnPhysicsThread() const override { return on_physics_thread; }
 	bool ControlWaitPhysicsQuiescent() override { return true; }
 	bool ControlAdmitManualSteps(int num_steps, ManualStepToken *token) override
 	{
@@ -153,17 +153,26 @@ public:
 		real_time_factor = factor;
 	}
 	double ControlRealTimeFactor() const override { return real_time_factor; }
-	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &) override
+	void ControlReadModel(const std::function<void(const mjModel &, const mjData &)> &read) override
 	{
-		throw std::logic_error("FakeControlBackend has no live model");
+		if (model == nullptr || data == nullptr) {
+			throw std::logic_error("FakeControlBackend has no live model");
+		}
+		read(*model, *data);
 	}
-	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)>) override
+	void ControlApplyDataEdits(std::function<void(mjModel *, mjData *)> apply) override
 	{
-		throw std::logic_error("FakeControlBackend has no live model");
+		if (model == nullptr || data == nullptr) {
+			throw std::logic_error("FakeControlBackend has no live model");
+		}
+		apply(model, data);
 	}
-	void ControlApplyModelEdits(std::function<void(mjModel *, mjData *)>) override
+	void ControlApplyModelEdits(std::function<void(mjModel *, mjData *)> apply) override
 	{
-		throw std::logic_error("FakeControlBackend has no live model");
+		if (model == nullptr || data == nullptr) {
+			throw std::logic_error("FakeControlBackend has no live model");
+		}
+		apply(model, data);
 	}
 	void ControlEditSpec(const std::function<void(mjSpec &)> &) override
 	{
@@ -176,6 +185,9 @@ public:
 	ModelLifecyclePhase lifecycle = ModelLifecyclePhase::kOperational;
 	bool has_model                = true;
 	bool running                  = true;
+	bool on_physics_thread        = false;
+	mjModel *model                = nullptr;
+	mjData *data                  = nullptr;
 	std::uint64_t admission_epoch = 0;
 	int settings_changed          = 0;
 	std::string admin_hash        = "secret";

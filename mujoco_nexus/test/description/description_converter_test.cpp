@@ -143,6 +143,52 @@ TEST_F(DescriptionConverterTest, AmbiguousMultiRootWithAutoModeFailsConversion)
 	             std::runtime_error);
 }
 
+TEST_F(DescriptionConverterTest, ClassifyTopologyNoRobotRootFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "converter_no_robot_root";
+	fs::create_directories(dir);
+	const auto path = dir / "no_robot.urdf";
+	std::ofstream(path) << R"(<link name="a"/>)";
+	try {
+		LoadWithBaseMode(path.string(), mju::BaseMode::kAuto);
+		FAIL() << "expected runtime_error for missing robot root";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("URDF has no <robot> root while classifying topology"), std::string::npos)
+		    << e.what();
+	}
+}
+
+TEST_F(DescriptionConverterTest, ClassifyTopologyBlankLinkNameFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "converter_blank_link";
+	fs::create_directories(dir);
+	const auto path = dir / "blank_link.urdf";
+	std::ofstream(path) << R"(<robot name="r"><link name="  "/></robot>)";
+	try {
+		LoadWithBaseMode(path.string(), mju::BaseMode::kAuto);
+		FAIL() << "expected runtime_error for blank link name";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("URDF <link> missing a non-blank name attribute"), std::string::npos)
+		    << e.what();
+	}
+}
+
+TEST_F(DescriptionConverterTest, ClassifyTopologyJointMissingParentChildFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "converter_joint_attrs";
+	fs::create_directories(dir);
+	const auto path = dir / "bad_joint.urdf";
+	std::ofstream(path) << R"(<robot name="r"><link name="a"/><joint name="j" type="fixed"/></robot>)";
+	try {
+		LoadWithBaseMode(path.string(), mju::BaseMode::kAuto);
+		FAIL() << "expected runtime_error for joint missing parent/child";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("URDF <joint> missing non-blank parent/child link attributes"),
+		          std::string::npos)
+		    << e.what();
+	}
+}
+
 TEST_F(DescriptionConverterTest, OverloadsRemainDistinctForContextAndBaseMode)
 {
 	using ExtensionContextSaveFn =
@@ -1063,6 +1109,33 @@ TEST(ApplyGlbVisualMaterials, ConflictingMaterialParametersFailLoud)
 	mj_deleteSpec(spec);
 }
 
+TEST(ApplyGlbVisualMaterials, NameAlreadyInUseFailsLoud)
+{
+	char error[256] = {};
+	mjSpec *spec    = mj_parseXMLString(R"(<mujoco><worldbody><geom type="sphere" size="0.1"/></worldbody></mujoco>)",
+	                                    nullptr, error, sizeof(error));
+	ASSERT_NE(spec, nullptr) << error;
+	mjsMaterial *existing = mjs_addMaterial(spec, nullptr);
+	ASSERT_NE(existing, nullptr);
+	ASSERT_EQ(mjs_setName(existing->element, "taken"), 0);
+
+	mju::GlbVisualBinding binding;
+	binding.mesh_basename = "mesh_a.obj";
+	binding.material_name = "taken";
+	binding.has_rgba      = true;
+	binding.rgba          = { { 1.f, 0.f, 0.f, 1.f } };
+	binding.metallic      = 0.5f;
+	binding.roughness     = 0.25f;
+
+	try {
+		mju::ApplyGlbVisualMaterials(spec, { binding });
+		FAIL() << "expected runtime_error for material name already in use";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("cannot name asset 'taken'"), std::string::npos) << e.what();
+	}
+	mj_deleteSpec(spec);
+}
+
 TEST_F(DescriptionConverterTest, CollisionOnlyRobotUsesGroup1)
 {
 	auto result = mju::ConvertDescription(Resource("collision_only_robot/collision_only_robot.urdf"), "");
@@ -1169,6 +1242,52 @@ TEST_F(DescriptionConverterTest, CanAttachRobotToExplicitWorldBody)
 	EXPECT_NE(mj_name2id(model, mjOBJ_BODY, "r0_chassis"), -1);
 
 	mj_deleteModel(model);
+	mj_deleteSpec(world);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, ComposeIntoWorldUnknownWorldFrameFailsLoud)
+{
+	char error[1000] = { 0 };
+	mjSpec *world    = mj_parseXML(Resource("minimal_world.xml").c_str(), nullptr, error, sizeof(error));
+	ASSERT_NE(world, nullptr) << error;
+
+	auto result = mju::ConvertDescription(Resource("simple_visual_robot.urdf"), "");
+	mju::ComposeOptions options;
+	options.prefix      = "r0_";
+	options.world_frame = "no_such_frame";
+	try {
+		mju::ComposeIntoWorld(world, result.spec, options);
+		FAIL() << "expected runtime_error for unknown world frame";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("world attach frame/body 'no_such_frame' does not exist"), std::string::npos)
+		    << e.what();
+	}
+
+	mj_deleteSpec(world);
+	mj_deleteSpec(result.spec);
+}
+
+TEST_F(DescriptionConverterTest, ComposeIntoWorldBaseModeAutoFailsLoud)
+{
+	char error[1000] = { 0 };
+	mjSpec *world    = mj_parseXML(Resource("minimal_world.xml").c_str(), nullptr, error, sizeof(error));
+	ASSERT_NE(world, nullptr) << error;
+
+	auto result = mju::ConvertDescription(Resource("simple_visual_robot.urdf"), "");
+	mju::ComposeOptions options;
+	options.prefix      = "r0_";
+	options.world_frame = "world";
+	options.base_mode   = mju::BaseMode::kAuto;
+	try {
+		mju::ComposeIntoWorld(world, result.spec, options);
+		FAIL() << "expected runtime_error for base_mode auto";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("ComposeOptions::base_mode 'auto' requires URDF topology resolution"),
+		          std::string::npos)
+		    << e.what();
+	}
+
 	mj_deleteSpec(world);
 	mj_deleteSpec(result.spec);
 }

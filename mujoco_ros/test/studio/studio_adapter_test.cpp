@@ -19,15 +19,16 @@
 
 #include <algorithm>
 #include <atomic>
-#include <fstream>
-#include <sstream>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -1929,6 +1930,98 @@ TEST(StudioControlBackend, PhysicsCallbackReentrancyFailsLoud)
 		EXPECT_THROW(backend.ControlApplyModelEdits([](mjModel *, mjData *) {}), std::logic_error);
 	}
 	EXPECT_THROW(backend.ControlEditLive([](mjModel *, mjData *) {}, false), std::logic_error);
+}
+
+TEST(StudioControlBackend, HostlessResetReloadAndEditFailLoud)
+{
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	try {
+		backend.ControlRequestReset();
+		FAIL() << "expected logic_error without host";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("Reset needs a running Studio host"), std::string::npos) << e.what();
+	}
+	try {
+		backend.ControlRequestReload();
+		FAIL() << "expected logic_error without host";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("Reload needs a running Studio host"), std::string::npos) << e.what();
+	}
+	try {
+		backend.ControlEditSpec({});
+		FAIL() << "expected invalid_argument for null edit";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("A spec edit needs an edit function"), std::string::npos) << e.what();
+	}
+	try {
+		backend.ControlSetRealTimeFactor(-1.0);
+		FAIL() << "expected invalid_argument for negative real-time factor";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("Real-time factor must be >= 0"), std::string::npos) << e.what();
+	}
+	try {
+		backend.ControlSetRealTimeFactor(std::numeric_limits<double>::infinity());
+		FAIL() << "expected invalid_argument for infinite real-time factor";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("Real-time factor must be >= 0"), std::string::npos) << e.what();
+	}
+	{
+		mujoco_nexus::studio::StudioControlBackend::PhysicsScope scope;
+		try {
+			backend.ControlEditLive([](mjModel *, mjData *) {}, false);
+			FAIL() << "expected runtime_error without bound model";
+		} catch (const std::runtime_error &e) {
+			EXPECT_NE(std::string(e.what()).find("Studio has no bound model right now"), std::string::npos) << e.what();
+		}
+	}
+}
+
+TEST(StudioControlBackend, ReloadWorldFromPathBadInputsFailLoud)
+{
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	try {
+		backend.ControlRequestReloadWorldFromPath("/nonexistent/studio_world.xml", std::nullopt);
+		FAIL() << "expected invalid_argument for missing world file";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("Reload world needs the path of an existing world file"), std::string::npos)
+		    << e.what();
+	}
+
+	namespace fs = std::filesystem;
+	auto dir     = fs::temp_directory_path() / "studio_reload_world_bad";
+	fs::create_directories(dir);
+	const auto world = dir / "world.xml";
+	std::ofstream(world) << "<mujoco/>";
+
+	mujoco_nexus::WorldPlacement zero_quat;
+	zero_quat.pos  = { 0, 0, 0 };
+	zero_quat.quat = { 0, 0, 0, 0 };
+	try {
+		backend.ControlRequestReloadWorldFromPath(world.string(), zero_quat);
+		FAIL() << "expected invalid_argument for zero quaternion";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("zero quaternion"), std::string::npos) << e.what();
+	}
+
+	mujoco_nexus::WorldPlacement nan_pos;
+	nan_pos.pos  = { std::numeric_limits<mjtNum>::quiet_NaN(), 0, 0 };
+	nan_pos.quat = { 1, 0, 0, 0 };
+	try {
+		backend.ControlRequestReloadWorldFromPath(world.string(), nan_pos);
+		FAIL() << "expected invalid_argument for non-finite position";
+	} catch (const std::invalid_argument &e) {
+		EXPECT_NE(std::string(e.what()).find("placement position must be finite"), std::string::npos) << e.what();
+	}
+
+	mujoco_nexus::WorldPlacement ok;
+	ok.pos  = { 0, 0, 0 };
+	ok.quat = { 1, 0, 0, 0 };
+	try {
+		backend.ControlRequestReloadWorldFromPath(world.string(), ok);
+		FAIL() << "expected logic_error without description bundle session";
+	} catch (const std::logic_error &e) {
+		EXPECT_NE(std::string(e.what()).find("needs a description bundle session"), std::string::npos) << e.what();
+	}
 }
 
 // A spec edit that cannot compile: mesh geom without a mesh.

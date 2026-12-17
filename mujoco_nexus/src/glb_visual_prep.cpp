@@ -254,6 +254,15 @@ void AppendObjFromPrimitive(const cgltf_primitive &prim, const NodeXf &xf, std::
 void WriteObjFromPrimitive(const cgltf_primitive &prim, const NodeXf &xf, const std::filesystem::path &obj_path,
                            bool emit_uv)
 {
+	// Validate before creating the cache file: a throw after ofstream opens would leave an empty
+	// OBJ that pairs with a just-written PNG as a false textured cache hit on the next extract.
+	if (prim.type != cgltf_primitive_type_triangles)
+		throw std::runtime_error("GLB extract: only TRIANGLES primitives are supported");
+	if (!FindAttribute(prim, cgltf_attribute_type_position))
+		throw std::runtime_error("GLB extract: primitive has no POSITION attribute");
+	if (emit_uv && !FindAttribute(prim, cgltf_attribute_type_texcoord, 0))
+		throw std::runtime_error("GLB extract: textured path requires TEXCOORD_0");
+
 	std::filesystem::create_directories(obj_path.parent_path());
 	std::ofstream out(obj_path);
 	if (!out)
@@ -498,12 +507,13 @@ GlbVisualExtractResult ExtractGlbVisual(const std::filesystem::path &glb_abs)
 	if (has_texture && uv_acc) {
 		const auto png_bytes = ReadImageBytes(image);
 		if (!png_bytes.empty()) {
-			WritePng(png_path, png_bytes);
 			const cgltf_node *mesh0_node = nullptr;
 			for (cgltf_size ni = 0; ni < data->nodes_count && !mesh0_node; ++ni)
 				if (data->nodes[ni].mesh == &mesh0)
 					mesh0_node = &data->nodes[ni];
+			// OBJ first: rejects non-TRIANGLES / missing POSITION before any cache file is written.
 			WriteObjFromPrimitive(prim0, NodeXf(mesh0_node), obj_path, /*emit_uv=*/true);
+			WritePng(png_path, png_bytes);
 
 			result.kind     = GlbVisualKind::TexturedObj;
 			result.obj_path = obj_path;

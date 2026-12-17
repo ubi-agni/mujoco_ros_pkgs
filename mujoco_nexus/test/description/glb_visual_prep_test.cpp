@@ -194,3 +194,40 @@ TEST(GlbVisualPrep, WhiteMaterialStillGetsExplicitRgba)
 	EXPECT_NEAR(r.parts[0].rgba[0], 1.f, 1e-3);
 	EXPECT_NEAR(r.parts[0].rgba[3], 1.f, 1e-3);
 }
+
+TEST(GlbVisualPrep, MissingOrCorruptFileSoftFails)
+{
+	auto missing = mujoco_nexus::ExtractGlbVisual(fs::temp_directory_path() / "glb_missing_no_such.glb");
+	EXPECT_EQ(missing.kind, mujoco_nexus::GlbVisualKind::StlOnly);
+	EXPECT_TRUE(missing.obj_path.empty());
+
+	auto tmp_dir = fs::temp_directory_path() / "glb_corrupt_soft";
+	fs::create_directories(tmp_dir);
+	auto corrupt = tmp_dir / "corrupt.glb";
+	std::ofstream(corrupt) << "not a glb";
+	auto bad = mujoco_nexus::ExtractGlbVisual(corrupt);
+	EXPECT_EQ(bad.kind, mujoco_nexus::GlbVisualKind::StlOnly);
+	EXPECT_TRUE(bad.obj_path.empty());
+}
+
+TEST(GlbVisualPrep, TexturedNonTrianglesFailsLoud)
+{
+	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "textured_lines.glb";
+	try {
+		mujoco_nexus::ExtractGlbVisual(glb);
+		FAIL() << "expected runtime_error for non-TRIANGLES textured primitive";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("only TRIANGLES primitives are supported"), std::string::npos) << e.what();
+	}
+}
+
+TEST(GlbVisualPrep, TexturedMissingPositionFailsLoud)
+{
+	auto glb = fs::path(TEST_RESOURCES_DIR) / "glb_textured" / "textured_no_position.glb";
+	try {
+		mujoco_nexus::ExtractGlbVisual(glb);
+		FAIL() << "expected runtime_error for textured primitive without POSITION";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("primitive has no POSITION attribute"), std::string::npos) << e.what();
+	}
+}

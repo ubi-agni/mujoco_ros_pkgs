@@ -164,3 +164,71 @@ TEST(MeshUriPrep, OversizedBinaryStlConvertsToObjWhenEnabled)
 	EXPECT_NE(base.find(".obj"), std::string::npos);
 	EXPECT_TRUE(fs::exists(prep.basename_to_dir.at(base) + base));
 }
+
+TEST(AsciiStlConvert, MissingFileFailsLoud)
+{
+	const auto missing = fs::temp_directory_path() / "ascii_stl_missing_no_such.stl";
+	fs::remove(missing);
+	EXPECT_THROW(mujoco_nexus::IsAsciiStlFile(missing), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::BinaryStlTriangleCount(missing), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::ConvertAsciiStlToCachedBinary(missing), std::runtime_error);
+	EXPECT_THROW(mujoco_nexus::ConvertBinaryStlToCachedObj(missing), std::runtime_error);
+}
+
+TEST(AsciiStlConvert, BadFacetNormalFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "ascii_stl_bad_facet";
+	fs::create_directories(dir);
+	auto p = dir / "bad.stl";
+	std::ofstream(p) << "solid mesh\n  facet nope 0 0 1\nendsolid mesh\n";
+	try {
+		mujoco_nexus::ConvertAsciiStlToCachedBinary(p);
+		FAIL() << "expected runtime_error for bad facet keyword";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("expected 'normal' after 'facet'"), std::string::npos) << e.what();
+	}
+}
+
+TEST(AsciiStlConvert, WrongVertexCountFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "ascii_stl_bad_verts";
+	fs::create_directories(dir);
+	auto p = dir / "two_verts.stl";
+	std::ofstream(p) << "solid mesh\n  facet normal 0 0 1\n    outer loop\n"
+	                    "      vertex 0 0 0\n      vertex 1 0 0\n"
+	                    "    endloop\n  endfacet\nendsolid mesh\n";
+	try {
+		mujoco_nexus::ConvertAsciiStlToCachedBinary(p);
+		FAIL() << "expected runtime_error for incomplete facet";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("facet with 2 vertices"), std::string::npos) << e.what();
+	}
+}
+
+TEST(AsciiStlConvert, EmptyMeshFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "ascii_stl_empty";
+	fs::create_directories(dir);
+	auto p = dir / "empty.stl";
+	std::ofstream(p) << "solid mesh\nendsolid mesh\n";
+	try {
+		mujoco_nexus::ConvertAsciiStlToCachedBinary(p);
+		FAIL() << "expected runtime_error for empty ASCII STL";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("no triangles parsed"), std::string::npos) << e.what();
+	}
+}
+
+TEST(AsciiStlConvert, InvalidBinaryToObjFailsLoud)
+{
+	auto dir = fs::temp_directory_path() / "bin_stl_invalid_obj";
+	fs::create_directories(dir);
+	auto p = dir / "not_binary.stl";
+	std::ofstream(p) << "solid almost\nbut not a valid binary STL payload\n";
+	try {
+		mujoco_nexus::ConvertBinaryStlToCachedObj(p);
+		FAIL() << "expected runtime_error for invalid binary STL";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("not a valid binary STL"), std::string::npos) << e.what();
+	}
+}

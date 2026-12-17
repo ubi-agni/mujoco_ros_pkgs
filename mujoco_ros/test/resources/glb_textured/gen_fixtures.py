@@ -85,7 +85,12 @@ TETRA_TEXCOORDS = [
 ]
 
 
-def write_textured_tri(path: Path) -> None:
+def write_textured_glb(
+    path: Path,
+    *,
+    mode: int | None = None,
+    include_position: bool = True,
+) -> None:
     positions = pack_f32(TETRA_POSITIONS)
     texcoords = pack_f32(TETRA_TEXCOORDS)
     indices = pack_u16(TETRA_INDICES)
@@ -96,6 +101,18 @@ def write_textured_tri(path: Path) -> None:
     idx_len = len(indices)
     png_off = pos_len + uv_len + idx_len
     bin_data = positions + texcoords + indices + png
+
+    attributes: dict[str, int] = {"TEXCOORD_0": 1}
+    if include_position:
+        attributes = {"POSITION": 0, "TEXCOORD_0": 1}
+
+    primitive: dict = {
+        "attributes": attributes,
+        "indices": 2,
+        "material": 0,
+    }
+    if mode is not None:
+        primitive["mode"] = mode
 
     gltf = {
         "asset": {"version": "2.0"},
@@ -114,19 +131,13 @@ def write_textured_tri(path: Path) -> None:
         "images": [{"bufferView": 3, "mimeType": "image/png"}],
         "textures": [{"source": 0}],
         "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
-        "meshes": [
-            {
-                "primitives": [
-                    {
-                        "attributes": {"POSITION": 0, "TEXCOORD_0": 1},
-                        "indices": 2,
-                        "material": 0,
-                    }
-                ]
-            }
-        ],
+        "meshes": [{"primitives": [primitive]}],
     }
     write_glb(path, gltf, bin_data)
+
+
+def write_textured_tri(path: Path) -> None:
+    write_textured_glb(path)
 
 
 def write_factor_only(
@@ -273,6 +284,10 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     stems = ("textured_tri", "factor_only", "no_uv", "two_colors")
     write_textured_tri(OUT_DIR / "textured_tri.glb")
+    # mode=1 LINES: textured path must fail loud (untextured merge only skips).
+    write_textured_glb(OUT_DIR / "textured_lines.glb", mode=1)
+    # Textured + UV but no POSITION accessor: fail loud on extract.
+    write_textured_glb(OUT_DIR / "textured_no_position.glb", include_position=False)
     write_factor_only(OUT_DIR / "factor_only.glb")
     write_factor_only(OUT_DIR / "pbr_factors.glb", metallic=0.5, roughness=0.25)
     write_no_uv(OUT_DIR / "no_uv.glb")

@@ -9,13 +9,17 @@ coverage:
         threshold: 5%
     patch: off
 
-# Vendor trees and Studio native GUI we do not drive in CI. Keep mjrf / render_backend countable.
+# Vendor trees and Studio native GUI / browser stacks we do not drive in CI.
+# Keep mjrf / render_backend and unit-testable web helpers (asset_probe, stores) countable.
 ignore:
   - mujoco_nexus/third_party/
   - mujoco_studio/library/cmake/third_party_deps/
   - mujoco_studio/library/src/render/filament/
+  - mujoco_studio/library/src/web/
   - mujoco_studio/library/studio/ux/
+  - mujoco_studio/library/studio/web/
   - mujoco_studio/library/studio/app.cc
+  - mujoco_nexus/src/studio/web/web_viewer_listener.cpp
   - mujoco_nexus/src/rendering/glfw_library.cpp
   - mujoco_nexus/src/glfw_dispatch.cc
   - mujoco_ros/test
