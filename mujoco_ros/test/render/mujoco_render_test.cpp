@@ -42,6 +42,7 @@
 
 #include <mujoco_nexus/ros/common_types.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/render_backend.hpp>
 #include <mujoco_nexus/rendering/frame_capacity.hpp>
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
 #include <mujoco_nexus/rendering/render_core.hpp>
@@ -240,6 +241,7 @@ struct StreamExpectation
 
 } // namespace
 
+#if OFFSCREEN_RENDER_BACKEND == MJRF_BACKEND
 // --- Topics a camera advertises per stream type ----------------------------------------------------------------
 
 class StudioCameraTopicsTest : public StudioCameraTest, public ::testing::WithParamInterface<StreamExpectation>
@@ -527,9 +529,13 @@ TEST_F(StudioCameraTest, PlaneStartsWhenItsSubscriberAppears)
 }
 
 // The common desktop path (launch default): a visible Studio window (OpenGL UI context on the X display) beside the
-// host's Vulkan offscreen context in one process. Needs an X display; CI exports DISPLAY and runs Xvfb on test legs.
+// host's Vulkan offscreen context in one process. Needs WITH_GUI=ON, an X display, and a GLX FBConfig (Xvfb must be
+// started with a 24-bit screen).
 TEST_F(StudioCameraTest, VisibleStudioWithOffscreenPublishesImages)
 {
+#if RENDER_BACKEND != GLFW_BACKEND
+	GTEST_SKIP() << "visible Studio needs WITH_GUI=ON";
+#else
 	const char *display = std::getenv("DISPLAY");
 	if (display == nullptr || *display == '\0') {
 		GTEST_SKIP() << "a visible Studio needs an X display (run under Xvfb)";
@@ -544,29 +550,8 @@ TEST_F(StudioCameraTest, VisibleStudioWithOffscreenPublishesImages)
 	EXPECT_EQ(first.width, kWidth);
 	EXPECT_EQ(first.height, kHeight);
 	EXPECT_EQ(first.encoding, sensor_msgs::image_encodings::RGB8);
+#endif
 }
-
-TEST_F(StudioCameraTest, OffscreenDisabledPublishesNoCameras)
-{
-	StartServer({}, CameraWorld(), /*render_offscreen=*/false);
-	core().Step(5, true);
-	std::this_thread::sleep_for(200ms);
-	for (const auto &name : TopicNames()) {
-		EXPECT_EQ(name.find("/cameras/"), std::string::npos) << name << " is a camera topic with render_offscreen off";
-	}
-}
-
-TEST_F(StudioCameraTest, NoRenderPublishesNoCameras)
-{
-	StartServer({ { "no_render", rclcpp::ParameterValue(true) } });
-	core().Step(5, true);
-	std::this_thread::sleep_for(200ms);
-	for (const auto &name : TopicNames()) {
-		EXPECT_EQ(name.find("/cameras/"), std::string::npos) << name << " is a camera topic with no_render set";
-	}
-}
-
-// --- Offscreen frames a plugin gets ----------------------------------------------------------------------------
 
 TEST_F(StudioCameraTest, PluginOffscreenCameraDeliversFrameLeases)
 {
@@ -592,6 +577,27 @@ TEST_F(StudioCameraTest, PluginOffscreenCameraDeliversFrameLeases)
 	EXPECT_GT(lease_time_ns, 0);
 	EXPECT_EQ(lease_time_ns % kTimestepNs, 0);
 	EXPECT_LE(lease_time_ns, util::simTimeToNanoseconds(SimTime()));
+}
+#endif // OFFSCREEN_RENDER_BACKEND == MJRF_BACKEND
+
+TEST_F(StudioCameraTest, OffscreenDisabledPublishesNoCameras)
+{
+	StartServer({}, CameraWorld(), /*render_offscreen=*/false);
+	core().Step(5, true);
+	std::this_thread::sleep_for(200ms);
+	for (const auto &name : TopicNames()) {
+		EXPECT_EQ(name.find("/cameras/"), std::string::npos) << name << " is a camera topic with render_offscreen off";
+	}
+}
+
+TEST_F(StudioCameraTest, NoRenderPublishesNoCameras)
+{
+	StartServer({ { "no_render", rclcpp::ParameterValue(true) } });
+	core().Step(5, true);
+	std::this_thread::sleep_for(200ms);
+	for (const auto &name : TopicNames()) {
+		EXPECT_EQ(name.find("/cameras/"), std::string::npos) << name << " is a camera topic with no_render set";
+	}
 }
 
 #if OFFSCREEN_RENDER_BACKEND == MJRF_BACKEND

@@ -35,6 +35,9 @@ struct StudioRosHarnessOptions
 	/// Test seam for the stop-failure path: while it holds false the server ignores quit, so Shutdown cannot end it.
 	/// Set it to true afterwards to let the abandoned (leaked) server thread end. Null in normal use.
 	std::shared_ptr<std::atomic<bool>> quit_gate;
+	/// Test seam for the start-timeout path: while it holds false, Start treats the server as not ready even after
+	/// plugins bind. Null in normal use. Needed because a 1 ms timeout races a fast pendulum load on CI.
+	std::shared_ptr<std::atomic<bool>> ready_gate;
 	/// Extra node parameter overrides (plugins, cameras, ...), applied before the fields above.
 	std::vector<std::pair<std::string, rclcpp::ParameterValue>> param_overrides;
 };

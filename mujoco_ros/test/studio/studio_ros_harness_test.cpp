@@ -326,14 +326,18 @@ TEST_F(StudioRosHarnessTest, HarnessStartPausedWinsOverUnpauseOverride)
 }
 
 // The server only polls quit once ready, so a timeout while it still loads must end through that poll and fail
-// loud instead of hanging; the harness stays usable afterwards.
+// loud instead of hanging; the harness stays usable afterwards. A ready_gate holds readiness so a fast load cannot
+// win the race against a short start_timeout on CI.
 TEST_F(StudioRosHarnessTest, HarnessStartTimeoutFailsLoudAndAllowsRestart)
 {
+	auto gate             = std::make_shared<std::atomic<bool>>(false);
 	auto options          = PendulumOptions();
-	options.start_timeout = 1ms;
+	options.start_timeout = 50ms;
+	options.ready_gate    = gate;
 	EXPECT_THROW(harness_.Start(options), std::runtime_error);
 	EXPECT_FALSE(harness_.ready());
 
+	gate->store(true);
 	harness_.Start(PendulumOptions());
 	EXPECT_TRUE(harness_.ready());
 }

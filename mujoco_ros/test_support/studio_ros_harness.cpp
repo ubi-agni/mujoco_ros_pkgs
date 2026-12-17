@@ -38,6 +38,7 @@ struct StudioRosHarness::Impl
 	RosStudioEmbedding embedding;
 	std::chrono::milliseconds stop_timeout{ 10000 };
 	std::shared_ptr<std::atomic<bool>> quit_gate;
+	std::shared_ptr<std::atomic<bool>> ready_gate;
 
 	/// True when the server thread ended. Quit is polled only once the server is ready, so a server that never gets
 	/// ready may not end within the bound; the thread is then abandoned and false is returned.
@@ -113,6 +114,7 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 
 	impl.stop_timeout             = options.stop_timeout;
 	impl.quit_gate                = options.quit_gate;
+	impl.ready_gate               = options.ready_gate;
 	impl.embedding.quit_requested = [&impl] { return impl.quit.load() && (!impl.quit_gate || impl.quit_gate->load()); };
 	impl.embedding.on_ready       = [&impl](StudioServerHandle &handle, SensorHub &sensors) {
       impl.handle  = &handle;
@@ -136,6 +138,9 @@ void StudioRosHarness::Start(StudioRosHarnessOptions options)
 	// plugin_generation() bumps when the rebind *starts*, so it only says a rebind began. The Plugin Host reports an
 	// active Model Generation once LoadGeneration finished (also for zero plugins or failed plugins).
 	auto plugins_bound = [&impl] {
+		if (impl.ready_gate && !impl.ready_gate->load()) {
+			return false;
+		}
 		if (!impl.app_ready.load() || impl.handle == nullptr) {
 			return false;
 		}
