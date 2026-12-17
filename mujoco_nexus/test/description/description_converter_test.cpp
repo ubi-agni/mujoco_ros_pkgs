@@ -1026,6 +1026,43 @@ TEST_F(DescriptionConverterTest, GlbPbrBlockWithoutFactorsTakesGltfDefaults)
 	mj_deleteSpec(result.spec);
 }
 
+TEST(ApplyGlbVisualMaterials, ConflictingMaterialParametersFailLoud)
+{
+	char error[256] = {};
+	mjSpec *spec    = mj_parseXMLString(R"(<mujoco><worldbody><geom type="sphere" size="0.1"/></worldbody></mujoco>)",
+	                                    nullptr, error, sizeof(error));
+	ASSERT_NE(spec, nullptr) << error;
+
+	mju::GlbVisualBinding first;
+	first.mesh_basename = "mesh_a.obj";
+	first.material_name = "shared_mat";
+	first.has_rgba      = true;
+	first.rgba          = { { 1.f, 0.f, 0.f, 1.f } };
+	first.metallic      = 0.1f;
+	first.roughness     = 0.2f;
+
+	mju::GlbVisualBinding second = first;
+	second.mesh_basename         = "mesh_b.obj";
+	second.rgba                  = { { 0.f, 1.f, 0.f, 1.f } };
+
+	try {
+		mju::ApplyGlbVisualMaterials(spec, { first, second });
+		FAIL() << "expected runtime_error for conflicting material parameters";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("conflicting parameters"), std::string::npos) << e.what();
+		EXPECT_NE(std::string(e.what()).find("shared_mat"), std::string::npos) << e.what();
+	}
+	mj_deleteSpec(spec);
+
+	// Identical content for the same name shares one registration (no throw).
+	spec = mj_parseXMLString(R"(<mujoco><worldbody><geom type="sphere" size="0.1"/></worldbody></mujoco>)", nullptr,
+	                         error, sizeof(error));
+	ASSERT_NE(spec, nullptr) << error;
+	second.rgba = first.rgba;
+	EXPECT_NO_THROW(mju::ApplyGlbVisualMaterials(spec, { first, second }));
+	mj_deleteSpec(spec);
+}
+
 TEST_F(DescriptionConverterTest, CollisionOnlyRobotUsesGroup1)
 {
 	auto result = mju::ConvertDescription(Resource("collision_only_robot/collision_only_robot.urdf"), "");

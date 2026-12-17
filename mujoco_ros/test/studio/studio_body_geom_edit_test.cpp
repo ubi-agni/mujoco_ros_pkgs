@@ -55,12 +55,15 @@ using Twist = std::array<double, 6>;
 using Vec3  = std::array<double, 3>;
 
 // "box" is the free body, "arm" hangs on a hinge, "post" is welded to the world (no joint).
+// "rod" is a fromto capsule: the compiler owns its size, so a size edit must refuse.
 constexpr char kModelXml[] = R"(<mujoco><option timestep="0.002"/><worldbody>
 <body name="box" pos="0 0 1"><freejoint name="box_free"/>
   <geom name="box_geom" type="box" size="0.1 0.1 0.1" mass="2" friction="0.8 0.01 0.002"/></body>
 <body name="arm" pos="1 0 0"><joint name="hinge" type="hinge" axis="0 1 0"/>
   <geom name="link" type="capsule" size="0.05 0.2" mass="1"/></body>
 <body name="post" pos="-1 0 0"><geom name="post_geom" type="sphere" size="0.05"/></body>
+<body name="rod" pos="0 1 0"><geom name="rod_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.02" mass="1"
+  friction="0.4 0.01 0.001"/></body>
 </worldbody></mujoco>)";
 
 struct NoConfig final : mujoco_nexus::middleware::IConfigSource
@@ -448,6 +451,29 @@ TEST_F(StudioBodyGeomEdit, GetGeomPropertiesRoundTrip)
 
 	EXPECT_THROW(GetGeom("nogeom"), std::invalid_argument);
 	EXPECT_THROW(GetGeom("box"), std::invalid_argument) << "a body is not a geom";
+}
+
+TEST_F(StudioBodyGeomEdit, FromtoGeomSizeRefuseLeavesFrictionUntouched)
+{
+	const int g             = Id(mjOBJ_GEOM, "rod_geom");
+	const double size0      = model()->geom_size[3 * g];
+	const double friction0  = model()->geom_friction[3 * g];
+	const mjModel *old_model = model();
+
+	GeomPropertiesEdit edit;
+	edit.geom     = "rod_geom";
+	edit.size     = Vec3{ 0.05, 0.0, 0.0 };
+	edit.friction = Vec3{ 0.9, 0.02, 0.002 };
+	try {
+		SetGeom(edit);
+		FAIL() << "expected runtime_error for a fromto size edit";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("fromto"), std::string::npos) << e.what();
+	}
+
+	EXPECT_EQ(model(), old_model) << "a refused fromto size edit must not recompile";
+	EXPECT_EQ(model()->geom_size[3 * g], size0);
+	EXPECT_EQ(model()->geom_friction[3 * g], friction0) << "friction must not land when size was refused";
 }
 
 TEST_F(StudioBodyGeomEdit, UnsupportedFlagFailsLoudWithNoPartialApply)

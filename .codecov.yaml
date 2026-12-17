@@ -13,7 +13,9 @@ coverage:
 ignore:
   - mujoco_nexus/third_party/
   - mujoco_studio/library/cmake/third_party_deps/
+  - mujoco_studio/library/src/render/filament/
   - mujoco_studio/library/studio/ux/
+  - mujoco_studio/library/studio/app.cc
   - mujoco_nexus/src/rendering/glfw_library.cpp
   - mujoco_nexus/src/glfw_dispatch.cc
   - mujoco_ros/test

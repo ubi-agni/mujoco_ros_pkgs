@@ -1919,6 +1919,18 @@ TEST(StudioControlBackend, CopyBackWithEditedModelAndNoSpecThrows)
 	mj_deleteSpec(spec);
 }
 
+TEST(StudioControlBackend, PhysicsCallbackReentrancyFailsLoud)
+{
+	mujoco_nexus::studio::StudioControlBackend backend(/*eval_mode=*/false);
+	{
+		mujoco_nexus::studio::StudioControlBackend::PhysicsScope scope;
+		EXPECT_THROW(backend.ControlHoldPhysics([] {}), std::logic_error);
+		EXPECT_THROW(backend.ControlApplyDataEdits([](mjModel *, mjData *) {}), std::logic_error);
+		EXPECT_THROW(backend.ControlApplyModelEdits([](mjModel *, mjData *) {}), std::logic_error);
+	}
+	EXPECT_THROW(backend.ControlEditLive([](mjModel *, mjData *) {}, false), std::logic_error);
+}
+
 // A spec edit that cannot compile: mesh geom without a mesh.
 TEST(StudioRecompile, RecompileModelFailureKeepsPriorModel)
 {

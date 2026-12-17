@@ -285,5 +285,22 @@ TEST_F(OffscreenHostTest, SetCameraResolutionsChangesRenderedPlaneSize)
 	EXPECT_EQ(lease->layout().height, 10);
 }
 
+TEST_F(OffscreenHostTest, SetCameraResolutionsFailsLoudWhileConsumersAreOpen)
+{
+	host->OpenCamera("cam", kEveryStep, PlaneMask::kRgb);
+	EXPECT_THROW(host->SetCameraResolutions({ { "cam", { 16, 10 } } }), std::logic_error);
+}
+
+TEST_F(OffscreenHostTest, SetCameraResolutionsRejectsNonPositiveSize)
+{
+	EXPECT_THROW(host->SetCameraResolutions({ { "cam", { 0, 10 } } }), std::invalid_argument);
+	EXPECT_THROW(host->SetCameraResolutions({ { "cam", { 16, -1 } } }), std::invalid_argument);
+}
+
+TEST_F(OffscreenHostTest, OpenCameraRejectsEmptyPlaneMask)
+{
+	EXPECT_THROW(host->OpenCamera("cam", kEveryStep, PlaneMask::kNone), std::invalid_argument);
+}
+
 } // namespace
 } // namespace mujoco_nexus::rendering

@@ -610,6 +610,89 @@ TEST(OffscreenCameraPublisher, LoadRegistersCameraFramesAndAdvertises)
 	host.Shutdown();
 }
 
+TEST(OffscreenCameraPublisher, LoadFailsClosedForUnnamedParentBody)
+{
+	// World is named "world" in MuJoCo 4.x; an unnamed child body has no TF frame.
+	const ModelAndData sim(R"(<mujoco>
+	  <visual><global offwidth="8" offheight="6"/></visual>
+	  <worldbody><body><geom size="0.1"/><camera name="cam"/></body></worldbody>
+	</mujoco>)");
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	RecordingContext context("srv", "/srv", core, sensors, nullptr);
+	auto record = std::make_shared<SinkRecord>();
+
+	OffscreenCameraPublisher publisher(context, [record] { return std::make_unique<RecordingSink>(record); });
+	std::string error;
+	EXPECT_FALSE(publisher.Load(sim.model, sim.data, error));
+	EXPECT_NE(error.find("unnamed parent body"), std::string::npos) << error;
+	EXPECT_TRUE(record->advertised.empty()) << "DescribeServerCameras fails before Advertise";
+	EXPECT_EQ(publisher.Statistics().load_time, -1.0);
+}
+
+TEST(OffscreenCameraPublisher, LoadOncePerPluginGeneration)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+	auto record = std::make_shared<SinkRecord>();
+
+	OffscreenCameraPublisher publisher(context, [record] { return std::make_unique<RecordingSink>(record); });
+	std::string error;
+	ASSERT_TRUE(publisher.Load(sim.model, sim.data, error)) << error;
+	EXPECT_FALSE(publisher.Load(sim.model, sim.data, error));
+	EXPECT_NE(error.find("loaded once"), std::string::npos) << error;
+	host.Shutdown();
+}
+
+class OversizedSink final : public CameraStreamSink
+{
+public:
+	Stream Advertise(ServerCamera &camera) override
+	{
+		camera.width  = 4096;
+		camera.height = 4096;
+		return { PlaneMask::kRgb, std::chrono::nanoseconds(1) };
+	}
+	PlaneMask SubscribedPlanes(std::size_t) const override { return PlaneMask::kNone; }
+	void Publish(std::size_t, PlaneKind, const rendering::FrameLease &) override {}
+};
+
+TEST(OffscreenCameraPublisher, LoadClearsSinkWhenResolutionUpdateFails)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	SensorHub sensors;
+	auto probe = std::make_shared<BackendProbe>();
+	ModelAndData sim;
+	OffscreenHost host(std::make_unique<ProbeBackend>(probe));
+	ASSERT_TRUE(host.BindModel(*sim.model, ModelGeneration(1)).ok());
+	RecordingContext context("srv", "/srv", core, sensors, &host);
+
+	int sinks_built = 0;
+	OffscreenCameraPublisher publisher(context, [&] {
+		++sinks_built;
+		return std::make_unique<OversizedSink>();
+	});
+	std::string error;
+	EXPECT_FALSE(publisher.Load(sim.model, sim.data, error));
+	EXPECT_FALSE(error.empty());
+	EXPECT_EQ(sinks_built, 1);
+	EXPECT_EQ(publisher.Statistics().load_time, -1.0) << "failed Load must not mark the publisher ready";
+
+	// Sink and cameras cleared, worker never started: a second Load is allowed and can succeed with a sane sink.
+	auto record = std::make_shared<SinkRecord>();
+	OffscreenCameraPublisher retry(context, [record] { return std::make_unique<RecordingSink>(record); });
+	ASSERT_TRUE(retry.Load(sim.model, sim.data, error)) << error;
+	host.Shutdown();
+}
+
 TEST(OffscreenCameraPublisher, PublishesEachCaptureOnceAndOnlyWhileSubscribed)
 {
 	FakeControlBackend backend;
