@@ -139,13 +139,9 @@ void RejectUnsupported(const ServerParams &params)
 		         "not at startup");
 	}
 	if (params.wait_for_xml) {
-		throw std::runtime_error("wait_for_xml is not supported by the Studio host yet");
-	}
-	if (params.num_steps > 0) {
-		throw std::runtime_error("num_steps is not supported by the Studio host yet");
-	}
-	if (params.realtime.has_value() && *params.realtime != 1.0) {
-		MJR_WARN("realtime=%g is ignored: Studio paces the simulation from its own speed setting", *params.realtime);
+		throw std::runtime_error(
+		    "wait_for_xml is not supported: set modelfile or urdf.source/urdf.path for a description "
+		    "known at startup, or urdf.topic to wait for one published at runtime");
 	}
 }
 
@@ -293,7 +289,11 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 	settings.web_viewer       = params.web_viewer;
 	settings.allow_web_active = params.allow_web_active;
 	settings.num_mj_threads   = params.num_mj_threads;
-	auto options              = ToStudioServerOptions(settings, admin_hash);
+	settings.realtime_factor  = params.realtime;
+	if (params.num_steps > 0) {
+		settings.exit_after_steps = params.num_steps;
+	}
+	auto options = ToStudioServerOptions(settings, admin_hash);
 	if (options.bundle.has_value()) {
 		options.resolve_initial_load = [modelfile = params.modelfile, bundle = *options.bundle] {
 			return ResolveBundleLoad(modelfile, bundle);
@@ -320,12 +320,15 @@ void ApplyEmbedding(StudioServerOptions &options, const RosStudioEmbedding &embe
 {
 	options.handle_signals  = false;
 	options.quit_requested  = embedding.quit_requested;
-	options.on_quitting     = embedding.on_quitting;
 	options.runtime_options = embedding.runtime_options;
+	// Chained, so the hooks the startup settings installed (realtime, num_steps) still run.
+	if (embedding.on_quitting) {
+		ChainOnQuitting(options, embedding.on_quitting);
+	}
 	if (embedding.on_ready) {
-		options.on_ready = [&embedding, &factory](StudioServerHandle &handle) {
+		ChainOnReady(options, [&embedding, &factory](StudioServerHandle &handle) {
 			embedding.on_ready(handle, factory->sensors());
-		};
+		});
 	}
 }
 

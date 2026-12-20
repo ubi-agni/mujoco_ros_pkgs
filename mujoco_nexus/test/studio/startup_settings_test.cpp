@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <mujoco_nexus/studio/startup_settings.hpp>
 
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,37 @@ TEST(StartupSettings, ABundleKeyBuildsADescriptionBundle)
 	EXPECT_EQ(options.bundle->urdf.path, "/models/robot.urdf");
 
 	EXPECT_FALSE(ToStudioServerOptions(StartupSettings{}, "").bundle.has_value()) << "no source key, no bundle";
+}
+
+TEST(StartupSettings, RealtimeAndStepSettingsInstallHooksOnlyWhenSet)
+{
+	StartupSettings realtime;
+	realtime.realtime_factor = 0.5;
+	const auto with_realtime = ToStudioServerOptions(realtime, "");
+	EXPECT_TRUE(with_realtime.on_ready);
+	EXPECT_FALSE(with_realtime.on_quitting);
+
+	StartupSettings steps;
+	steps.exit_after_steps = 10;
+	const auto with_steps  = ToStudioServerOptions(steps, "");
+	EXPECT_TRUE(with_steps.on_ready);
+	EXPECT_TRUE(with_steps.on_quitting);
+}
+
+TEST(StartupSettings, StepsThatCannotRunFailTheStartup)
+{
+	StartupSettings none;
+	none.exit_after_steps = 0;
+	EXPECT_THROW(ToStudioServerOptions(none, ""), std::invalid_argument);
+
+	StartupSettings negative;
+	negative.exit_after_steps = -3;
+	EXPECT_THROW(ToStudioServerOptions(negative, ""), std::invalid_argument);
+
+	StartupSettings running;
+	running.exit_after_steps = 5;
+	running.unpause          = true;
+	EXPECT_THROW(ToStudioServerOptions(running, ""), std::invalid_argument);
 }
 
 TEST(StartupSettings, ChainedHooksKeepTheOrderAndTheEarlierHook)

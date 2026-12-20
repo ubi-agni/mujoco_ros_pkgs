@@ -287,8 +287,8 @@ class PythonBindingsTest(unittest.TestCase):
             MujocoEnv(model_path="/does/not/exist.xml")
 
     def test_unsupported_server_parameters_fail_the_start(self):
-        with self.assertRaisesRegex(RuntimeError, "num_steps is not supported"):
-            MujocoEnv(model_path=pendulum_world(), parameters={"num_steps": 5})
+        with self.assertRaisesRegex(RuntimeError, "wait_for_xml is not supported"):
+            MujocoEnv(model_path=pendulum_world(), parameters={"wait_for_xml": True})
         # The failed start left no Studio host behind.
         with MujocoEnv(model_path=pendulum_world()) as env:
             self.assertTrue(env.model_valid)

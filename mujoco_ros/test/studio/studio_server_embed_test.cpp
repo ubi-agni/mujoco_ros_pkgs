@@ -1082,6 +1082,84 @@ TEST_F(StudioServerWebViewer, RosEntrypointStartsConfiguredViewer)
 	EXPECT_GT(web_port_.load(), 0);
 	EXPECT_EQ(Quit(), 0);
 }
+// The `realtime` parameter is applied once the host is ready; a negative value means as fast as possible.
+TEST_F(StudioServerWebViewer, RosEntrypointAppliesTheRealtimeParameter)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	node_options.append_parameter_override("realtime", 0.25);
+	auto node     = std::make_shared<rclcpp::Node>("realtime_entrypoint_test", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+
+	std::atomic<double> applied{ -1.0 };
+	mujoco_nexus::ros::studio::RosStudioEmbedding embedding;
+	embedding.quit_requested = [this] { return quit_.load(); };
+	embedding.on_ready       = [&](StudioServerHandle &h, mujoco_nexus::ros::SensorHub &) {
+      applied.store(h.RealTimeFactor());
+      ready_.store(true);
+	};
+	std::packaged_task<int()> task(
+	    [&] { return mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	exited_ = task.get_future();
+	worker_ = std::thread(std::move(task));
+
+	ASSERT_TRUE(WaitUntil([&] { return ready_.load() || exited_.wait_for(0s) == std::future_status::ready; }, 20s));
+	ASSERT_TRUE(ready_.load()) << "the server never reported ready";
+	EXPECT_DOUBLE_EQ(applied.load(), 0.25);
+	EXPECT_EQ(Quit(), 0);
+}
+
+// `num_steps` runs that many steps of the paused simulation and then ends the host, with no quit request.
+TEST_F(StudioServerWebViewer, RosEntrypointEndsTheHostAfterNumSteps)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	node_options.append_parameter_override("num_steps", 5);
+	auto node     = std::make_shared<rclcpp::Node>("num_steps_entrypoint_test", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+
+	mujoco_nexus::ros::studio::RosStudioEmbedding embedding;
+	embedding.quit_requested = [this] { return quit_.load(); };
+	std::packaged_task<int()> task(
+	    [&] { return mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", &embedding); });
+	exited_ = task.get_future();
+	worker_ = std::thread(std::move(task));
+
+	ASSERT_TRUE(WaitUntil([&] { return exited_.wait_for(0s) == std::future_status::ready; }, 30s))
+	    << "the host kept running after num_steps";
+	EXPECT_EQ(exited_.get(), 0);
+}
+
+// Steps need a paused simulation, so asking for both is a startup error rather than a silent choice.
+TEST_F(StudioServerWebViewer, RosEntrypointRefusesNumStepsWithUnpause)
+{
+	if (!rclcpp::ok()) {
+		rclcpp::init(0, nullptr);
+	}
+	rclcpp::NodeOptions node_options;
+	node_options.automatically_declare_parameters_from_overrides(true);
+	node_options.append_parameter_override("modelfile", std::string(TEST_MODEL_FILE));
+	node_options.append_parameter_override("headless", true);
+	node_options.append_parameter_override("unpause", true);
+	node_options.append_parameter_override("num_steps", 5);
+	auto node     = std::make_shared<rclcpp::Node>("num_steps_unpause_test", node_options);
+	auto executor = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+	executor->add_node(node);
+	EXPECT_THROW(mujoco_nexus::ros::studio::RunRosStudioServer(node, executor, "", nullptr), std::invalid_argument);
+}
+
 // Every simulation service and the step action are served once the host is ready, and they reach the running host.
 TEST_F(StudioServerWebViewer, RosEntrypointAdvertisesTheSimulationApi)
 {

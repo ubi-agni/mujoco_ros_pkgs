@@ -99,6 +99,13 @@ if(BUILD_FASTDDS)
       TIMEOUT 120
       ENVIRONMENT "HOME=${MJR_DDS_TEST_HOME}")
 
+    add_test(NAME mujoco_nexus_dds_server_num_steps
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/num_steps_test.sh
+        $<TARGET_FILE:mujoco_nexus_dds_server> ${MJR_DDS_TEST_MODEL})
+    set_tests_properties(mujoco_nexus_dds_server_num_steps PROPERTIES
+      TIMEOUT 150
+      ENVIRONMENT "HOME=${MJR_DDS_TEST_HOME}")
+
     add_test(NAME InteropClientGetSimInfo
       COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/interop_client_test.sh
         $<TARGET_FILE:mujoco_nexus_dds_server> $<TARGET_FILE:mujoco_nexus_dds_client> ${MJR_DDS_TEST_MODEL})

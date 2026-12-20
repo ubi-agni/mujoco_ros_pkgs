@@ -35,8 +35,9 @@ constexpr char kLogPrefix[] = "[mujoco_nexus_dds]";
 constexpr std::chrono::seconds kServiceDrainTimeout(5);
 
 // Flags that take a value; every other known flag is a switch.
-const std::set<std::string> kValueFlags  = { "gfx",       "model_file", "urdf",     "srdf",     "attach_prefix",
-	                                          "base_mode", "domain_id",  "sim_name", "namespace" };
+const std::set<std::string> kValueFlags  = { "gfx",           "model_file", "urdf",      "srdf",
+	                                          "attach_prefix", "base_mode",  "domain_id", "sim_name",
+	                                          "namespace",     "num_steps",  "realtime" };
 const std::set<std::string> kSwitchFlags = { "convert_ascii_stl", "generate_actuators",
 	                                          "sim_time_rewind",   "eval_mode",
 	                                          "unpause",           "headless" };
@@ -48,12 +49,15 @@ void PrintUsage(const char *exe)
 	    "usage: %s [--gfx=<mode>] [--model_file=<path> | <path>] [--urdf=<path> [--srdf=<path>]]\n"
 	    "          [--convert_ascii_stl] [--generate_actuators] [--attach_prefix=<prefix>]\n"
 	    "          [--base_mode=auto|fixed|free] [--sim_time_rewind] [--headless] [--unpause]\n"
+	    "          [--realtime=<factor>] [--num_steps=<n>]\n"
 	    "          [--eval_mode --admin-hash <hash>] [--domain_id=<id>] [--sim_name=<name>] [--namespace=<prefix>]\n"
 	    "          [--initial_joint_states.<joint>=<v>[,<v>...]] [--initial_joint_velocities.<joint>=<v>[,<v>...]]\n"
 	    "  Serves the Control API on DDS domain <id> (default 0) under topics <prefix><service>/Request and\n"
 	    "  /Reply; <prefix> defaults to mujoco/<sim_name>/ and <sim_name> to mujoco_server. Sim time is published\n"
 	    "  on <prefix>clock. The simulation starts paused unless --unpause is given.\n"
 	    "  gfx modes: opengl, vulkan, vulkan_software (opengl_headless and opengl_software are aliases of it);\n"
+	    "  --realtime sets the real-time factor (-1 or 0: as fast as possible). --num_steps runs <n> steps of the\n"
+	    "  paused simulation, then ends the server, so it cannot be combined with --unpause.\n"
 	    "  --headless picks vulkan_software: no display server, and no renderer or Vulkan driver (no camera planes).\n",
 	    exe);
 }
@@ -160,6 +164,16 @@ int main(int argc, char **argv)
 		std::fprintf(stderr, "%s --domain_id must be an integer from 0 to 232\n", kLogPrefix);
 		return 2;
 	}
+	const auto num_steps = config.GetInt("num_steps");
+	if (config.Has("num_steps") && (!num_steps || *num_steps < 1)) {
+		std::fprintf(stderr, "%s --num_steps must be an integer of at least 1\n", kLogPrefix);
+		return 2;
+	}
+	const auto realtime = config.GetDouble("realtime");
+	if (config.Has("realtime") && !realtime) {
+		std::fprintf(stderr, "%s --realtime must be a number\n", kLogPrefix);
+		return 2;
+	}
 	const bool eval_mode = config.GetBool("eval_mode").value_or(false);
 	if (eval_mode && options.admin_hash.empty()) {
 		std::fprintf(stderr, "%s --eval_mode needs --admin-hash\n", kLogPrefix);
@@ -197,13 +211,15 @@ int main(int argc, char **argv)
 		bool adapter_failed = false;
 
 		mujoco_nexus::studio::StartupSettings settings;
-		settings.gfx_mode        = config.GetString("gfx").value_or("");
-		settings.headless        = config.GetBool("headless").value_or(false);
-		settings.modelfile       = config.GetString("model_file").value_or("");
-		settings.bundle          = DescriptionParameters(config);
-		settings.unpause         = config.GetBool("unpause").value_or(false);
-		settings.eval_mode       = eval_mode;
-		settings.sim_time_rewind = config.GetBool("sim_time_rewind").value_or(false);
+		settings.gfx_mode         = config.GetString("gfx").value_or("");
+		settings.headless         = config.GetBool("headless").value_or(false);
+		settings.modelfile        = config.GetString("model_file").value_or("");
+		settings.bundle           = DescriptionParameters(config);
+		settings.unpause          = config.GetBool("unpause").value_or(false);
+		settings.eval_mode        = eval_mode;
+		settings.sim_time_rewind  = config.GetBool("sim_time_rewind").value_or(false);
+		settings.realtime_factor  = realtime;
+		settings.exit_after_steps = num_steps;
 		// The Control API has no camera planes, so a headless host has no frame consumer: no Filament, no Vulkan driver.
 		auto server           = mujoco_nexus::studio::ToStudioServerOptions(settings, options.admin_hash);
 		server.config_source  = &options.config;
@@ -211,7 +227,7 @@ int main(int argc, char **argv)
 		server.log_prefix     = kLogPrefix;
 		// The services call into the Core, so they exist only while the handle is valid. Quitting drains the requests
 		// already running first, since one would otherwise return through a destroyed Core.
-		server.on_ready = [&](mujoco_nexus::studio::StudioServerHandle &handle) {
+		mujoco_nexus::studio::ChainOnReady(server, [&](mujoco_nexus::studio::StudioServerHandle &handle) {
 			try {
 				adapter =
 				    std::make_unique<mujoco_nexus::dds::ControlApiAdapter>(*participant, handle.core(), adapter_options);
@@ -223,8 +239,8 @@ int main(int argc, char **argv)
 				adapter_failed = true;
 				handle.core().RequestShutdown(options.admin_hash);
 			}
-		};
-		server.on_quitting = [&] {
+		});
+		mujoco_nexus::studio::ChainOnQuitting(server, [&] {
 			if (adapter && !adapter->Drain(kServiceDrainTimeout)) {
 				std::fprintf(stderr,
 				             "%s a Control API request is still running %lld s after quit was requested; aborting to "
@@ -233,7 +249,7 @@ int main(int argc, char **argv)
 				std::abort();
 			}
 			adapter.reset();
-		};
+		});
 		rc = mujoco_nexus::studio::RunStudioServer(server);
 		if (adapter_failed && rc == 0) {
 			rc = 1;

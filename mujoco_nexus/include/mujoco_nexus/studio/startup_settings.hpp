@@ -28,6 +28,11 @@ struct StartupSettings
 	bool unpause         = false;
 	bool eval_mode       = false;
 	bool sim_time_rewind = false;
+	/// Real-time factor applied once the host is ready. Unset keeps Studio's own speed setting; a value below zero
+	/// means as fast as possible, like 0.
+	std::optional<double> realtime_factor;
+	/// Runs this many steps once the model is operational, then ends the host. Needs a paused start.
+	std::optional<int> exit_after_steps;
 	std::optional<web::WebViewerOptions> web_viewer;
 	bool allow_web_active = true;
 	std::optional<int> num_mj_threads;
@@ -39,8 +44,9 @@ std::string ResolveGfxMode(const StartupSettings &settings);
 
 /**
  * Builds the options for RunStudioServer. The ports (`config_source`, `time_publisher`) and flavor-specific hooks are
- * left to the caller; `on_ready` and `on_quitting` stay empty, so a caller sets its own or chains it
+ * left to the caller; `on_ready` and `on_quitting` are set only when a setting needs them, so a caller chains its own
  * with ChainOnReady and ChainOnQuitting.
+ * @throws std::invalid_argument for settings that cannot start the host: `exit_after_steps` below 1 or with `unpause`.
  */
 StudioServerOptions ToStudioServerOptions(const StartupSettings &settings, const std::string &admin_hash);
 
