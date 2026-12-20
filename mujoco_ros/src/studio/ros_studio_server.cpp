@@ -11,6 +11,7 @@
 #include <mujoco_nexus/studio/control_api_service.hpp>
 #include <mujoco_nexus/ros/util.hpp>
 
+#include "studio_service_table.hpp"
 #include "web_viewer_params.hpp"
 
 #if MJR_ROS_VERSION == ROS_1
@@ -441,6 +442,28 @@ public:
 	ControlApiGate &gate() { return *gate_; }
 
 	template <class Req, class Res>
+	bool Attach(const Req &req, Res &res)
+	{
+		const auto result      = gate().Run([&](middleware::MiddlewareCore &core) {
+         return HandleAttachModel(core, req.admin_hash, req.parent_name, req.mjcf, req.model_path);
+      });
+		res.success            = result.success;
+		res.status_message     = result.message;
+		res.attached_body_name = result.attached_body_name;
+		return true;
+	}
+
+	template <class Req, class Res>
+	bool Detach(const Req &req, Res &res)
+	{
+		const auto result = gate().Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleDetachBody(core, req.admin_hash, req.body_name); });
+		res.success        = result.success;
+		res.status_message = result.message;
+		return true;
+	}
+
+	template <class Req, class Res>
 	bool SetPause(const Req &req, Res &res)
 	{
 		const auto out = gate().Run(
@@ -790,44 +813,6 @@ private:
 	::ros::Publisher pub_;
 };
 
-class AttachDetachServices
-{
-public:
-	AttachDetachServices(::ros::NodeHandle &nh, std::shared_ptr<ControlApiGate> gate)
-	    : gate_(std::move(gate))
-	    , attach_(nh.advertiseService("attach_model", &AttachDetachServices::Attach, this))
-	    , detach_(nh.advertiseService("detach_body", &AttachDetachServices::Detach, this))
-	{
-	}
-
-	/// See ControlApiGate::Close.
-	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
-
-private:
-	bool Attach(mujoco_ros_msgs::AttachModel::Request &req, mujoco_ros_msgs::AttachModel::Response &res)
-	{
-		const auto result      = gate_->Run([&](middleware::MiddlewareCore &core) {
-         return HandleAttachModel(core, req.admin_hash, req.parent_name, req.mjcf, req.model_path);
-      });
-		res.success            = result.success;
-		res.status_message     = result.message;
-		res.attached_body_name = result.attached_body_name;
-		return true;
-	}
-	bool Detach(mujoco_ros_msgs::DetachBody::Request &req, mujoco_ros_msgs::DetachBody::Response &res)
-	{
-		const auto result = gate_->Run(
-		    [&](middleware::MiddlewareCore &core) { return HandleDetachBody(core, req.admin_hash, req.body_name); });
-		res.success        = result.success;
-		res.status_message = result.message;
-		return true;
-	}
-
-	std::shared_ptr<ControlApiGate> gate_;
-	::ros::ServiceServer attach_;
-	::ros::ServiceServer detach_;
-};
-
 std::map<std::string, std::vector<double>> ReadJointMap(const ::ros::NodeHandle &nh, const std::string &key)
 {
 	std::map<std::string, std::vector<double>> joints;
@@ -862,35 +847,22 @@ InitialJointStates ReadInitialJointStates(const ::ros::NodeHandle &nh)
 	return states;
 }
 
-#define MJR_SERVE(Type, name, method)                                     \
-	servers_.push_back(nh.advertiseService<Type::Request, Type::Response>( \
-	    name, boost::function<bool(Type::Request &, Type::Response &)>(    \
-	              [bodies = bodies_](Type::Request &req, Type::Response &res) { return bodies->method(req, res); })))
+#define MJR_REGISTER_SERVICE(pkg, Type, name, method)                                    \
+	servers_.push_back(nh.advertiseService<pkg::Type::Request, pkg::Type::Response>(      \
+	    name, boost::function<bool(pkg::Type::Request &, pkg::Type::Response &)>(         \
+	              [bodies = bodies_](pkg::Type::Request &req, pkg::Type::Response &res) { \
+		              return bodies->method(req, res);                                     \
+	              })));
 
-class SimulationServices
+class StudioServices
 {
 public:
-	SimulationServices(::ros::NodeHandle &nh, std::shared_ptr<ControlApiGate> gate)
-	    : bodies_(std::make_shared<ServiceBodies>(std::move(gate), [nh] { return ReadInitialJointStates(nh); }))
+	// One gate for every service: a single drain and a single "host is shutting down" answer.
+	StudioServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	    : bodies_(std::make_shared<ServiceBodies>(std::make_shared<ControlApiGate>(core),
+	                                              [nh] { return ReadInitialJointStates(nh); }))
 	{
-		MJR_SERVE(mujoco_ros_msgs::SetPause, "set_pause", SetPause);
-		MJR_SERVE(std_srvs::Empty, "reset", Reset);
-		MJR_SERVE(std_srvs::Empty, "shutdown", Shutdown);
-		MJR_SERVE(mujoco_ros_msgs::Reload, "reload", Reload);
-		MJR_SERVE(mujoco_ros_msgs::ReloadWorld, "reload_world", ReloadWorld);
-		MJR_SERVE(mujoco_ros_msgs::SetFloat, "set_rt_factor", SetRtFactor);
-		MJR_SERVE(std_srvs::Empty, "load_initial_joint_states", LoadInitialJointStates);
-		MJR_SERVE(mujoco_ros_msgs::SetGravity, "set_gravity", SetGravity);
-		MJR_SERVE(mujoco_ros_msgs::GetGravity, "get_gravity", GetGravity);
-		MJR_SERVE(mujoco_ros_msgs::SetBodyState, "set_body_state", SetBodyState);
-		MJR_SERVE(mujoco_ros_msgs::GetBodyState, "get_body_state", GetBodyState);
-		MJR_SERVE(mujoco_ros_msgs::SetGeomProperties, "set_geom_properties", SetGeomProperties);
-		MJR_SERVE(mujoco_ros_msgs::GetGeomProperties, "get_geom_properties", GetGeomProperties);
-		MJR_SERVE(mujoco_ros_msgs::SetEqualityConstraintParameters, "set_eq_constraint_parameters", SetEqConstraints);
-		MJR_SERVE(mujoco_ros_msgs::GetEqualityConstraintParameters, "get_eq_constraint_parameters", GetEqConstraints);
-		MJR_SERVE(mujoco_ros_msgs::GetSimInfo, "get_sim_info", GetSimInfo);
-		MJR_SERVE(mujoco_ros_msgs::GetStateUint, "get_loading_request_state", GetLoadingState);
-		MJR_SERVE(mujoco_ros_msgs::GetPluginStats, "get_plugin_stats", GetPluginStats);
+		MJR_STUDIO_SERVICES(MJR_REGISTER_SERVICE)
 		step_ = std::make_unique<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>>(
 		    nh, "step", [this](const mujoco_ros_msgs::StepGoalConstPtr &goal) { OnStepGoal(*goal); }, false);
 		step_->start();
@@ -932,29 +904,7 @@ private:
 	// Last, so its execute thread stops before anything that thread uses goes away.
 	std::unique_ptr<actionlib::SimpleActionServer<mujoco_ros_msgs::StepAction>> step_;
 };
-#undef MJR_SERVE
-
-class StudioServices
-{
-public:
-	StudioServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
-	    : gate_(std::make_shared<ControlApiGate>(core)), attach_(nh, gate_), simulation_(nh, gate_)
-	{
-	}
-
-	bool Drain(std::chrono::milliseconds timeout)
-	{
-		const bool attach_drained     = attach_.Drain(timeout);
-		const bool simulation_drained = simulation_.Drain(timeout);
-		return attach_drained && simulation_drained;
-	}
-
-private:
-	// One gate for every service: a single drain and a single "host is shutting down" answer.
-	std::shared_ptr<ControlApiGate> gate_;
-	AttachDetachServices attach_;
-	SimulationServices simulation_;
-};
+#undef MJR_REGISTER_SERVICE
 
 // nh.param would keep the default for a mistyped value and hide the configured listener.
 template <typename T>
@@ -1094,44 +1044,6 @@ private:
 	rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr pub_;
 };
 
-class AttachDetachServices
-{
-public:
-	AttachDetachServices(rclcpp::Node &node, std::shared_ptr<ControlApiGate> gate) : gate_(std::move(gate))
-	{
-		using mujoco_ros_msgs::srv::AttachModel;
-		using mujoco_ros_msgs::srv::DetachBody;
-		// The callbacks own the gate, so one still running when the services are removed stays valid.
-		attach_ = node.create_service<AttachModel>(
-		    "~/attach_model",
-		    [gate = gate_](const std::shared_ptr<AttachModel::Request> req, std::shared_ptr<AttachModel::Response> res) {
-			    const auto result       = gate->Run([&](middleware::MiddlewareCore &core) {
-                return HandleAttachModel(core, req->admin_hash, req->parent_name, req->mjcf, req->model_path);
-             });
-			    res->success            = result.success;
-			    res->status_message     = result.message;
-			    res->attached_body_name = result.attached_body_name;
-		    });
-		detach_ = node.create_service<DetachBody>(
-		    "~/detach_body",
-		    [gate = gate_](const std::shared_ptr<DetachBody::Request> req, std::shared_ptr<DetachBody::Response> res) {
-			    const auto result   = gate->Run([&](middleware::MiddlewareCore &core) {
-                return HandleDetachBody(core, req->admin_hash, req->body_name);
-             });
-			    res->success        = result.success;
-			    res->status_message = result.message;
-		    });
-	}
-
-	/// See ControlApiGate::Close.
-	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
-
-private:
-	std::shared_ptr<ControlApiGate> gate_;
-	rclcpp::Service<mujoco_ros_msgs::srv::AttachModel>::SharedPtr attach_;
-	rclcpp::Service<mujoco_ros_msgs::srv::DetachBody>::SharedPtr detach_;
-};
-
 // Launch overrides are declared automatically, so a joint's values are a double-array parameter under the prefix.
 std::map<std::string, std::vector<double>> ReadJointArrays(const rclcpp::Node &node, const std::string &prefix)
 {
@@ -1159,41 +1071,25 @@ InitialJointStates ReadInitialJointStates(const rclcpp::Node &node)
 	return states;
 }
 
-#define MJR_SERVE(Type, name, method)                                                                                 \
-	servers_.push_back(node.create_service<Type>(                                                                      \
-	    "~/" name, [bodies = bodies_](const std::shared_ptr<Type::Request> req, std::shared_ptr<Type::Response> res) { \
-		    bodies->method(*req, *res);                                                                                 \
-	    }))
+// The callbacks own the bodies (and through them the gate), so one still running when the services are removed
+// stays valid.
+#define MJR_REGISTER_SERVICE(pkg, Type, name, method)                                    \
+	servers_.push_back(node.create_service<pkg::srv::Type>(                               \
+	    "~/" name, [bodies = bodies_](const std::shared_ptr<pkg::srv::Type::Request> req, \
+	                                  std::shared_ptr<pkg::srv::Type::Response> res) { bodies->method(*req, *res); }));
 
-class SimulationServices
+class StudioServices
 {
 public:
 	using Step       = mujoco_ros_msgs::action::Step;
 	using GoalHandle = rclcpp_action::ServerGoalHandle<Step>;
 
-	SimulationServices(rclcpp::Node &node, std::shared_ptr<ControlApiGate> gate)
-	    : bodies_(std::make_shared<ServiceBodies>(std::move(gate), [&node] { return ReadInitialJointStates(node); }))
+	// One gate for every service: a single drain and a single "host is shutting down" answer.
+	StudioServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
+	    : bodies_(std::make_shared<ServiceBodies>(std::make_shared<ControlApiGate>(core),
+	                                              [&node] { return ReadInitialJointStates(node); }))
 	{
-		MJR_SERVE(mujoco_ros_msgs::srv::SetPause, "set_pause", SetPause);
-		MJR_SERVE(std_srvs::srv::Empty, "reset", Reset);
-		MJR_SERVE(std_srvs::srv::Empty, "shutdown", Shutdown);
-		MJR_SERVE(mujoco_ros_msgs::srv::Reload, "reload", Reload);
-		MJR_SERVE(mujoco_ros_msgs::srv::ReloadWorld, "reload_world", ReloadWorld);
-		MJR_SERVE(mujoco_ros_msgs::srv::SetFloat, "set_rt_factor", SetRtFactor);
-		MJR_SERVE(std_srvs::srv::Empty, "load_initial_joint_states", LoadInitialJointStates);
-		MJR_SERVE(mujoco_ros_msgs::srv::SetGravity, "set_gravity", SetGravity);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetGravity, "get_gravity", GetGravity);
-		MJR_SERVE(mujoco_ros_msgs::srv::SetBodyState, "set_body_state", SetBodyState);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetBodyState, "get_body_state", GetBodyState);
-		MJR_SERVE(mujoco_ros_msgs::srv::SetGeomProperties, "set_geom_properties", SetGeomProperties);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetGeomProperties, "get_geom_properties", GetGeomProperties);
-		MJR_SERVE(mujoco_ros_msgs::srv::SetEqualityConstraintParameters, "set_eq_constraint_parameters",
-		          SetEqConstraints);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetEqualityConstraintParameters, "get_eq_constraint_parameters",
-		          GetEqConstraints);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetSimInfo, "get_sim_info", GetSimInfo);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetStateUint, "get_loading_request_state", GetLoadingState);
-		MJR_SERVE(mujoco_ros_msgs::srv::GetPluginStats, "get_plugin_stats", GetPluginStats);
+		MJR_STUDIO_SERVICES(MJR_REGISTER_SERVICE)
 		step_ = rclcpp_action::create_server<Step>(
 		    &node, "~/step",
 		    [](const rclcpp_action::GoalUUID &, std::shared_ptr<const Step::Goal>) {
@@ -1258,29 +1154,7 @@ private:
 	// Last, so the goal threads are joined before anything they use goes away.
 	StepWorkers workers_;
 };
-#undef MJR_SERVE
-
-class StudioServices
-{
-public:
-	StudioServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
-	    : gate_(std::make_shared<ControlApiGate>(core)), attach_(node, gate_), simulation_(node, gate_)
-	{
-	}
-
-	bool Drain(std::chrono::milliseconds timeout)
-	{
-		const bool attach_drained     = attach_.Drain(timeout);
-		const bool simulation_drained = simulation_.Drain(timeout);
-		return attach_drained && simulation_drained;
-	}
-
-private:
-	// One gate for every service: a single drain and a single "host is shutting down" answer.
-	std::shared_ptr<ControlApiGate> gate_;
-	AttachDetachServices attach_;
-	SimulationServices simulation_;
-};
+#undef MJR_REGISTER_SERVICE
 
 // Parameters come from launch overrides (automatically declared), so an absent key is simply unset. A key of the
 // wrong type throws rclcpp::exceptions::InvalidParameterTypeException.

@@ -277,13 +277,13 @@ def camel(snake):
 def live_services(server_cpp):
     """(DDS service name, ROS srv type or None for std_srvs/Empty) for every service the ROS 2 Studio RosAPI serves."""
     text = read(server_cpp)
+    table = read(pathlib.Path(server_cpp).with_name("studio_service_table.hpp"))
     services = []
+    # One X(msg_package, Type, "name", method) entry per service, shared by the ROS 1 and ROS 2 servers.
     for package, ros_type, name in re.findall(
-        r"MJR_SERVE\(\s*(\w+)::srv::(\w+)\s*,\s*\"(\w+)\"", text
+        r"^\s*X\(\s*(\w+)\s*,\s*(\w+)\s*,\s*\"(\w+)\"", table, re.M
     ):
         services.append((camel(name), None if package == "std_srvs" else ros_type))
-    for ros_type, name in re.findall(r"create_service<(\w+)>\(\s*\"~/(\w+)\"", text):
-        services.append((camel(name), ros_type))
     require(
         len(services) >= 20,
         f"found only {len(services)} services in {server_cpp}; parser out of date",
