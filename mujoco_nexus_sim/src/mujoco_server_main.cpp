@@ -3,6 +3,7 @@
 
 #include <mujoco/mujoco.h>
 #include <mujoco_nexus/description_bundle.hpp>
+#include <mujoco_nexus/studio/startup_settings.hpp>
 #include <mujoco_nexus/studio/studio_server.hpp>
 
 #include <cstdio>
@@ -121,20 +122,21 @@ int main(int argc, char **argv)
 
 	NoConfig config;
 	NoClock clock;
-	mujoco_nexus::studio::StudioServerOptions server;
-	server.gfx_mode        = options.gfx_mode;
-	server.modelfile       = options.model_file;
-	server.sim_time_rewind = options.sim_time_rewind;
-	server.config_source   = &config;
-	server.time_publisher  = &clock;
-	server.log_prefix      = kLogPrefix;
+	mujoco_nexus::studio::StartupSettings settings;
+	settings.gfx_mode        = options.gfx_mode;
+	settings.modelfile       = options.model_file;
+	settings.sim_time_rewind = options.sim_time_rewind;
+	settings.bundle          = options.description;
 	// No camera planes here, so a headless host has no frame consumer: no Filament, no Vulkan driver.
-	server.render_backend = !mujoco_nexus::studio::IsHeadlessGfxMode(options.gfx_mode);
+	mujoco_nexus::studio::StudioServerOptions server;
 	try {
-		server.bundle = mujoco_nexus::TryParseDescriptionBundleFromMap(options.description);
+		server = mujoco_nexus::studio::ToStudioServerOptions(settings, "");
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "%s initial load failed: %s\n", kLogPrefix, e.what());
 		return 1;
 	}
+	server.config_source  = &config;
+	server.time_publisher = &clock;
+	server.log_prefix     = kLogPrefix;
 	return mujoco_nexus::studio::RunStudioServer(server);
 }

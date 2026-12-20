@@ -9,6 +9,7 @@
 #include <mujoco_nexus/studio/description_prepare.hpp>
 #include <mujoco_nexus/ros/studio/description_source_resolve.hpp>
 #include <mujoco_nexus/studio/control_api_service.hpp>
+#include <mujoco_nexus/studio/startup_settings.hpp>
 #include <mujoco_nexus/ros/util.hpp>
 
 #include "studio_service_table.hpp"
@@ -281,26 +282,23 @@ InitialLoad ResolveBundleLoad(const std::string &modelfile, const DescriptionBun
 
 StudioServerOptions ToServerOptions(const ServerParams &params, const std::string &admin_hash)
 {
-	StudioServerOptions options;
-	// Headless uses Vulkan without a window, so it needs no display server but a Vulkan driver (GPU or lavapipe).
-	const bool headless = params.headless || params.no_render;
-	options.gfx_mode    = headless ? "vulkan_software" : "";
-	// Headless without camera planes has no frame consumer: no Filament, no Vulkan driver.
-	options.render_backend = !headless || PublishesCameras(params);
-	options.modelfile      = params.modelfile;
-	options.bundle         = TryParseDescriptionBundleFromMap(params.bundle);
+	StartupSettings settings;
+	settings.headless         = params.headless || params.no_render;
+	settings.camera_planes    = PublishesCameras(params);
+	settings.modelfile        = params.modelfile;
+	settings.bundle           = params.bundle;
+	settings.unpause          = params.unpause;
+	settings.eval_mode        = params.eval_mode;
+	settings.sim_time_rewind  = params.sim_time_rewind;
+	settings.web_viewer       = params.web_viewer;
+	settings.allow_web_active = params.allow_web_active;
+	settings.num_mj_threads   = params.num_mj_threads;
+	auto options              = ToStudioServerOptions(settings, admin_hash);
 	if (options.bundle.has_value()) {
 		options.resolve_initial_load = [modelfile = params.modelfile, bundle = *options.bundle] {
 			return ResolveBundleLoad(modelfile, bundle);
 		};
 	}
-	options.start_paused          = !params.unpause;
-	options.eval_mode             = params.eval_mode;
-	options.admin_hash            = admin_hash;
-	options.sim_time_rewind       = params.sim_time_rewind;
-	options.web_viewer            = params.web_viewer;
-	options.allow_web_active      = params.allow_web_active;
-	options.num_mj_threads        = params.num_mj_threads;
 	options.log_debug             = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };
 	options.web_viewer->log_debug = options.log_debug;
 	return options;

@@ -8,6 +8,7 @@
 #include <mujoco_nexus/dds/dds_time_publisher.hpp>
 #include <mujoco_nexus/description_bundle.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
+#include <mujoco_nexus/studio/startup_settings.hpp>
 #include <mujoco_nexus/studio/studio_server.hpp>
 
 #include <fastdds/dds/domain/DomainParticipant.hpp>
@@ -195,20 +196,19 @@ int main(int argc, char **argv)
 		std::unique_ptr<mujoco_nexus::dds::ControlApiAdapter> adapter;
 		bool adapter_failed = false;
 
-		mujoco_nexus::studio::StudioServerOptions server;
-		server.gfx_mode =
-		    config.GetString("gfx").value_or(config.GetBool("headless").value_or(false) ? "vulkan_software" : "");
+		mujoco_nexus::studio::StartupSettings settings;
+		settings.gfx_mode        = config.GetString("gfx").value_or("");
+		settings.headless        = config.GetBool("headless").value_or(false);
+		settings.modelfile       = config.GetString("model_file").value_or("");
+		settings.bundle          = DescriptionParameters(config);
+		settings.unpause         = config.GetBool("unpause").value_or(false);
+		settings.eval_mode       = eval_mode;
+		settings.sim_time_rewind = config.GetBool("sim_time_rewind").value_or(false);
 		// The Control API has no camera planes, so a headless host has no frame consumer: no Filament, no Vulkan driver.
-		server.render_backend  = !mujoco_nexus::studio::IsHeadlessGfxMode(server.gfx_mode);
-		server.modelfile       = config.GetString("model_file").value_or("");
-		server.start_paused    = !config.GetBool("unpause").value_or(false);
-		server.eval_mode       = eval_mode;
-		server.admin_hash      = options.admin_hash;
-		server.sim_time_rewind = config.GetBool("sim_time_rewind").value_or(false);
-		server.config_source   = &options.config;
-		server.time_publisher  = &clock;
-		server.log_prefix      = kLogPrefix;
-		server.bundle          = mujoco_nexus::TryParseDescriptionBundleFromMap(DescriptionParameters(config));
+		auto server           = mujoco_nexus::studio::ToStudioServerOptions(settings, options.admin_hash);
+		server.config_source  = &options.config;
+		server.time_publisher = &clock;
+		server.log_prefix     = kLogPrefix;
 		// The services call into the Core, so they exist only while the handle is valid. Quitting drains the requests
 		// already running first, since one would otherwise return through a destroyed Core.
 		server.on_ready = [&](mujoco_nexus::studio::StudioServerHandle &handle) {

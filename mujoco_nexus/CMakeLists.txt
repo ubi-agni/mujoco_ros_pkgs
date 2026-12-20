@@ -122,6 +122,7 @@ add_library(mujoco_nexus_studio SHARED
   src/studio/description_prepare.cpp
   src/studio/dropped_model.cpp
   src/studio/studio_server.cpp
+  src/studio/startup_settings.cpp
   src/studio/viewer_registry.cpp
   src/studio/web/asset_probe.cpp
   src/studio/web/drop_store.cpp
