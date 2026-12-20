@@ -246,6 +246,18 @@ add_test(NAME no_mujoco_env_test_residuals_detects_links
 )
 set_tests_properties(no_mujoco_env_test_residuals_detects_links PROPERTIES TIMEOUT 60)
 
+# Every service in the shared table must reach the host through the ControlApiGate (the shutdown answer and Drain).
+add_test(NAME studio_service_table_uses_the_gate
+  COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/studio/service_table_gate_audit.py
+    ${PROJECT_SOURCE_DIR}/src/studio/studio_service_table.hpp
+    ${PROJECT_SOURCE_DIR}/src/studio/ros_studio_server.cpp
+)
+add_test(NAME studio_service_table_gate_audit_detects_bypass
+  COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/studio/service_table_gate_audit.py --selftest
+)
+set_tests_properties(studio_service_table_uses_the_gate studio_service_table_gate_audit_detects_bypass
+  PROPERTIES TIMEOUT 30)
+
 # A visible Studio needs an X display; headless (vulkan_software) needs a Vulkan driver instead. Studio persists its
 # settings in $HOME/.mujoco.ini, so tests point HOME into the build tree.
 set(MJR_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
