@@ -6,6 +6,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -19,20 +20,61 @@ class MiddlewareCore;
 
 namespace mujoco_nexus::studio {
 
-/// Flavor-neutral bodies of the simulation ROS services and the step action on the Studio host. Each wraps one Core
+/// Flavor-neutral bodies of the simulation control services and the step action on the Studio host. Each wraps one Core
 /// seam and nothing else: it carries no apply path of its own. Any refusal (bad admin hash, unsupported request,
 /// host failure) comes back as success=false with the reason, so a caller never mistakes it for an applied edit.
-/// Orientations are ROS order (x y z w); the Core takes MuJoCo's (w x y z), and the conversion is made here.
+/// Orientations are named-field quaternions; the Core takes MuJoCo's (w x y z), and the conversion is made here, so a
+/// flavor never orders quaternion components itself.
 struct ServiceOutcome
 {
 	bool success = false;
 	std::string message;
 };
 
-struct RosPose
+/// A rotation as four coefficients, the identity by default. Components are stored x y z w and are never normalized
+/// here: a caller that needs a unit quaternion normalizes it, and the Control API refuses a zero one. The factories
+/// name the order they take, so no caller has to remember it.
+class Quaternion
+{
+public:
+	Quaternion() = default;
+
+	static Quaternion FromXYZW(double x, double y, double z, double w)
+	{
+		Quaternion q;
+		q.coeffs_ = { x, y, z, w };
+		return q;
+	}
+	static Quaternion FromWXYZ(double w, double x, double y, double z) { return FromXYZW(x, y, z, w); }
+
+	double x() const noexcept { return coeffs_[0]; }
+	double y() const noexcept { return coeffs_[1]; }
+	double z() const noexcept { return coeffs_[2]; }
+	double w() const noexcept { return coeffs_[3]; }
+	double &x() noexcept { return coeffs_[0]; }
+	double &y() noexcept { return coeffs_[1]; }
+	double &z() noexcept { return coeffs_[2]; }
+	double &w() noexcept { return coeffs_[3]; }
+
+	bool AllFinite() const noexcept
+	{
+		return std::isfinite(coeffs_[0]) && std::isfinite(coeffs_[1]) && std::isfinite(coeffs_[2]) &&
+		       std::isfinite(coeffs_[3]);
+	}
+	double Norm() const noexcept
+	{
+		return std::sqrt(coeffs_[0] * coeffs_[0] + coeffs_[1] * coeffs_[1] + coeffs_[2] * coeffs_[2] +
+		                 coeffs_[3] * coeffs_[3]);
+	}
+
+private:
+	std::array<double, 4> coeffs_{ 0.0, 0.0, 0.0, 1.0 }; // x y z w
+};
+
+struct Pose
 {
 	std::array<double, 3> position{};
-	std::array<double, 4> orientation_xyzw{ 0.0, 0.0, 0.0, 1.0 };
+	Quaternion orientation;
 };
 
 ServiceOutcome HandleSetPause(middleware::MiddlewareCore &core, bool paused, const std::string &admin_hash);
@@ -49,7 +91,7 @@ ServiceOutcome HandleReload(middleware::MiddlewareCore &core, const std::string 
 /// Empty `model` rebuilds the session's world; otherwise `model` is a world file path (not MJCF text) the session
 /// switches to. `pose`, when `set_pose`, places the robot in world coordinates instead of at the world's spawn frame.
 ServiceOutcome HandleReloadWorld(middleware::MiddlewareCore &core, const std::string &model,
-                                 const std::string &admin_hash, bool set_pose, const RosPose &pose);
+                                 const std::string &admin_hash, bool set_pose, const Pose &pose);
 /// 0 = unbound, otherwise a multiple of real time. Goes through PluginControlApi, which does not check the hash.
 ServiceOutcome HandleSetRealTimeFactor(middleware::MiddlewareCore &core, double factor, const std::string &admin_hash);
 ServiceOutcome HandleLoadInitialJointStates(middleware::MiddlewareCore &core, const InitialJointStates &states);
@@ -69,7 +111,7 @@ struct BodyStateRequest
 	/// Frame the pose and twist are given in. Empty or "world" only: the Studio host has no transform tree.
 	std::string pose_frame;
 	std::string twist_frame;
-	RosPose pose;
+	Pose pose;
 	/// Linear x y z, angular x y z.
 	std::array<double, 6> twist{};
 	double mass = 0.0;
@@ -81,7 +123,7 @@ ServiceOutcome HandleSetBodyState(middleware::MiddlewareCore &core, const BodySt
 struct BodyStateResult : ServiceOutcome
 {
 	std::string name;
-	RosPose pose;
+	Pose pose;
 	std::array<double, 6> twist{};
 	double mass = 0.0;
 };
@@ -125,7 +167,7 @@ struct EqParameters
 	std::string element1, element2;
 	double torquescale = 0.0;
 	std::array<double, 3> anchor{};
-	RosPose relpose;
+	Pose relpose;
 	/// 1 to 5 coefficients for joint and tendon constraints, missing ones zero; always five when read.
 	std::vector<double> polycoef;
 };
@@ -179,15 +221,17 @@ struct StepResult : ServiceOutcome
 StepResult HandleStep(middleware::MiddlewareCore &core, unsigned num_steps,
                       const std::function<bool()> &cancel_requested, const std::function<void(unsigned)> &feedback);
 
-inline constexpr char kRosApiClosedMessage[] = "The Studio host is shutting down";
+inline constexpr char kControlApiClosedMessage[] = "The Studio host is shutting down";
 
-/// Lets the services outlive the Core they call into, as AttachDetachGate does: service callbacks run on a ROS
-/// executor thread, so one may still be blocked on the host when Studio quits. The owner of the Core calls Close()
-/// before the Core is destroyed. A call that arrives after Close() fails without touching the Core.
-class RosApiGate
+/// Lets every control surface outlive the Core it calls into: service callbacks run on a transport executor thread,
+/// so one may still be blocked on the host when Studio quits. All flavors (ROS, DDS) route every `Handle*` call,
+/// attach and detach included, through one gate per Core. The owner of the Core calls Close() before the Core is
+/// destroyed; Close() may be called more than once. A call that arrives after Close() fails without touching the
+/// Core.
+class ControlApiGate
 {
 public:
-	explicit RosApiGate(middleware::MiddlewareCore &core) : core_(core) {}
+	explicit ControlApiGate(middleware::MiddlewareCore &core) : core_(core) {}
 
 	/// Runs `fn(core)`, whose result derives from ServiceOutcome, unless the gate is closed; then the result is a
 	/// failure saying the host is shutting down.
@@ -195,11 +239,12 @@ public:
 	auto Run(Fn &&fn) -> std::invoke_result_t<Fn, middleware::MiddlewareCore &>
 	{
 		using Result = std::invoke_result_t<Fn, middleware::MiddlewareCore &>;
+		static_assert(std::is_base_of_v<ServiceOutcome, Result>, "a gated call must return a ServiceOutcome");
 		const Call call(*this);
 		if (!call.admitted()) {
 			Result closed;
 			closed.success = false;
-			closed.message = kRosApiClosedMessage;
+			closed.message = kControlApiClosedMessage;
 			return closed;
 		}
 		return fn(core_);
@@ -213,7 +258,7 @@ private:
 	class Call
 	{
 	public:
-		explicit Call(RosApiGate &gate) : gate_(gate), admitted_(gate.Enter()) {}
+		explicit Call(ControlApiGate &gate) : gate_(gate), admitted_(gate.Enter()) {}
 		~Call()
 		{
 			if (admitted_) {
@@ -225,7 +270,7 @@ private:
 		bool admitted() const { return admitted_; }
 
 	private:
-		RosApiGate &gate_;
+		ControlApiGate &gate_;
 		bool admitted_;
 	};
 

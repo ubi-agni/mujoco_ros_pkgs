@@ -281,11 +281,11 @@ TEST_F(RosApiReloadWorld, PathWithoutPoseUsesTheWorldsSpawnFrame)
 	EXPECT_FALSE(backend_.reload_world_pose.has_value());
 }
 
-TEST_F(RosApiReloadWorld, SetPoseConvertsRosToCoreOrientation)
+TEST_F(RosApiReloadWorld, SetPoseConvertsToCoreOrientation)
 {
-	RosPose pose;
-	pose.position         = { 1.0, 2.0, 3.0 };
-	pose.orientation_xyzw = { 0.1, 0.2, 0.3, 0.9 }; // ROS: x y z w
+	Pose pose;
+	pose.position    = { 1.0, 2.0, 3.0 };
+	pose.orientation = Quaternion::FromXYZW(0.1, 0.2, 0.3, 0.9);
 
 	const auto result = HandleReloadWorld(core_, world_.string(), backend_.admin_hash, true, pose);
 
@@ -298,9 +298,9 @@ TEST_F(RosApiReloadWorld, SetPoseConvertsRosToCoreOrientation)
 
 TEST_F(RosApiReloadWorld, RefusesUnusablePoseBeforeTheHost)
 {
-	RosPose zero_quat;
-	zero_quat.orientation_xyzw = { 0, 0, 0, 0 };
-	RosPose not_finite;
+	Pose zero_quat;
+	zero_quat.orientation = Quaternion::FromXYZW(0, 0, 0, 0);
+	Pose not_finite;
 	not_finite.position = { std::nan(""), 0, 0 };
 
 	EXPECT_FALSE(HandleReloadWorld(core_, world_.string(), backend_.admin_hash, true, zero_quat).success);
@@ -747,25 +747,52 @@ public:
 	std::promise<void> release;
 };
 
-TEST(RosApiGate, CallsAfterCloseFailWithoutReachingHost)
+TEST(ControlApiGate, CallsAfterCloseFailWithoutReachingHost)
 {
 	FakeControlBackend backend;
 	MiddlewareCore core(backend);
-	RosApiGate gate(core);
+	ControlApiGate gate(core);
 	ASSERT_TRUE(gate.Close(std::chrono::milliseconds(0)));
 
 	const auto result = gate.Run([](MiddlewareCore &c) { return HandleReset(c); });
 
 	EXPECT_FALSE(result.success);
-	EXPECT_EQ(result.message, kRosApiClosedMessage);
+	EXPECT_EQ(result.message, kControlApiClosedMessage);
 	EXPECT_EQ(backend.reset_requests, 0);
 }
 
-TEST(RosApiGate, OpenGateDispatchesToHost)
+TEST(Quaternion, FactoriesNameTheirOrderAndDefaultIsIdentity)
+{
+	const auto from_xyzw = Quaternion::FromXYZW(0.1, 0.2, 0.3, 0.9);
+	const auto from_wxyz = Quaternion::FromWXYZ(0.9, 0.1, 0.2, 0.3);
+	EXPECT_EQ(from_xyzw.x(), from_wxyz.x());
+	EXPECT_EQ(from_xyzw.y(), from_wxyz.y());
+	EXPECT_EQ(from_xyzw.z(), from_wxyz.z());
+	EXPECT_EQ(from_xyzw.w(), from_wxyz.w());
+	EXPECT_EQ(from_xyzw.w(), 0.9);
+
+	const Quaternion identity;
+	EXPECT_EQ(identity.w(), 1.0);
+	EXPECT_EQ(identity.x(), 0.0);
+	EXPECT_TRUE(identity.AllFinite());
+	EXPECT_FALSE(Quaternion::FromXYZW(0, 0, std::nan(""), 1).AllFinite());
+}
+
+TEST(ControlApiGate, CloseMayBeCalledAgain)
 {
 	FakeControlBackend backend;
 	MiddlewareCore core(backend);
-	RosApiGate gate(core);
+	ControlApiGate gate(core);
+
+	EXPECT_TRUE(gate.Close(std::chrono::milliseconds(0)));
+	EXPECT_TRUE(gate.Close(std::chrono::milliseconds(0)));
+}
+
+TEST(ControlApiGate, OpenGateDispatchesToHost)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	ControlApiGate gate(core);
 
 	const auto result = gate.Run([](MiddlewareCore &c) { return HandleReset(c); });
 
@@ -773,11 +800,11 @@ TEST(RosApiGate, OpenGateDispatchesToHost)
 	EXPECT_EQ(backend.reset_requests, 1);
 }
 
-TEST(RosApiGate, CloseWaitsForCallInFlight)
+TEST(ControlApiGate, CloseWaitsForCallInFlight)
 {
 	BlockingBackend backend;
 	MiddlewareCore core(backend);
-	RosApiGate gate(core);
+	ControlApiGate gate(core);
 	auto entered = backend.entered.get_future();
 	auto call =
 	    std::async(std::launch::async, [&] { return gate.Run([](MiddlewareCore &c) { return HandleReset(c); }); });

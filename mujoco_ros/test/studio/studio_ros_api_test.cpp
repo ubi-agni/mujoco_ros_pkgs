@@ -161,10 +161,10 @@ protected:
 	BodyStateRequest Move(double x, double y, double z)
 	{
 		BodyStateRequest request;
-		request.name                  = "box";
-		request.pose.position         = { x, y, z };
-		request.pose.orientation_xyzw = { 0.0, 0.0, 0.0, 1.0 };
-		request.set_pose              = true;
+		request.name             = "box";
+		request.pose.position    = { x, y, z };
+		request.pose.orientation = Quaternion::FromXYZW(0.0, 0.0, 0.0, 1.0);
+		request.set_pose         = true;
 		return request;
 	}
 
@@ -186,9 +186,9 @@ TEST_F(StudioRosApi, SetBodyStateMovesTheLiveBodyAndConvertsTheOrientation)
 {
 	auto request = Move(1.0, 2.0, 3.0);
 	// 90 degrees about z, ROS order x y z w.
-	const double s                = std::sqrt(0.5);
-	request.pose.orientation_xyzw = { 0.0, 0.0, s, s };
-	const auto out                = Run([&] { return HandleSetBodyState(core_, request, ""); });
+	const double s           = std::sqrt(0.5);
+	request.pose.orientation = Quaternion::FromXYZW(0.0, 0.0, s, s);
+	const auto out           = Run([&] { return HandleSetBodyState(core_, request, ""); });
 	ASSERT_TRUE(out.success) << out.message;
 
 	const int adr = QposAdr("box_free");
@@ -202,8 +202,8 @@ TEST_F(StudioRosApi, SetBodyStateMovesTheLiveBodyAndConvertsTheOrientation)
 	const auto state = Run([&] { return HandleGetBodyState(core_, "box", ""); });
 	ASSERT_TRUE(state.success) << state.message;
 	EXPECT_EQ(state.pose.position[2], 3.0);
-	EXPECT_DOUBLE_EQ(state.pose.orientation_xyzw[2], s);
-	EXPECT_DOUBLE_EQ(state.pose.orientation_xyzw[3], s);
+	EXPECT_DOUBLE_EQ(state.pose.orientation.z(), s);
+	EXPECT_DOUBLE_EQ(state.pose.orientation.w(), s);
 }
 
 TEST_F(StudioRosApi, SetBodyStateOnAJointedBodyIsRefusedAndNothingMoves)

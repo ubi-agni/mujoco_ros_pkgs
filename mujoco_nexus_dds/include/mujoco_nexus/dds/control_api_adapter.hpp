@@ -31,9 +31,9 @@ struct ControlApiAdapterOptions
 
 /**
  * The Control API services over FastDDS request/reply topics: `<namespace><service>/Request` and `.../Reply`.
- * Each request is answered through the flavor-neutral Handle* body the ROS services use, behind the same RosApiGate,
- * and every received request gets a reply with its RequestHeader copied in. Requests are served one at a time on a
- * thread of the adapter's own, never on a FastDDS listener thread.
+ * Each request is answered through the flavor-neutral Handle* body the ROS services use, behind the same
+ * ControlApiGate, and every received request gets a reply with its RequestHeader copied in. Requests are served one at
+ * a time on a thread of the adapter's own, never on a FastDDS listener thread.
  *
  * Shutdown and Reset take the admin hash of the request, unlike the ROS Empty services.
  *
@@ -56,7 +56,7 @@ public:
 	ControlApiAdapter(const ControlApiAdapter &)            = delete;
 	ControlApiAdapter &operator=(const ControlApiAdapter &) = delete;
 
-	/// See RosApiGate::Close: later requests are answered as refused without touching the Core. A running step goal
+	/// See ControlApiGate::Close: later requests are answered as refused without touching the Core. A running step goal
 	/// is canceled. False when a request was still running on the Core after `timeout`.
 	bool Drain(std::chrono::milliseconds timeout);
 	/// The served service names, in the topic form (`set_pause`, ..., `step/goal`).

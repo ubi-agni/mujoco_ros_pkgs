@@ -377,14 +377,14 @@ void Answer(const ServiceOutcome &outcome, Reply &reply)
 	reply.status_message(outcome.message);
 }
 
-// --- payload conversions; orientations stay ROS order (x y z w), which the Handle* bodies take ---
+// --- payload conversions; the Handle* bodies take named-field quaternions and order them for the Core ---
 
-studio::RosPose ToRosPose(const Pose &pose)
+studio::Pose ToApiPose(const Pose &pose)
 {
-	studio::RosPose out;
-	out.position         = { pose.position().x(), pose.position().y(), pose.position().z() };
-	out.orientation_xyzw = { pose.orientation().x(), pose.orientation().y(), pose.orientation().z(),
-		                      pose.orientation().w() };
+	studio::Pose out;
+	out.position    = { pose.position().x(), pose.position().y(), pose.position().z() };
+	out.orientation = studio::Quaternion::FromXYZW(pose.orientation().x(), pose.orientation().y(),
+	                                               pose.orientation().z(), pose.orientation().w());
 	return out;
 }
 
@@ -397,15 +397,15 @@ Vec3 ToVec3(double x, double y, double z)
 	return out;
 }
 
-Pose FromRosPose(const studio::RosPose &in)
+Pose FromApiPose(const studio::Pose &in)
 {
 	Pose out;
 	out.position(ToVec3(in.position[0], in.position[1], in.position[2]));
 	Quat orientation;
-	orientation.x(in.orientation_xyzw[0]);
-	orientation.y(in.orientation_xyzw[1]);
-	orientation.z(in.orientation_xyzw[2]);
-	orientation.w(in.orientation_xyzw[3]);
+	orientation.x(in.orientation.x());
+	orientation.y(in.orientation.y());
+	orientation.z(in.orientation.z());
+	orientation.w(in.orientation.w());
 	out.orientation(orientation);
 	return out;
 }
@@ -422,7 +422,7 @@ studio::EqParameters ToEqParameters(const EqualityConstraintParameters &msg)
 	out.element2    = msg.element2();
 	out.torquescale = msg.torquescale();
 	out.anchor      = { msg.anchor().x(), msg.anchor().y(), msg.anchor().z() };
-	out.relpose     = ToRosPose(msg.relpose());
+	out.relpose     = ToApiPose(msg.relpose());
 	out.polycoef.assign(msg.polycoef().begin(), msg.polycoef().end());
 	return out;
 }
@@ -448,7 +448,7 @@ EqualityConstraintParameters FromEqParameters(const studio::EqParameters &in)
 	msg.element2(in.element2);
 	msg.torquescale(in.torquescale);
 	msg.anchor(ToVec3(in.anchor[0], in.anchor[1], in.anchor[2]));
-	msg.relpose(FromRosPose(in.relpose));
+	msg.relpose(FromApiPose(in.relpose));
 	msg.polycoef(in.polycoef);
 	return msg;
 }
@@ -604,7 +604,7 @@ RuntimeOptionsOutcome RuntimeOptionsCall(Fn &&fn)
 struct ControlApiAdapter::Impl
 {
 	Impl(fdds::DomainParticipant &participant, MiddlewareCore &core, ControlApiAdapterOptions adapter_options)
-	    : gate(core), attach_gate(core), options(std::move(adapter_options))
+	    : gate(core), options(std::move(adapter_options))
 	{
 		if (!options.topic_namespace.empty() && options.topic_namespace.back() != '/') {
 			options.topic_namespace += '/';
@@ -708,8 +708,7 @@ struct ControlApiAdapter::Impl
 	/// With step_mutex held.
 	std::shared_ptr<StepGoal> FindStepGoal(const GoalId &id) const;
 
-	studio::RosApiGate gate;
-	studio::AttachDetachGate attach_gate;
+	studio::ControlApiGate gate;
 	ControlApiAdapterOptions options;
 	std::unique_ptr<Entities> entities;
 	std::vector<std::unique_ptr<Endpoint>> services;
@@ -754,7 +753,7 @@ void ControlApiAdapter::Impl::RegisterServices()
 	Add<ReloadWorldRequestPubSubType, ReloadWorldReplyPubSubType>(
 	    "reload_world", [this](const ReloadWorldRequest &req, ReloadWorldReply &res) {
 		    Answer(gate.Run([&](MiddlewareCore &core) {
-			    return HandleReloadWorld(core, req.model(), req.admin_hash(), req.set_pose(), ToRosPose(req.pose()));
+			    return HandleReloadWorld(core, req.model(), req.admin_hash(), req.set_pose(), ToApiPose(req.pose()));
 		    }),
 		           res);
 	    });
@@ -794,7 +793,7 @@ void ControlApiAdapter::Impl::RegisterServices()
 		    const auto &state = req.state();
 		    BodyStateRequest request;
 		    request.name       = state.name();
-		    request.pose       = ToRosPose(state.pose());
+		    request.pose       = ToApiPose(state.pose());
 		    const auto &twist  = state.twist();
 		    request.twist      = { twist.linear().x(),  twist.linear().y(),  twist.linear().z(),
 			                        twist.angular().x(), twist.angular().y(), twist.angular().z() };
@@ -814,7 +813,7 @@ void ControlApiAdapter::Impl::RegisterServices()
 		    if (out.success) {
 			    BodyState state;
 			    state.name(out.name);
-			    state.pose(FromRosPose(out.pose));
+			    state.pose(FromApiPose(out.pose));
 			    Twist twist;
 			    twist.linear(ToVec3(out.twist[0], out.twist[1], out.twist[2]));
 			    twist.angular(ToVec3(out.twist[3], out.twist[4], out.twist[5]));
@@ -961,22 +960,25 @@ void ControlApiAdapter::Impl::RegisterServices()
 	    });
 }
 
-// The ROS attach_model / detach_body gate: it checks the payload and the hash, and blocks until the host's edit is
-// done.
+// The attach_model / detach_body services: they check the payload and the hash, and block until the host's edit is
+// done. They run behind the same gate as every other service.
 void ControlApiAdapter::Impl::RegisterAttachDetach()
 {
 	Add<AttachModelRequestPubSubType, AttachModelReplyPubSubType>(
 	    "attach_model", [this](const AttachModelRequest &req, AttachModelReply &res) {
-		    const auto out = attach_gate.AttachModel(req.admin_hash(), req.parent_name(), req.mjcf(), req.model_path());
+		    const auto out = gate.Run([&](MiddlewareCore &core) {
+			    return studio::HandleAttachModel(core, req.admin_hash(), req.parent_name(), req.mjcf(), req.model_path());
+		    });
 		    res.success(out.success);
-		    res.status_message(out.status_message);
+		    res.status_message(out.message);
 		    res.attached_body_name(out.attached_body_name);
 	    });
 	Add<DetachBodyRequestPubSubType, DetachBodyReplyPubSubType>(
 	    "detach_body", [this](const DetachBodyRequest &req, DetachBodyReply &res) {
-		    const auto out = attach_gate.DetachBody(req.admin_hash(), req.body_name());
+		    const auto out = gate.Run(
+		        [&](MiddlewareCore &core) { return studio::HandleDetachBody(core, req.admin_hash(), req.body_name()); });
 		    res.success(out.success);
-		    res.status_message(out.status_message);
+		    res.status_message(out.message);
 	    });
 }
 
@@ -996,7 +998,7 @@ void ControlApiAdapter::Impl::RegisterStep()
 		    {
 			    std::lock_guard<std::mutex> lock(step_mutex);
 			    if (draining.load()) {
-				    return refuse(studio::kRosApiClosedMessage);
+				    return refuse(studio::kControlApiClosedMessage);
 			    }
 			    if (active_step_goal != nullptr) {
 				    std::lock_guard<std::mutex> active_lock(active_step_goal->mutex);
@@ -1009,7 +1011,7 @@ void ControlApiAdapter::Impl::RegisterStep()
 			    }
 			    goal = std::make_shared<StepGoal>(req.goal_id(), req.num_steps());
 			    if (!step_workers.Start([this, goal] { RunStepGoal(*goal); })) {
-				    return refuse(studio::kRosApiClosedMessage);
+				    return refuse(studio::kControlApiClosedMessage);
 			    }
 			    active_step_goal = goal;
 			    step_goals.push_back(goal);
@@ -1131,13 +1133,12 @@ ControlApiAdapter::~ControlApiAdapter() = default;
 bool ControlApiAdapter::Drain(std::chrono::milliseconds timeout)
 {
 	impl_->draining.store(true);
-	const bool control_drained = impl_->gate.Close(timeout);
-	const bool attach_drained  = impl_->attach_gate.Close(timeout);
+	const bool drained = impl_->gate.Close(timeout);
 	// A goal thread ends with its gate call, so it is joined only once the gate has drained.
-	if (control_drained) {
+	if (drained) {
 		impl_->step_workers.Join();
 	}
-	return control_drained && attach_drained;
+	return drained;
 }
 
 std::vector<std::string> ControlApiAdapter::ServiceNames() const

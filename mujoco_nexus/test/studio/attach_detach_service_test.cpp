@@ -27,7 +27,7 @@ TEST(AttachDetachService, AttachModelRejectsBothPayloads)
 	const auto result = HandleAttachModel(core, backend.admin_hash, "world", "<mujoco/>", "/tmp/model.xml");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_NE(result.status_message.find("exactly one"), std::string::npos) << result.status_message;
+	EXPECT_NE(result.message.find("exactly one"), std::string::npos) << result.message;
 	EXPECT_TRUE(result.attached_body_name.empty());
 	EXPECT_EQ(backend.attach_calls, 0);
 }
@@ -40,7 +40,7 @@ TEST(AttachDetachService, AttachModelRejectsEmptyPayload)
 	const auto result = HandleAttachModel(core, backend.admin_hash, "world", "", "");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_NE(result.status_message.find("exactly one"), std::string::npos) << result.status_message;
+	EXPECT_NE(result.message.find("exactly one"), std::string::npos) << result.message;
 	EXPECT_TRUE(result.attached_body_name.empty());
 	EXPECT_EQ(backend.attach_calls, 0);
 }
@@ -53,7 +53,7 @@ TEST(AttachDetachService, AttachModelRejectsEmptyParent)
 	const auto result = HandleAttachModel(core, backend.admin_hash, "", "<mujoco/>", "");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_NE(result.status_message.find("parent_name"), std::string::npos) << result.status_message;
+	EXPECT_NE(result.message.find("parent_name"), std::string::npos) << result.message;
 	EXPECT_TRUE(result.attached_body_name.empty());
 	EXPECT_EQ(backend.attach_calls, 0);
 }
@@ -65,7 +65,7 @@ TEST(AttachDetachService, AttachModelDispatchesMjcfToHost)
 
 	const auto result = HandleAttachModel(core, backend.admin_hash, "arm", "<mujoco/>", "");
 
-	EXPECT_TRUE(result.success) << result.status_message;
+	EXPECT_TRUE(result.success) << result.message;
 	EXPECT_EQ(result.attached_body_name, backend.attach_result_name);
 	EXPECT_EQ(backend.attach_calls, 1);
 	EXPECT_EQ(backend.last_attach_kind, "string");
@@ -80,7 +80,7 @@ TEST(AttachDetachService, AttachModelDispatchesPathToHost)
 
 	const auto result = HandleAttachModel(core, backend.admin_hash, "world", "", "/tmp/model.xml");
 
-	EXPECT_TRUE(result.success) << result.status_message;
+	EXPECT_TRUE(result.success) << result.message;
 	EXPECT_EQ(result.attached_body_name, backend.attach_result_name);
 	EXPECT_EQ(backend.last_attach_kind, "path");
 	EXPECT_EQ(backend.last_attach_payload, "/tmp/model.xml");
@@ -94,7 +94,7 @@ TEST(AttachDetachService, AttachModelReportsBadAdminHash)
 	const auto result = HandleAttachModel(core, "wrong", "world", "<mujoco/>", "");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_FALSE(result.status_message.empty());
+	EXPECT_FALSE(result.message.empty());
 	EXPECT_EQ(backend.attach_calls, 0);
 }
 
@@ -107,7 +107,7 @@ TEST(AttachDetachService, AttachModelReportsHostFailure)
 	const auto result = HandleAttachModel(core, backend.admin_hash, "world", "<mujoco/>", "");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_EQ(result.status_message, "Attach failed");
+	EXPECT_EQ(result.message, "Attach failed");
 	EXPECT_TRUE(result.attached_body_name.empty());
 }
 
@@ -118,7 +118,7 @@ TEST(AttachDetachService, DetachBodyDispatchesToHost)
 
 	const auto result = HandleDetachBody(core, backend.admin_hash, "sphere");
 
-	EXPECT_TRUE(result.success) << result.status_message;
+	EXPECT_TRUE(result.success) << result.message;
 	EXPECT_EQ(backend.detach_calls, 1);
 	EXPECT_EQ(backend.last_detach_body, "sphere");
 }
@@ -131,7 +131,7 @@ TEST(AttachDetachService, DetachBodyReportsBadAdminHash)
 	const auto result = HandleDetachBody(core, "wrong", "sphere");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_FALSE(result.status_message.empty());
+	EXPECT_FALSE(result.message.empty());
 	EXPECT_EQ(backend.detach_calls, 0);
 }
 
@@ -144,7 +144,7 @@ TEST(AttachDetachService, DetachBodyReportsHostFailure)
 	const auto result = HandleDetachBody(core, backend.admin_hash, "sphere");
 
 	EXPECT_FALSE(result.success);
-	EXPECT_EQ(result.status_message, "Detach failed");
+	EXPECT_EQ(result.message, "Detach failed");
 }
 
 // Blocks inside the host until released, as an attach waiting for Studio's physics thread does.
@@ -161,44 +161,48 @@ public:
 	std::promise<void> release;
 };
 
-TEST(AttachDetachGate, CallsAfterCloseFailWithoutReachingHost)
+TEST(ControlApiGateAttachDetach, CallsAfterCloseFailWithoutReachingHost)
 {
 	FakeControlBackend backend;
 	MiddlewareCore core(backend);
-	AttachDetachGate gate(core);
+	ControlApiGate gate(core);
 	ASSERT_TRUE(gate.Close(std::chrono::milliseconds(0)));
 
-	const auto attach = gate.AttachModel(backend.admin_hash, "world", "<mujoco/>", "");
-	const auto detach = gate.DetachBody(backend.admin_hash, "sphere");
+	const auto attach =
+	    gate.Run([&](MiddlewareCore &c) { return HandleAttachModel(c, backend.admin_hash, "world", "<mujoco/>", ""); });
+	const auto detach = gate.Run([&](MiddlewareCore &c) { return HandleDetachBody(c, backend.admin_hash, "sphere"); });
 
 	EXPECT_FALSE(attach.success);
-	EXPECT_FALSE(attach.status_message.empty());
+	EXPECT_EQ(attach.message, kControlApiClosedMessage);
 	EXPECT_FALSE(detach.success);
-	EXPECT_FALSE(detach.status_message.empty());
+	EXPECT_EQ(detach.message, kControlApiClosedMessage);
 	EXPECT_EQ(backend.attach_calls, 0);
 	EXPECT_EQ(backend.detach_calls, 0);
 }
 
-TEST(AttachDetachGate, OpenGateDispatchesToHost)
+TEST(ControlApiGateAttachDetach, OpenGateDispatchesToHost)
 {
 	FakeControlBackend backend;
 	MiddlewareCore core(backend);
-	AttachDetachGate gate(core);
+	ControlApiGate gate(core);
 
-	const auto result = gate.AttachModel(backend.admin_hash, "world", "<mujoco/>", "");
+	const auto result =
+	    gate.Run([&](MiddlewareCore &c) { return HandleAttachModel(c, backend.admin_hash, "world", "<mujoco/>", ""); });
 
-	EXPECT_TRUE(result.success) << result.status_message;
+	EXPECT_TRUE(result.success) << result.message;
 	EXPECT_EQ(result.attached_body_name, backend.attach_result_name);
 }
 
-TEST(AttachDetachGate, CloseWaitsForCallInFlight)
+TEST(ControlApiGateAttachDetach, CloseWaitsForCallInFlight)
 {
 	BlockingBackend backend;
 	MiddlewareCore core(backend);
-	AttachDetachGate gate(core);
+	ControlApiGate gate(core);
 	auto entered = backend.entered.get_future();
-	auto call =
-	    std::async(std::launch::async, [&] { return gate.AttachModel(backend.admin_hash, "world", "<mujoco/>", ""); });
+	auto call    = std::async(std::launch::async, [&] {
+      return gate.Run(
+          [&](MiddlewareCore &c) { return HandleAttachModel(c, backend.admin_hash, "world", "<mujoco/>", ""); });
+   });
 	ASSERT_EQ(entered.wait_for(std::chrono::seconds(10)), std::future_status::ready);
 
 	// The call still uses the Core, so Close must report that it did not drain.

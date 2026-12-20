@@ -80,40 +80,38 @@ Result FailedWith(const std::exception &e)
 	return result;
 }
 
-bool ValidPose(const RosPose &pose, std::string &why)
+bool ValidPose(const Pose &pose, std::string &why)
 {
-	const double norm = std::sqrt(
-	    pose.orientation_xyzw[0] * pose.orientation_xyzw[0] + pose.orientation_xyzw[1] * pose.orientation_xyzw[1] +
-	    pose.orientation_xyzw[2] * pose.orientation_xyzw[2] + pose.orientation_xyzw[3] * pose.orientation_xyzw[3]);
-	if (!AllFinite(pose.position) || !AllFinite(pose.orientation_xyzw) || !(norm > 0.0)) {
+	const Quaternion &q = pose.orientation;
+	if (!AllFinite(pose.position) || !q.AllFinite() || !(q.Norm() > 0.0)) {
 		why = "the pose must be finite with a non-zero orientation";
 		return false;
 	}
 	return true;
 }
 
-// ROS orders a quaternion x y z w, MuJoCo w x y z.
-std::array<double, 4> ToMujocoQuat(const std::array<double, 4> &xyzw)
+// MuJoCo orders a quaternion w x y z; this is the only place that knows it.
+std::array<double, 4> ToMujocoQuat(const Quaternion &q)
 {
-	return { xyzw[3], xyzw[0], xyzw[1], xyzw[2] };
+	return { q.w(), q.x(), q.y(), q.z() };
 }
 
-std::array<double, 4> ToRosQuat(const double *wxyz)
+Quaternion FromMujocoQuat(const double *wxyz)
 {
-	return { wxyz[1], wxyz[2], wxyz[3], wxyz[0] };
+	return Quaternion::FromWXYZ(wxyz[0], wxyz[1], wxyz[2], wxyz[3]);
 }
 
-std::array<double, 7> ToMujocoPose(const RosPose &pose)
+std::array<double, 7> ToMujocoPose(const Pose &pose)
 {
-	const auto quat = ToMujocoQuat(pose.orientation_xyzw);
+	const auto quat = ToMujocoQuat(pose.orientation);
 	return { pose.position[0], pose.position[1], pose.position[2], quat[0], quat[1], quat[2], quat[3] };
 }
 
-RosPose FromMujocoPose(const double *pose)
+Pose FromMujocoPose(const double *pose)
 {
-	RosPose result;
-	result.position         = { pose[0], pose[1], pose[2] };
-	result.orientation_xyzw = ToRosQuat(pose + 3);
+	Pose result;
+	result.position    = { pose[0], pose[1], pose[2] };
+	result.orientation = FromMujocoQuat(pose + 3);
 	return result;
 }
 
@@ -196,7 +194,7 @@ ServiceOutcome HandleReload(middleware::MiddlewareCore &core, const std::string 
 }
 
 ServiceOutcome HandleReloadWorld(middleware::MiddlewareCore &core, const std::string &model,
-                                 const std::string &admin_hash, bool set_pose, const RosPose &pose)
+                                 const std::string &admin_hash, bool set_pose, const Pose &pose)
 {
 	return Guarded([&] {
 		if (!Authorized(core, admin_hash)) {
@@ -221,7 +219,7 @@ ServiceOutcome HandleReloadWorld(middleware::MiddlewareCore &core, const std::st
 			if (!ValidPose(pose, why)) {
 				return Refused("reload_world: " + why);
 			}
-			const auto quat = ToMujocoQuat(pose.orientation_xyzw);
+			const auto quat = ToMujocoQuat(pose.orientation);
 			placement       = WorldPlacement{ { pose.position[0], pose.position[1], pose.position[2] },
 				                               { quat[0], quat[1], quat[2], quat[3] } };
 		}
@@ -594,7 +592,7 @@ StepResult HandleStep(middleware::MiddlewareCore &core, unsigned num_steps,
 	}
 }
 
-bool RosApiGate::Enter()
+bool ControlApiGate::Enter()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (closed_) {
@@ -604,7 +602,7 @@ bool RosApiGate::Enter()
 	return true;
 }
 
-void RosApiGate::Leave()
+void ControlApiGate::Leave()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (--in_flight_ == 0) {
@@ -612,7 +610,7 @@ void RosApiGate::Leave()
 	}
 }
 
-bool RosApiGate::Close(std::chrono::milliseconds timeout)
+bool ControlApiGate::Close(std::chrono::milliseconds timeout)
 {
 	std::unique_lock<std::mutex> lock(mutex_);
 	closed_ = true;

@@ -365,25 +365,26 @@ void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &
 // The simulation service bodies, shared by both flavors: the message layouts are identical, so they are templates over
 // the request and response types, and each flavor only decides how a service is advertised. A refusal always reaches
 // the caller as success=false with the reason where the message has room for it; the others are logged.
-template <class Pose>
-RosPose ToRosPose(const Pose &pose)
+template <class MsgPose>
+mujoco_nexus::studio::Pose ToApiPose(const MsgPose &pose)
 {
-	RosPose out;
-	out.position         = { pose.position.x, pose.position.y, pose.position.z };
-	out.orientation_xyzw = { pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w };
+	mujoco_nexus::studio::Pose out;
+	out.position    = { pose.position.x, pose.position.y, pose.position.z };
+	out.orientation = mujoco_nexus::studio::Quaternion::FromXYZW(pose.orientation.x, pose.orientation.y,
+	                                                             pose.orientation.z, pose.orientation.w);
 	return out;
 }
 
-template <class Pose>
-void FromRosPose(const RosPose &in, Pose &pose)
+template <class MsgPose>
+void FromApiPose(const mujoco_nexus::studio::Pose &in, MsgPose &pose)
 {
 	pose.position.x    = in.position[0];
 	pose.position.y    = in.position[1];
 	pose.position.z    = in.position[2];
-	pose.orientation.x = in.orientation_xyzw[0];
-	pose.orientation.y = in.orientation_xyzw[1];
-	pose.orientation.z = in.orientation_xyzw[2];
-	pose.orientation.w = in.orientation_xyzw[3];
+	pose.orientation.x = in.orientation.x();
+	pose.orientation.y = in.orientation.y();
+	pose.orientation.z = in.orientation.z();
+	pose.orientation.w = in.orientation.w();
 }
 
 template <class Msg>
@@ -399,7 +400,7 @@ EqParameters ToEqParameters(const Msg &msg)
 	out.element2    = msg.element2;
 	out.torquescale = msg.torquescale;
 	out.anchor      = { msg.anchor.x, msg.anchor.y, msg.anchor.z };
-	out.relpose     = ToRosPose(msg.relpose);
+	out.relpose     = ToApiPose(msg.relpose);
 	out.polycoef.assign(msg.polycoef.begin(), msg.polycoef.end());
 	return out;
 }
@@ -423,7 +424,7 @@ void FromEqParameters(const EqParameters &in, Msg &msg)
 	msg.anchor.x                    = in.anchor[0];
 	msg.anchor.y                    = in.anchor[1];
 	msg.anchor.z                    = in.anchor[2];
-	FromRosPose(in.relpose, msg.relpose);
+	FromApiPose(in.relpose, msg.relpose);
 	msg.polycoef.assign(in.polycoef.begin(), in.polycoef.end());
 }
 
@@ -432,18 +433,18 @@ class ServiceBodies
 public:
 	using JointStatesReader = std::function<InitialJointStates()>;
 
-	ServiceBodies(middleware::MiddlewareCore &core, JointStatesReader read_joint_states)
-	    : gate_(core), read_joint_states_(std::move(read_joint_states))
+	ServiceBodies(std::shared_ptr<ControlApiGate> gate, JointStatesReader read_joint_states)
+	    : gate_(std::move(gate)), read_joint_states_(std::move(read_joint_states))
 	{
 	}
 
-	RosApiGate &gate() { return gate_; }
+	ControlApiGate &gate() { return *gate_; }
 
 	template <class Req, class Res>
 	bool SetPause(const Req &req, Res &res)
 	{
-		const auto out =
-		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleSetPause(core, req.paused, req.admin_hash); });
+		const auto out = gate().Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleSetPause(core, req.paused, req.admin_hash); });
 		res.success = Report("set_pause", out);
 		return true;
 	}
@@ -452,20 +453,20 @@ public:
 	template <class Req, class Res>
 	bool Reset(const Req &, Res &)
 	{
-		return Report("reset", gate_.Run([](middleware::MiddlewareCore &core) { return HandleReset(core); }));
+		return Report("reset", gate().Run([](middleware::MiddlewareCore &core) { return HandleReset(core); }));
 	}
 
 	template <class Req, class Res>
 	bool Shutdown(const Req &, Res &)
 	{
-		return Report("shutdown", gate_.Run([](middleware::MiddlewareCore &core) { return HandleShutdown(core); }));
+		return Report("shutdown", gate().Run([](middleware::MiddlewareCore &core) { return HandleShutdown(core); }));
 	}
 
 	template <class Req, class Res>
 	bool Reload(const Req &req, Res &res)
 	{
 		const auto out =
-		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleReload(core, req.model, req.admin_hash); });
+		    gate().Run([&](middleware::MiddlewareCore &core) { return HandleReload(core, req.model, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
 		return true;
@@ -474,8 +475,8 @@ public:
 	template <class Req, class Res>
 	bool ReloadWorld(const Req &req, Res &res)
 	{
-		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
-         return HandleReloadWorld(core, req.model, req.admin_hash, req.set_pose, ToRosPose(req.pose));
+		const auto out     = gate().Run([&](middleware::MiddlewareCore &core) {
+         return HandleReloadWorld(core, req.model, req.admin_hash, req.set_pose, ToApiPose(req.pose));
       });
 		res.success        = out.success;
 		res.status_message = out.message;
@@ -485,7 +486,7 @@ public:
 	template <class Req, class Res>
 	bool SetRtFactor(const Req &req, Res &res)
 	{
-		const auto out = gate_.Run(
+		const auto out = gate().Run(
 		    [&](middleware::MiddlewareCore &core) { return HandleSetRealTimeFactor(core, req.value, req.admin_hash); });
 		res.success = Report("set_rt_factor", out);
 		return true;
@@ -498,7 +499,7 @@ public:
 		try {
 			// Read per call so the latest parameters apply, and outside the gate: a read must not hold up quitting.
 			const InitialJointStates states = read_joint_states_();
-			out = gate_.Run([&](middleware::MiddlewareCore &core) { return HandleLoadInitialJointStates(core, states); });
+			out = gate().Run([&](middleware::MiddlewareCore &core) { return HandleLoadInitialJointStates(core, states); });
 		} catch (const std::exception &e) {
 			out.message = e.what();
 		}
@@ -508,7 +509,7 @@ public:
 	template <class Req, class Res>
 	bool SetGravity(const Req &req, Res &res)
 	{
-		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
+		const auto out     = gate().Run([&](middleware::MiddlewareCore &core) {
          return HandleSetGravity(core, { req.gravity[0], req.gravity[1], req.gravity[2] }, req.admin_hash);
       });
 		res.success        = out.success;
@@ -520,7 +521,7 @@ public:
 	bool GetGravity(const Req &req, Res &res)
 	{
 		const auto out =
-		    gate_.Run([&](middleware::MiddlewareCore &core) { return HandleGetGravity(core, req.admin_hash); });
+		    gate().Run([&](middleware::MiddlewareCore &core) { return HandleGetGravity(core, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
 		for (std::size_t i = 0; i < 3; ++i) {
@@ -536,7 +537,7 @@ public:
 		request.name        = req.state.name;
 		request.pose_frame  = req.state.pose.header.frame_id;
 		request.twist_frame = req.state.twist.header.frame_id;
-		request.pose        = ToRosPose(req.state.pose.pose);
+		request.pose        = ToApiPose(req.state.pose.pose);
 		const auto &twist   = req.state.twist.twist;
 		request.twist       = { twist.linear.x,  twist.linear.y,  twist.linear.z,
 			                     twist.angular.x, twist.angular.y, twist.angular.z };
@@ -545,7 +546,7 @@ public:
 		request.set_twist   = req.set_twist;
 		request.set_mass    = req.set_mass;
 		request.reset_qpos  = req.reset_qpos;
-		const auto out      = gate_.Run(
+		const auto out      = gate().Run(
           [&](middleware::MiddlewareCore &core) { return HandleSetBodyState(core, request, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
@@ -555,14 +556,14 @@ public:
 	template <class Req, class Res>
 	bool GetBodyState(const Req &req, Res &res)
 	{
-		const auto out = gate_.Run(
+		const auto out = gate().Run(
 		    [&](middleware::MiddlewareCore &core) { return HandleGetBodyState(core, req.name, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
 		if (out.success) {
 			res.state.name                 = out.name;
 			res.state.pose.header.frame_id = "world";
-			FromRosPose(out.pose, res.state.pose.pose);
+			FromApiPose(out.pose, res.state.pose.pose);
 			res.state.twist.header.frame_id = "world";
 			auto &twist                     = res.state.twist.twist;
 			twist.linear.x                  = out.twist[0];
@@ -590,7 +591,7 @@ public:
 		request.set_mass     = req.set_mass;
 		request.set_friction = req.set_friction;
 		request.set_size     = req.set_size;
-		const auto out       = gate_.Run(
+		const auto out       = gate().Run(
           [&](middleware::MiddlewareCore &core) { return HandleSetGeomProperties(core, request, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
@@ -600,7 +601,7 @@ public:
 	template <class Req, class Res>
 	bool GetGeomProperties(const Req &req, Res &res)
 	{
-		const auto out     = gate_.Run([&](middleware::MiddlewareCore &core) {
+		const auto out     = gate().Run([&](middleware::MiddlewareCore &core) {
          return HandleGetGeomProperties(core, req.geom_name, req.admin_hash);
       });
 		res.success        = out.success;
@@ -628,7 +629,7 @@ public:
 		for (const auto &msg : req.parameters) {
 			parameters.push_back(ToEqParameters(msg));
 		}
-		const auto out = gate_.Run(
+		const auto out = gate().Run(
 		    [&](middleware::MiddlewareCore &core) { return HandleSetEqConstraints(core, parameters, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
@@ -639,7 +640,7 @@ public:
 	bool GetEqConstraints(const Req &req, Res &res)
 	{
 		const std::vector<std::string> names(req.names.begin(), req.names.end());
-		const auto out = gate_.Run(
+		const auto out = gate().Run(
 		    [&](middleware::MiddlewareCore &core) { return HandleGetEqConstraints(core, names, req.admin_hash); });
 		res.success        = out.success;
 		res.status_message = out.message;
@@ -652,7 +653,7 @@ public:
 	template <class Req, class Res>
 	bool GetSimInfo(const Req &, Res &res)
 	{
-		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetSimInfo(core); });
+		const auto out = gate().Run([](middleware::MiddlewareCore &core) { return HandleGetSimInfo(core); });
 		if (!Report("get_sim_info", out)) {
 			// The response has no failure field; a default one would read as an idle, invalid model.
 			return false;
@@ -673,7 +674,7 @@ public:
 	template <class Req, class Res>
 	bool GetLoadingState(const Req &, Res &res)
 	{
-		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetLoadingState(core); });
+		const auto out = gate().Run([](middleware::MiddlewareCore &core) { return HandleGetLoadingState(core); });
 		if (!Report("get_loading_request_state", out)) {
 			return false;
 		}
@@ -685,7 +686,7 @@ public:
 	template <class Req, class Res>
 	bool GetPluginStats(const Req &, Res &res)
 	{
-		const auto out = gate_.Run([](middleware::MiddlewareCore &core) { return HandleGetPluginStats(core); });
+		const auto out = gate().Run([](middleware::MiddlewareCore &core) { return HandleGetPluginStats(core); });
 		if (!Report("get_plugin_stats", out)) {
 			return false;
 		}
@@ -711,7 +712,7 @@ private:
 		return out.success;
 	}
 
-	RosApiGate gate_;
+	std::shared_ptr<ControlApiGate> gate_;
 	JointStatesReader read_joint_states_;
 };
 
@@ -792,34 +793,37 @@ private:
 class AttachDetachServices
 {
 public:
-	AttachDetachServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
-	    : gate_(std::make_shared<AttachDetachGate>(core))
+	AttachDetachServices(::ros::NodeHandle &nh, std::shared_ptr<ControlApiGate> gate)
+	    : gate_(std::move(gate))
 	    , attach_(nh.advertiseService("attach_model", &AttachDetachServices::Attach, this))
 	    , detach_(nh.advertiseService("detach_body", &AttachDetachServices::Detach, this))
 	{
 	}
 
-	/// See AttachDetachGate::Close.
+	/// See ControlApiGate::Close.
 	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
 
 private:
 	bool Attach(mujoco_ros_msgs::AttachModel::Request &req, mujoco_ros_msgs::AttachModel::Response &res)
 	{
-		const auto result      = gate_->AttachModel(req.admin_hash, req.parent_name, req.mjcf, req.model_path);
+		const auto result      = gate_->Run([&](middleware::MiddlewareCore &core) {
+         return HandleAttachModel(core, req.admin_hash, req.parent_name, req.mjcf, req.model_path);
+      });
 		res.success            = result.success;
-		res.status_message     = result.status_message;
+		res.status_message     = result.message;
 		res.attached_body_name = result.attached_body_name;
 		return true;
 	}
 	bool Detach(mujoco_ros_msgs::DetachBody::Request &req, mujoco_ros_msgs::DetachBody::Response &res)
 	{
-		const auto result  = gate_->DetachBody(req.admin_hash, req.body_name);
+		const auto result = gate_->Run(
+		    [&](middleware::MiddlewareCore &core) { return HandleDetachBody(core, req.admin_hash, req.body_name); });
 		res.success        = result.success;
-		res.status_message = result.status_message;
+		res.status_message = result.message;
 		return true;
 	}
 
-	std::shared_ptr<AttachDetachGate> gate_;
+	std::shared_ptr<ControlApiGate> gate_;
 	::ros::ServiceServer attach_;
 	::ros::ServiceServer detach_;
 };
@@ -866,8 +870,8 @@ InitialJointStates ReadInitialJointStates(const ::ros::NodeHandle &nh)
 class SimulationServices
 {
 public:
-	SimulationServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
-	    : bodies_(std::make_shared<ServiceBodies>(core, [nh] { return ReadInitialJointStates(nh); }))
+	SimulationServices(::ros::NodeHandle &nh, std::shared_ptr<ControlApiGate> gate)
+	    : bodies_(std::make_shared<ServiceBodies>(std::move(gate), [nh] { return ReadInitialJointStates(nh); }))
 	{
 		MJR_SERVE(mujoco_ros_msgs::SetPause, "set_pause", SetPause);
 		MJR_SERVE(std_srvs::Empty, "reset", Reset);
@@ -892,7 +896,7 @@ public:
 		step_->start();
 	}
 
-	/// See RosApiGate::Close.
+	/// See ControlApiGate::Close.
 	bool Drain(std::chrono::milliseconds timeout) { return bodies_->gate().Close(timeout); }
 
 private:
@@ -933,7 +937,10 @@ private:
 class StudioServices
 {
 public:
-	StudioServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core) : attach_(nh, core), simulation_(nh, core) {}
+	StudioServices(::ros::NodeHandle &nh, middleware::MiddlewareCore &core)
+	    : gate_(std::make_shared<ControlApiGate>(core)), attach_(nh, gate_), simulation_(nh, gate_)
+	{
+	}
 
 	bool Drain(std::chrono::milliseconds timeout)
 	{
@@ -943,6 +950,8 @@ public:
 	}
 
 private:
+	// One gate for every service: a single drain and a single "host is shutting down" answer.
+	std::shared_ptr<ControlApiGate> gate_;
 	AttachDetachServices attach_;
 	SimulationServices simulation_;
 };
@@ -1088,8 +1097,7 @@ private:
 class AttachDetachServices
 {
 public:
-	AttachDetachServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
-	    : gate_(std::make_shared<AttachDetachGate>(core))
+	AttachDetachServices(rclcpp::Node &node, std::shared_ptr<ControlApiGate> gate) : gate_(std::move(gate))
 	{
 		using mujoco_ros_msgs::srv::AttachModel;
 		using mujoco_ros_msgs::srv::DetachBody;
@@ -1097,25 +1105,29 @@ public:
 		attach_ = node.create_service<AttachModel>(
 		    "~/attach_model",
 		    [gate = gate_](const std::shared_ptr<AttachModel::Request> req, std::shared_ptr<AttachModel::Response> res) {
-			    const auto result       = gate->AttachModel(req->admin_hash, req->parent_name, req->mjcf, req->model_path);
+			    const auto result       = gate->Run([&](middleware::MiddlewareCore &core) {
+                return HandleAttachModel(core, req->admin_hash, req->parent_name, req->mjcf, req->model_path);
+             });
 			    res->success            = result.success;
-			    res->status_message     = result.status_message;
+			    res->status_message     = result.message;
 			    res->attached_body_name = result.attached_body_name;
 		    });
 		detach_ = node.create_service<DetachBody>(
 		    "~/detach_body",
 		    [gate = gate_](const std::shared_ptr<DetachBody::Request> req, std::shared_ptr<DetachBody::Response> res) {
-			    const auto result   = gate->DetachBody(req->admin_hash, req->body_name);
+			    const auto result   = gate->Run([&](middleware::MiddlewareCore &core) {
+                return HandleDetachBody(core, req->admin_hash, req->body_name);
+             });
 			    res->success        = result.success;
-			    res->status_message = result.status_message;
+			    res->status_message = result.message;
 		    });
 	}
 
-	/// See AttachDetachGate::Close.
+	/// See ControlApiGate::Close.
 	bool Drain(std::chrono::milliseconds timeout) { return gate_->Close(timeout); }
 
 private:
-	std::shared_ptr<AttachDetachGate> gate_;
+	std::shared_ptr<ControlApiGate> gate_;
 	rclcpp::Service<mujoco_ros_msgs::srv::AttachModel>::SharedPtr attach_;
 	rclcpp::Service<mujoco_ros_msgs::srv::DetachBody>::SharedPtr detach_;
 };
@@ -1159,8 +1171,8 @@ public:
 	using Step       = mujoco_ros_msgs::action::Step;
 	using GoalHandle = rclcpp_action::ServerGoalHandle<Step>;
 
-	SimulationServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
-	    : bodies_(std::make_shared<ServiceBodies>(core, [&node] { return ReadInitialJointStates(node); }))
+	SimulationServices(rclcpp::Node &node, std::shared_ptr<ControlApiGate> gate)
+	    : bodies_(std::make_shared<ServiceBodies>(std::move(gate), [&node] { return ReadInitialJointStates(node); }))
 	{
 		MJR_SERVE(mujoco_ros_msgs::srv::SetPause, "set_pause", SetPause);
 		MJR_SERVE(std_srvs::srv::Empty, "reset", Reset);
@@ -1192,7 +1204,7 @@ public:
 		    [this](const std::shared_ptr<GoalHandle> goal) { OnAccepted(goal); });
 	}
 
-	/// See RosApiGate::Close. The goal threads end with the gate, so they are joined once it has drained.
+	/// See ControlApiGate::Close. The goal threads end with the gate, so they are joined once it has drained.
 	bool Drain(std::chrono::milliseconds timeout)
 	{
 		const bool drained = bodies_->gate().Close(timeout);
@@ -1251,7 +1263,8 @@ private:
 class StudioServices
 {
 public:
-	StudioServices(rclcpp::Node &node, middleware::MiddlewareCore &core) : attach_(node, core), simulation_(node, core)
+	StudioServices(rclcpp::Node &node, middleware::MiddlewareCore &core)
+	    : gate_(std::make_shared<ControlApiGate>(core)), attach_(node, gate_), simulation_(node, gate_)
 	{
 	}
 
@@ -1263,6 +1276,8 @@ public:
 	}
 
 private:
+	// One gate for every service: a single drain and a single "host is shutting down" answer.
+	std::shared_ptr<ControlApiGate> gate_;
 	AttachDetachServices attach_;
 	SimulationServices simulation_;
 };
