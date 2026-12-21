@@ -17,13 +17,17 @@ The types come from `mujoco_nexus_dds_msgs` (hand-written IDL, generated with
 The package is opt-in. Without `BUILD_FASTDDS=ON` it builds nothing, so a ROS
 workspace that finds it is unaffected. Build it in a ROS-free overlay on top of
 `mujoco_nexus`, with the plain FastDDS 3.6.2 install first on
-`CMAKE_PREFIX_PATH` and `LD_LIBRARY_PATH`:
+`CMAKE_PREFIX_PATH`:
 
 ```bash
 export CMAKE_PREFIX_PATH=<fastdds-3.6.2>:$CMAKE_PREFIX_PATH
-export LD_LIBRARY_PATH=<fastdds-3.6.2>/lib:$LD_LIBRARY_PATH
-colcon build --packages-up-to mujoco_nexus_dds --cmake-args -DBUILD_FASTDDS=ON
+ndev build --packages-up-to mujoco_nexus_dds --cmake-args -DBUILD_FASTDDS=ON
 ```
+
+> **Do not put `<fastdds-3.6.2>/lib` on `LD_LIBRARY_PATH`.**
+> The DDS binaries find it through RPATH.
+> On `LD_LIBRARY_PATH` it shadows ROS 2's FastRTPS, so every ROS 2 test in the same shell
+> (e.g. `studio_server_embed_test`) throws in `rclcpp::init` and the next one hangs until the ctest timeout.
 
 The binaries never load ROS FastRTPS or `rmw_fastrtps`: the two FastDDS builds
 cannot share a process. A test (`DdsTargetDoesNotLinkRmwFastrtps`) guards this.
