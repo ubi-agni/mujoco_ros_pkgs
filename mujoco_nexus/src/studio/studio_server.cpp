@@ -55,6 +55,73 @@ struct TempFile
 	}
 };
 
+// Everything one running host owns, declared in the order it must exist; destruction runs in the reverse order, so
+// each member outlives what depends on it:
+//   - backend, then the offscreen host: plugins hold offscreen cameras and the Core uses the backend;
+//   - factory before core: the factory outlives the Core that owns the plugins it built;
+//   - adapter after the factory is attached to the core, because it reads the Core's plugin state when built;
+//   - web_stack after the adapter, whose viewer registry the listener uses;
+//   - reload_world_worker after core and backend, so it is joined before they go (adapter.Shutdown() releases a
+//     waiting request first).
+// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
+struct HostParts
+{
+	HostParts(const StudioServerOptions &options, const InitialLoad &load)
+	    : initial_temp_file{ load.temp_file }
+	    , backend(options.eval_mode, options.log_debug)
+	    , offscreen(rendering::CreateRenderBackend())
+	    , core(backend)
+	{
+		if (load.world_reload.has_value()) {
+			backend.SetWorldReloadSession(*load.world_reload);
+		}
+		core.AttachPorts(*options.config_source, *options.time_publisher);
+		// Before the plugin factory exists, so no plugin can load without it.
+		core.SetDescriptionSnapshot(load.description);
+		core.SetAdminHash(options.admin_hash);
+		if (options.runtime_options) {
+			core.SetPendingRuntimeOptionsPatch(*options.runtime_options);
+		}
+		factory = options.plugin_factory ? options.plugin_factory(core, offscreen) : std::make_unique<NoPluginFactory>();
+		if (!factory) {
+			throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
+		}
+		core.AttachPluginFactory(*factory);
+		adapter =
+		    std::make_unique<StudioAdapter>(core, backend, offscreen, options.sim_time_rewind, options.allow_web_active);
+		// Queued until the first physics update, which drains it before Studio's first step.
+		if (options.start_paused.has_value()) {
+			core.SetPaused(*options.start_paused, false);
+		}
+	}
+
+	/// Starts the browser viewer when enabled. False, after printing why, when the listener cannot start.
+	bool StartWebViewer(const StudioServerOptions &options)
+	{
+		if (!options.web_viewer || !options.web_viewer->enable) {
+			return true;
+		}
+		try {
+			web_stack = std::make_unique<WebStack>(*options.web_viewer, adapter->Viewers());
+		} catch (const std::exception &e) {
+			std::fprintf(stderr, "%s web viewer failed to start: %s\n", options.log_prefix.c_str(), e.what());
+			return false;
+		}
+		web_stack->AttachTo(*adapter);
+		return true;
+	}
+
+	const TempFile initial_temp_file;
+	StudioControlBackend backend;
+	rendering::OffscreenHost offscreen;
+	std::unique_ptr<IPluginAdapterFactory> factory;
+	middleware::MiddlewareCore core;
+	std::unique_ptr<StudioAdapter> adapter;
+	std::unique_ptr<WebStack> web_stack;
+	ReloadWorldWorker reload_world_worker;
+	DroppedModelFiles dropped_files;
+};
+
 } // namespace
 
 void StudioServerHandle::SetRealTimeFactor(double rt_factor)
@@ -126,49 +193,17 @@ int RunStudioServer(const StudioServerOptions &options)
 		std::fprintf(stderr, "%s initial load failed: %s\n", prefix, e.what());
 		return 1;
 	}
-	const TempFile temp_file{ load.temp_file };
-
-	StudioControlBackend backend(options.eval_mode, options.log_debug);
-	if (load.world_reload.has_value()) {
-		backend.SetWorldReloadSession(*load.world_reload);
+	HostParts host(options, load);
+	if (!host.StartWebViewer(options)) {
+		return 1;
 	}
-	// Plugins hold offscreen cameras and come from the factory, so both outlive the Core that owns the plugins.
-	// Backend construction is inert; the offscreen context starts with the first render turn, which needs a consumer.
-	rendering::OffscreenHost offscreen(rendering::CreateRenderBackend());
-	std::unique_ptr<IPluginAdapterFactory> factory;
-	middleware::MiddlewareCore core(backend);
-	core.AttachPorts(*options.config_source, *options.time_publisher);
-	// Before the plugin factory exists, so no plugin can load without it.
-	core.SetDescriptionSnapshot(load.description);
-	core.SetAdminHash(options.admin_hash);
-	if (options.runtime_options) {
-		core.SetPendingRuntimeOptionsPatch(*options.runtime_options);
-	}
-	factory = options.plugin_factory ? options.plugin_factory(core, offscreen) : std::make_unique<NoPluginFactory>();
-	if (!factory) {
-		throw std::invalid_argument("RunStudioServer: the plugin factory builder returned no factory");
-	}
-	core.AttachPluginFactory(*factory);
-	StudioAdapter adapter(core, backend, offscreen, options.sim_time_rewind, options.allow_web_active);
-	// Queued until the first physics update, which drains it before Studio's first step.
-	if (options.start_paused.has_value()) {
-		core.SetPaused(*options.start_paused, false);
-	}
-
-	// Declared after the adapter, whose registry the listener uses.
-	std::unique_ptr<WebStack> web_stack;
-	if (options.web_viewer && options.web_viewer->enable) {
-		try {
-			web_stack = std::make_unique<WebStack>(*options.web_viewer, adapter.Viewers());
-		} catch (const std::exception &e) {
-			std::fprintf(stderr, "%s web viewer failed to start: %s\n", prefix, e.what());
-			return 1;
-		}
-		web_stack->AttachTo(adapter);
-	}
-
-	// Declared after the core and backend, so it is joined before they go; adapter.Shutdown() releases a waiting one.
-	ReloadWorldWorker reload_world_worker;
+	auto &backend             = host.backend;
+	auto &offscreen           = host.offscreen;
+	auto &core                = host.core;
+	auto &adapter             = *host.adapter;
+	auto &web_stack           = host.web_stack;
+	auto &reload_world_worker = host.reload_world_worker;
+	auto &dropped_files       = host.dropped_files;
 	StudioServerHandle handle(core, backend, web_stack ? &web_stack->listener() : nullptr);
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
@@ -215,7 +250,6 @@ int RunStudioServer(const StudioServerOptions &options)
          options.on_ready(handle);
       }
 	};
-	DroppedModelFiles dropped_files;
 	if (web_stack) {
 		web_stack->WireLauncher(config, adapter, { options.bundle, dropped_files, [&backend](const std::string &what) {
 			                                          backend.ControlLogError(what);
