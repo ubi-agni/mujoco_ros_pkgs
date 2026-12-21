@@ -124,6 +124,7 @@ add_library(mujoco_nexus_studio SHARED
   src/studio/studio_server.cpp
   src/studio/startup_settings.cpp
   src/studio/viewer_registry.cpp
+  src/studio/web_stack.cpp
   src/studio/web/asset_probe.cpp
   src/studio/web/drop_store.cpp
   src/studio/web/model_store.cpp

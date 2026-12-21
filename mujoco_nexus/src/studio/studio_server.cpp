@@ -6,6 +6,7 @@
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
 #include "dropped_model_files.hpp"
 #include "reload_world_worker.hpp"
+#include "web_stack.hpp"
 
 #include <mujoco_nexus/studio/dropped_model.hpp>
 #include <mujoco_nexus/studio/initial_load.hpp>
@@ -53,20 +54,6 @@ struct TempFile
 		}
 	}
 };
-
-// The listener closes a browser whose unsent messages exceed its per-socket limit; a message that cannot fit would
-// never arrive, so it is an error here rather than a disconnect there. A `/state` socket queues at most one payload.
-// A `/ui` socket can hold two batches: an ack timeout reopens the window while the previous batch is still unsent.
-constexpr std::size_t kMaxStatePayloadBytes = web::WebViewerListener::kMaxQueuedBytesPerSocket;
-constexpr std::size_t kMaxUiBatchBytes      = web::WebViewerListener::kMaxQueuedBytesPerSocket / 2;
-
-void CheckSendable(std::size_t bytes, std::size_t limit, const char *what)
-{
-	if (bytes > limit) {
-		throw std::runtime_error(std::string("web viewer: a ") + what + " of " + std::to_string(bytes) +
-		                         " bytes exceeds its per-browser limit of " + std::to_string(limit) + " bytes");
-	}
-}
 
 } // namespace
 
@@ -168,31 +155,21 @@ int RunStudioServer(const StudioServerOptions &options)
 		core.SetPaused(*options.start_paused, false);
 	}
 
-	// Declared after the adapter, whose registry the listener uses; the publisher, which feeds the listener, after it.
-	std::unique_ptr<web::WebViewerListener> listener;
-	std::unique_ptr<web::WebStatePublisher> publisher;
+	// Declared after the adapter, whose registry the listener uses.
+	std::unique_ptr<WebStack> web_stack;
 	if (options.web_viewer && options.web_viewer->enable) {
-		listener = std::make_unique<web::WebViewerListener>(*options.web_viewer, adapter.Viewers());
 		try {
-			listener->Start();
+			web_stack = std::make_unique<WebStack>(*options.web_viewer, adapter.Viewers());
 		} catch (const std::exception &e) {
 			std::fprintf(stderr, "%s web viewer failed to start: %s\n", prefix, e.what());
 			return 1;
 		}
-		publisher = std::make_unique<web::WebStatePublisher>(web::WebStatePublisher::Sink{
-		    .set_model = [&listener](std::vector<std::byte> bundle) { return listener->SetModel(std::move(bundle)); },
-		    .publish_state =
-		        [&listener](std::vector<std::byte> payload) {
-			        CheckSendable(payload.size(), kMaxStatePayloadBytes, "state payload");
-			        listener->PublishState(std::move(payload));
-		        },
-		    .client_count = [&listener] { return listener->ClientCount(); } });
-		adapter.AttachWebPublisher(*publisher);
+		web_stack->AttachTo(adapter);
 	}
 
 	// Declared after the core and backend, so it is joined before they go; adapter.Shutdown() releases a waiting one.
 	ReloadWorldWorker reload_world_worker;
-	StudioServerHandle handle(core, backend, listener.get());
+	StudioServerHandle handle(core, backend, web_stack ? &web_stack->listener() : nullptr);
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
 	config.gfx_mode       = options.gfx_mode;
@@ -238,99 +215,17 @@ int RunStudioServer(const StudioServerOptions &options)
          options.on_ready(handle);
       }
 	};
-	if (listener) {
-		using UiHolder                = web::WebViewerListener;
-		config.web_ui.enable          = true;
-		config.web_ui.may_mutate      = adapter.ViewerMutationGuard(UiHolder::kUiHolderId);
-		config.web_ui.viewer_role     = [&adapter] { return adapter.ViewerRoleStatus(UiHolder::kUiHolderId); };
-		config.web_ui.on_port_ready   = [&listener](mujoco::studio::WebUiPort *port) { listener->AttachUiPort(port); };
-		config.web_ui.on_port_closing = [&listener] { listener->DetachUiPort(); };
-		config.web_ui.window_open     = [&] {
-         // Asked every frame, so a failed state worker ends the server as soon as a failed listener would.
-         publisher->ThrowIfFailed();
-         return listener->UiWindowOpen();
-		};
-		// Only the Active holder's browser moves the camera itself; a Passive holder's camera still reaches the browser
-		// through the stream, moved by the host. A message that waited while the holder lost Active is discarded.
-		config.web_ui.adopt_client_camera = [&](mjvCamera &camera) {
-			const bool active  = adapter.ViewerRoleStatus(UiHolder::kUiHolderId).active;
-			const auto message = listener->TakeClientCamera();
-			if (active && message) {
-				publisher->AdoptClientCamera(camera, *message);
-			}
-			return active;
-		};
-		config.web_ui.publish_camera = [&publisher](const mujoco::studio::WebCameraView *view) {
-			if (view == nullptr) {
-				publisher->ClearControllerView();
-			} else {
-				publisher->SetControllerView(*view->camera, view->camera_index, view->mouse_focus, view->keyboard_focus);
-			}
-		};
-		// Every Web state follows the Active viewer's visualization, whichever kind holds Active.
-		config.web_ui.active_host = [&adapter]() -> std::optional<mujoco::studio::ViewerUiContext::Host> {
-			const auto kind = adapter.Viewers().ActiveKind();
-			if (!kind) {
-				return std::nullopt;
-			}
-			return *kind == ViewerKind::Web ? mujoco::studio::ViewerUiContext::Host::kWeb :
-			                                  mujoco::studio::ViewerUiContext::Host::kNative;
-		};
-		config.web_ui.publish_active_view = [&publisher](const mujoco::studio::ViewerUiContext *active) {
-			if (active == nullptr) {
-				publisher->ClearActiveViewState();
-			} else {
-				publisher->SetActiveViewState(web::SnapshotActiveView(*active));
-			}
-		};
-		config.web_ui.publish_frame = [&listener](std::vector<std::vector<std::byte>> messages, std::uint64_t frame_index,
-		                                          std::uint64_t session_generation) {
-			std::size_t bytes = 0;
-			for (const auto &message : messages) {
-				bytes += message.size();
-			}
-			CheckSendable(bytes, kMaxUiBatchBytes, "UI frame batch");
-			listener->PublishUiFrame(std::move(messages), frame_index, session_generation);
-		};
-	}
 	DroppedModelFiles dropped_files;
-	if (listener) {
-		// The listener keeps only files an Active browser UI uploaded.
-		config.web_ui.take_dropped_model = [&]() -> std::string {
-			return listener->TakeDroppedModel().value_or(std::string{});
-		};
-		// A URDF is converted here, on the LaunchStudio thread that loads it as the startup description is, and
-		// only after the uploader's guard allowed the load.
-		config.web_ui.prepare_dropped_model = [&](std::string uploaded) -> std::string {
-			try {
-				DroppedModelLoad dropped = PrepareDroppedModel(uploaded, options.bundle.value_or(DescriptionBundle{}));
-				dropped_files.Adopt(dropped.temp_file);
-				return dropped.model_file;
-			} catch (const std::exception &e) {
-				// A bad upload must not end the server.
-				backend.ControlLogError(std::string("Dropped model refused: ") + e.what());
-				return {};
-			}
-		};
-		config.web_ui.offer_download = [&](std::string filename, std::vector<std::byte> bytes) -> std::string {
-			try {
-				return listener->OfferDownload(std::move(filename), std::move(bytes));
-			} catch (const std::exception &e) {
-				backend.ControlLogError(std::string("Save model download refused: ") + e.what());
-				return {};
-			}
-		};
+	if (web_stack) {
+		web_stack->WireLauncher(config, adapter, { options.bundle, dropped_files, [&backend](const std::string &what) {
+			                                          backend.ControlLogError(what);
+		                                          } });
 	}
 	std::exception_ptr web_error;
 	config.on_app_quitting = [&] {
 		adapter.CloseHandleAdmission();
-		if (listener) {
-			publisher->Stop();
-			try {
-				listener->Stop();
-			} catch (...) {
-				web_error = std::current_exception();
-			}
+		if (web_stack) {
+			web_error = web_stack->Stop();
 		}
 		// Studio joins its physics thread after this; a physics step blocked on a render turn must wake first.
 		offscreen.Shutdown();
@@ -353,8 +248,8 @@ int RunStudioServer(const StudioServerOptions &options)
 	if (web_error) {
 		std::rethrow_exception(web_error);
 	}
-	if (publisher) {
-		publisher->ThrowIfFailed();
+	if (web_stack) {
+		web_stack->ThrowIfFailed();
 	}
 	return rc;
 }

@@ -54,6 +54,9 @@ add_mujoco_nexus_test(reload_world_worker_test SOURCES studio/reload_world_worke
 target_include_directories(reload_world_worker_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_mujoco_nexus_test(dropped_model_files_test SOURCES studio/dropped_model_files_test.cpp)
 target_include_directories(dropped_model_files_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_mujoco_nexus_test(web_stack_test SOURCES studio/web_stack_test.cpp)
+target_link_libraries(web_stack_test mujoco_nexus_studio)
+target_include_directories(web_stack_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(startup_settings_test mujoco_nexus_studio)
 
 # The same Handle* bodies against a live Studio host, embedded without a middleware. Needs an X display.
