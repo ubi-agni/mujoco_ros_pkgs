@@ -1,7 +1,14 @@
 name: Docker ROS 2
 
-# Weekly/manual image refresh, and reusable build for CI when docker inputs change.
-# PR/push path triggers live in ci.ros2.yaml (call this workflow, then test).
+# Reusable image resolver for CI, plus the weekly/manual refresh of the floating tag.
+#
+# CI calls this workflow (from_ci defaults to true). The image is chosen by the content of its inputs, see
+# .github/scripts/docker_image_tag.sh: <floating>-<hash12> is built once and reused by every push, amend or PR with the
+# same inputs. A PR never writes the floating tag; a push to hybrid-devel only points it at the hash tag already built
+# for the merged tree (a manifest copy, no rebuild). Old hash tags are pruned by docker.prune.yaml.
+#
+# The schedule/dispatch trigger refreshes the floating tag from hybrid-devel with fresh apt packages.
+# Note: inside a called workflow github.event_name is the CALLER's event, so from_ci is what tells the two uses apart.
 on:
   schedule:
     # 6 AM UTC every Sunday
@@ -9,118 +16,142 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      rebuild:
-        description: When false, succeed without building (CI caller no-op so matrix outputs propagate).
+      from_ci:
+        description: Resolve the image for a CI run (always true for callers).
         type: boolean
         required: false
         default: true
+    outputs:
+      image:
+        description: The image the CI run must use.
+        value: ${{ jobs.ready.outputs.image }}
 
-# Image tags are versioned: <stem>-mj<MUJOCO_VERSIONS>. This branch pushes only
-# versioned tags (no floating *-ci). Merge to hybrid-devel retags *-ci-devel; merge
-# to hybrid-main retags *-ci-latest (those retag jobs are not part of this workflow yet).
 env:
   MUJOCO_VERSIONS: 4.1.0
+  FLOATING: ubiagni/mujoco_ros:jazzy-ci-mj4.1.0
+  BUILD_ARGS: "ROS_DISTRO=jazzy MUJOCO_VERSIONS=4.1.0"
 
-# Fixed group (not github.workflow): CI may call this via workflow_call; using
-# github.workflow would collide with the caller concurrency group.
+# Fixed group (not github.workflow): CI calls this via workflow_call; github.workflow would collide with the caller.
+# Not cancelled: a half-pushed image is worse than a queued one.
 concurrency:
-  group: docker-ros2-image
-  cancel-in-progress: true
+  group: docker-ros2-image-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  push-gate:
-    name: Push skip gate
-    # Always run so job outputs propagate. Non-push / workflow_call → skip=false;
-    # push uses ci_push_skip.py (Version Bot; docker does not pass merged-PR bases).
+  resolve:
+    name: Resolve image tag
+    if: ${{ inputs.from_ci }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
-      skip: ${{ steps.skip.outputs.skip }}
+      image: ${{ steps.tag.outputs.image }}
+      hash_image: ${{ steps.tag.outputs.hash_image }}
+      exists: ${{ steps.tag.outputs.exists }}
+      can_push: ${{ steps.tag.outputs.can_push }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install pyyaml
-      - id: skip
-        name: Decide whether to skip docker push
+      - id: tag
         env:
-          SHA: ${{ github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [[ "${EVENT_NAME}" != "push" ]]; then
-            echo "skip=false" | tee -a "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          author_name=$(git log -1 --format=%an "${SHA}")
-          author_email=$(git log -1 --format=%ae "${SHA}")
-          python3 .versioning/scripts/ci_push_skip.py \
-            --author-name "${author_name}" --author-email "${author_email}"
-
-  # No-op success when CI calls with rebuild=false. A skipped reusable-workflow
-  # job empties downstream matrix outputs; this job keeps the caller green.
-  noop:
-    name: Skip image rebuild
-    needs: push-gate
-    if: ${{ !cancelled() && needs.push-gate.result != 'failure' && needs.push-gate.result != 'cancelled' && needs.push-gate.outputs.skip == 'false' && github.event_name == 'workflow_call' && inputs.rebuild == false }}
-    runs-on: ubuntu-24.04
-    steps:
-      - run: echo "Docker inputs unchanged; no image refresh."
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: .github/scripts/docker_image_tag.sh ros2 "${FLOATING}" "${BUILD_ARGS}"
 
   build:
-    needs: push-gate
-    if: ${{ !cancelled() && needs.push-gate.result != 'failure' && needs.push-gate.result != 'cancelled' && needs.push-gate.outputs.skip == 'false' && (github.event_name != 'workflow_call' || inputs.rebuild) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Jazzy/Noble only: Filament (Studio) needs GCC >= 13; Humble/Jammy are unsupported.
-        ROS_DISTRO: [jazzy]
+    name: Build image for these inputs
+    needs: resolve
+    if: ${{ inputs.from_ci && needs.resolve.outputs.exists == 'false' && needs.resolve.outputs.can_push == 'true' }}
     runs-on: ubuntu-latest
     permissions:
-      packages: write
       contents: read
-    env:
-      # Must match CI DOCKER_IMAGE (…/<distro>-ci-mj<MUJOCO>), not github.job.
-      # Job-level env cannot use the env context; keep the mj suffix in lockstep with
-      # workflow env MUJOCO_VERSIONS (used in steps below).
-      IMAGE: ubiagni/mujoco_ros:${{ matrix.ROS_DISTRO }}-ci-mj4.1.0
-
     steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push the hash tag
+        uses: docker/build-push-action@v5
+        with:
+          file: .docker/Dockerfile.ros2
+          build-args: |
+            ROS_DISTRO=jazzy
+            BASE_DOCKER_NAME=jazzy
+            MUJOCO_VERSIONS=${{ env.MUJOCO_VERSIONS }}
+            IMAGE_PREFIX=
+          push: true
+          # Layers come from the floating image: only what the change touched is rebuilt.
+          cache-from: type=registry,ref=${{ env.FLOATING }}
+          cache-to: type=inline
+          tags: ${{ needs.resolve.outputs.hash_image }}
+
+  ready:
+    name: Image ready
+    needs: [resolve, build]
+    if: ${{ always() && inputs.from_ci && needs.resolve.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ needs.resolve.outputs.image }}
+    steps:
+      - run: echo "Using ${{ needs.resolve.outputs.image }}"
+
+  # Merge to hybrid-devel: the floating tag now points at the image built for the merged inputs.
+  publish:
+    name: Point the floating tag at it
+    needs: [resolve, ready]
+    if: ${{ inputs.from_ci && github.event_name == 'push' && github.ref == 'refs/heads/hybrid-devel' && needs.resolve.outputs.can_push == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - run: docker buildx imagetools create -t "${FLOATING}" "${{ needs.resolve.outputs.hash_image }}"
+
+  # Weekly/manual: rebuild the floating tag from the checked-out ref with fresh apt packages, and its hash tag.
+  refresh:
+    name: Refresh the floating image
+    if: ${{ !inputs.from_ci }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
       - name: Check for apt updates
         uses: rhaschke/docker-run-action@main
         continue-on-error: true
         id: apt
         with:
-          image: ${{ env.IMAGE }}
+          image: ${{ env.FLOATING }}
           shell: bash
           run: |
             apt-get update
             have_updates=$(apt-get --simulate upgrade | grep -q "^0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.$" && echo false || echo true)
             echo "no_cache=$have_updates" >> "$GITHUB_OUTPUT"
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name != 'schedule' || steps.apt.outputs.no_cache }}
-      - name: Login to Container Registry
-        uses: docker/login-action@v3
+      - id: tag
+        env:
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: .github/scripts/docker_image_tag.sh ros2 "${FLOATING}" "${BUILD_ARGS}"
+      - uses: docker/setup-buildx-action@v3
+        if: ${{ github.event_name != 'schedule' || steps.apt.outputs.no_cache }}
+      - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build and push
         uses: docker/build-push-action@v5
-        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name != 'schedule' || steps.apt.outputs.no_cache }}
+        if: ${{ github.event_name != 'schedule' || steps.apt.outputs.no_cache }}
         with:
           file: .docker/Dockerfile.ros2
           build-args: |
-            ROS_DISTRO=${{ matrix.ROS_DISTRO }}
-            BASE_DOCKER_NAME=${{ matrix.ROS_DISTRO }}
+            ROS_DISTRO=jazzy
+            BASE_DOCKER_NAME=jazzy
             MUJOCO_VERSIONS=${{ env.MUJOCO_VERSIONS }}
-            IMAGE_PREFIX=${{ '' }}
+            IMAGE_PREFIX=
           push: true
           no-cache: ${{ steps.apt.outputs.no_cache || github.event_name == 'workflow_dispatch' }}
-          cache-from: type=registry,ref=${{ env.IMAGE }}
+          cache-from: type=registry,ref=${{ env.FLOATING }}
           cache-to: type=inline
-          tags: ${{ env.IMAGE }}
+          tags: |
+            ${{ env.FLOATING }}
+            ${{ steps.tag.outputs.hash_image }}
