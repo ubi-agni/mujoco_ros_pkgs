@@ -12,11 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <ros/package.h>
-#else
-#include <ament_index_cpp/get_package_share_directory.hpp>
-#endif
+#include <mujoco_nexus/share_dir.hpp>
 
 namespace mujoco_nexus::studio::web {
 
@@ -139,22 +135,10 @@ std::optional<fs::path> FindIndexOverlay()
 		}
 		throw std::runtime_error(std::string(kOverlayEnv) + " does not point at a readable index.html: " + env);
 	}
-	try {
-#if MJR_ROS_VERSION == ROS_1
-		const std::string share = ros::package::getPath("mujoco_nexus");
-		if (!share.empty()) {
-			if (auto path = ExistingFile(fs::path(share) / "web_client" / "index.html")) {
-				return path;
-			}
-		}
-#else
-		if (auto path = ExistingFile(fs::path(ament_index_cpp::get_package_share_directory("mujoco_nexus")) /
-		                             "web_client" / "index.html")) {
+	if (const auto share = NexusShareDir()) {
+		if (auto path = ExistingFile(*share / "web_client" / "index.html")) {
 			return path;
 		}
-#endif
-	} catch (const std::exception &) {
-		// Share not on the index yet (unit tests, plain CMake); fall through to the compile-time path.
 	}
 #ifdef MJR_WEB_CLIENT_INDEX_DEFAULT
 	if (auto path = ExistingFile(MJR_WEB_CLIENT_INDEX_DEFAULT)) {

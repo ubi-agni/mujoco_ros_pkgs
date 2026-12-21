@@ -114,7 +114,7 @@ void WebStack::WireLauncher(mujoco::studio::LauncherConfig &config, StudioAdapte
 	// only after the uploader's guard allowed the load.
 	config.web_ui.prepare_dropped_model = [this, support](std::string uploaded) -> std::string {
 		try {
-			DroppedModelLoad dropped = PrepareDroppedModel(uploaded, support.bundle.value_or(DescriptionBundle{}));
+			DroppedModelLoad dropped = PrepareDroppedModel(uploaded, support.bundle);
 			support.files.Adopt(dropped.temp_file);
 			return dropped.model_file;
 		} catch (const std::exception &e) {

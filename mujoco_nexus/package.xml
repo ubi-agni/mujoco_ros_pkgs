@@ -16,8 +16,6 @@
   <buildtool_depend condition="$ROS_VERSION == 2">ament_cmake</buildtool_depend>
 
   <!-- package:// resolution only; neither links a ROS middleware. -->
-  <depend condition="$ROS_VERSION == 1">roslib</depend>
-  <depend condition="$ROS_VERSION == 2">ament_index_cpp</depend>
   <depend>tinyxml2</depend>
   <depend>zlib</depend>
   <depend>boost</depend>

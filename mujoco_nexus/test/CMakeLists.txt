@@ -46,6 +46,7 @@ add_mujoco_nexus_test(model_edit_batch_test SOURCES middleware/model_edit_batch_
 add_mujoco_nexus_test(state_edit_plans_test SOURCES middleware/state_edit_plans_test.cpp)
 target_include_directories(state_edit_plans_test PRIVATE ${PROJECT_SOURCE_DIR}/src/middleware)
 add_mujoco_nexus_test(sim_time_policy_test SOURCES middleware/sim_time_policy_test.cpp)
+add_mujoco_nexus_test(share_dir_test SOURCES share_dir_test.cpp)
 
 # The Control API Handle* bodies and the attach/detach gate run without a middleware.
 add_mujoco_nexus_test(control_api_service_test SOURCES studio/control_api_service_test.cpp)

@@ -149,6 +149,7 @@ InitialLoad ConvertResolvedDescription(const std::string &modelfile, const Resol
 
 	MeshPrepOptions mesh_options;
 	mesh_options.convert_ascii_stl = options.convert_ascii_stl;
+	mesh_options.package_resolver  = options.package_resolver;
 	RobotCacheRef robot_ref;
 	std::string composed = SaveDescriptionToTempMjb(urdf_file.path(), srdf_file ? srdf_file->path() : "", world.get(),
 	                                                mesh_options, options.generate_actuators, options.attach_prefix,

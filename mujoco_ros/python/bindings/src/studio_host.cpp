@@ -43,6 +43,7 @@
 #include <mujoco_nexus/description_converter.hpp>
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_nexus/runtime_options.hpp>
+#include <mujoco_nexus/ros/package_resolver.hpp>
 #include <mujoco_nexus/ros/sensor_hub.hpp>
 #include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
 
@@ -1149,7 +1150,9 @@ void InitStudioHost(py::module_ &module)
 	    "load_model_from_description",
 	    [](const std::string &urdf_path, const std::string &srdf_path, bool generate_actuators,
 	       const std::string &attach_prefix) {
-		    std::string tmp_path = mujoco_nexus::SaveDescriptionToTempMjb(urdf_path, srdf_path, nullptr, {},
+		    mujoco_nexus::MeshPrepOptions mesh_options;
+		    mesh_options.package_resolver = mujoco_nexus::ros::MakeRosPackageResolver();
+		    std::string tmp_path = mujoco_nexus::SaveDescriptionToTempMjb(urdf_path, srdf_path, nullptr, mesh_options,
 		                                                                  generate_actuators, attach_prefix);
 		    TempMjbFileGuard tmp_file_guard(tmp_path);
 		    py::object mujoco_module = py::module_::import("mujoco");

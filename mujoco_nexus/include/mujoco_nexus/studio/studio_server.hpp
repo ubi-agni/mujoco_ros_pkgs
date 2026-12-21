@@ -86,6 +86,9 @@ struct StudioServerOptions
 	/// Initial load inputs, resolved by ResolveInitialLoad unless `resolve_initial_load` is set.
 	std::string modelfile;
 	std::optional<DescriptionBundle> bundle;
+	/// Resolves `package://` mesh URIs of the startup description and of models dropped into a browser. Only the ROS
+	/// flavors set it; unset refuses such URIs.
+	PackageResolver package_resolver;
 	/// Replaces ResolveInitialLoad, which reads file sources only. A flavor sets it to read topic sources too; it
 	/// runs on the RunStudioServer thread before Studio starts, and a throw fails the initial load like any other.
 	std::function<InitialLoad()> resolve_initial_load;

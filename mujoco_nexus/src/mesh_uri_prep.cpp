@@ -47,12 +47,6 @@
 #include <stdexcept>
 #include <string>
 
-#if MJR_ROS_VERSION == ROS_1
-#include <ros/package.h>
-#else
-#include <ament_index_cpp/get_package_share_directory.hpp>
-#endif
-
 namespace mujoco_nexus {
 
 namespace {
@@ -297,7 +291,7 @@ void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std:
 				throw std::runtime_error("Mesh URI prep: mesh element missing filename attribute");
 
 			const std::string original_uri = filename_attr;
-			std::filesystem::path abs      = NormalizeMeshUri(original_uri, urdf_file_parent);
+			std::filesystem::path abs      = NormalizeMeshUri(original_uri, urdf_file_parent, options.package_resolver);
 			const MeshContext context      = GetMeshContext(child);
 
 			if (context == MeshContext::Collision && IsGlbExtension(abs)) {
@@ -360,25 +354,9 @@ void ProcessMeshElements(tinyxml2::XMLElement *element, const std::optional<std:
 
 } // namespace
 
-std::string ResolvePackageShare(const std::string &package_name)
-{
-#if MJR_ROS_VERSION == ROS_1
-	std::string share = ros::package::getPath(package_name);
-	if (share.empty())
-		throw std::runtime_error("Mesh URI prep: cannot resolve package '" + package_name + "'");
-	return share;
-#else
-	try {
-		return ament_index_cpp::get_package_share_directory(package_name);
-	} catch (const std::exception &e) {
-		throw std::runtime_error(std::string("Mesh URI prep: cannot resolve package '") + package_name +
-		                         "': " + e.what());
-	}
-#endif
-}
-
 std::filesystem::path NormalizeMeshUri(const std::string &uri,
-                                       const std::optional<std::filesystem::path> &urdf_file_parent)
+                                       const std::optional<std::filesystem::path> &urdf_file_parent,
+                                       const PackageResolver &resolver)
 {
 	if (uri.empty())
 		throw std::runtime_error("Mesh URI prep: empty mesh filename");
@@ -396,7 +374,15 @@ std::filesystem::path NormalizeMeshUri(const std::string &uri,
 			throw std::runtime_error("Mesh URI prep: malformed package:// URI '" + uri + "'");
 		std::string pkg = rest.substr(0, slash);
 		std::string rel = rest.substr(slash + 1);
-		return std::filesystem::path(ResolvePackageShare(pkg)) / rel;
+		if (!resolver)
+			throw std::runtime_error("Mesh URI prep: '" + uri +
+			                         "' needs a package resolver, which only the ROS flavors provide; use a relative, "
+			                         "absolute or file:// path");
+		try {
+			return std::filesystem::path(resolver(pkg)) / rel;
+		} catch (const std::exception &e) {
+			throw std::runtime_error("Mesh URI prep: cannot resolve package '" + pkg + "': " + e.what());
+		}
 	}
 
 	std::filesystem::path p(path);

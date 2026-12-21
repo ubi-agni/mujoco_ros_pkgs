@@ -36,6 +36,8 @@
 
 #pragma once
 
+#include <mujoco_nexus/package_resolver.hpp>
+
 #include <map>
 #include <optional>
 #include <string>
@@ -77,6 +79,8 @@ struct DescriptionBundle
 	// Empty = attach to worldbody. Default matches ComposeOptions ("spawn_frame").
 	std::string world_frame = "spawn_frame";
 	BaseMode base_mode      = BaseMode::kAuto;
+	/// Set by a ROS flavor, never parsed from params. Unset refuses `package://` mesh URIs.
+	PackageResolver package_resolver;
 };
 
 // Returns std::nullopt when neither "urdf.source" nor "srdf.source" is

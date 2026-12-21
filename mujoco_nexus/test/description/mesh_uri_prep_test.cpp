@@ -92,14 +92,50 @@ TEST(MeshUriPrep, RelativeJoinsParent)
 	EXPECT_EQ(p, fs::path("/robot/dir/meshes/a.obj"));
 }
 
-TEST(MeshUriPrep, PackageShareResolvesMujocoNexus)
+TEST(MeshUriPrep, PackageUriUsesTheInjectedResolver)
 {
-	const std::string share = mujoco_nexus::ResolvePackageShare("mujoco_nexus");
-	ASSERT_FALSE(share.empty());
-	EXPECT_TRUE(fs::exists(fs::path(share) / "assets" / "default_world.xml"))
-	    << "expected installed/share assets; build+install overlay first";
-	auto p = mujoco_nexus::NormalizeMeshUri("package://mujoco_nexus/assets/default_world.xml", std::nullopt);
-	EXPECT_TRUE(fs::exists(p));
+	std::string asked;
+	const mujoco_nexus::PackageResolver resolver = [&asked](const std::string &name) {
+		asked = name;
+		return std::string("/share/") + name;
+	};
+	auto p = mujoco_nexus::NormalizeMeshUri("package://my_robot/meshes/a.obj", std::nullopt, resolver);
+	EXPECT_EQ(asked, "my_robot");
+	EXPECT_EQ(p, fs::path("/share/my_robot/meshes/a.obj"));
+}
+
+TEST(MeshUriPrep, PackageUriWithoutAResolverIsRefusedAndNamesTheFlavorLimit)
+{
+	try {
+		mujoco_nexus::NormalizeMeshUri("package://my_robot/meshes/a.obj", std::nullopt);
+		FAIL() << "expected std::runtime_error";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("ROS flavors"), std::string::npos) << e.what();
+	}
+}
+
+TEST(MeshUriPrep, ResolverFailureNamesThePackage)
+{
+	const mujoco_nexus::PackageResolver resolver = [](const std::string &) -> std::string {
+		throw std::runtime_error("not on the index");
+	};
+	try {
+		mujoco_nexus::NormalizeMeshUri("package://my_robot/a.obj", std::nullopt, resolver);
+		FAIL() << "expected std::runtime_error";
+	} catch (const std::runtime_error &e) {
+		EXPECT_NE(std::string(e.what()).find("my_robot"), std::string::npos) << e.what();
+		EXPECT_NE(std::string(e.what()).find("not on the index"), std::string::npos) << e.what();
+	}
+}
+
+TEST(MeshUriPrep, ResolverIsNotConsultedForPlainPaths)
+{
+	const mujoco_nexus::PackageResolver resolver = [](const std::string &) -> std::string {
+		throw std::logic_error("must not be called");
+	};
+	EXPECT_EQ(mujoco_nexus::NormalizeMeshUri("/tmp/foo.obj", std::nullopt, resolver), fs::path("/tmp/foo.obj"));
+	EXPECT_EQ(mujoco_nexus::NormalizeMeshUri("file:///tmp/foo.obj", std::nullopt, resolver), fs::path("/tmp/foo.obj"));
+	EXPECT_EQ(mujoco_nexus::NormalizeMeshUri("meshes/a.obj", fs::path("/r"), resolver), fs::path("/r/meshes/a.obj"));
 }
 
 TEST(MeshUriPrep, UnknownSchemeThrows)
@@ -121,6 +157,27 @@ TEST(MeshUriPrep, GlbRewritesToSiblingStl)
 	EXPECT_EQ(prep.working_urdf.find("meshes/visual"), std::string::npos);
 	ASSERT_EQ(prep.basename_to_dir.count("Link0_body.STL"), 1u);
 	EXPECT_EQ(prep.basename_to_dir.at("Link0_body.STL"), (root / "meshes" / "visual").string() + "/");
+}
+
+TEST(MeshUriPrep, PrepareUrdfMeshesResolvesPackageUrisThroughTheOptions)
+{
+	auto share = fs::temp_directory_path() / "mesh_uri_pkg_share";
+	fs::create_directories(share / "meshes");
+	std::ofstream(share / "meshes" / "hull.obj") << kMinimalObj;
+	const std::string urdf =
+	    R"(<robot name="r"><link name="l"><collision><geometry><mesh filename="package://my_robot/meshes/hull.obj"/></geometry></collision></link></robot>)";
+
+	EXPECT_THROW(mujoco_nexus::PrepareUrdfMeshes(urdf, std::nullopt), std::runtime_error);
+
+	mujoco_nexus::MeshPrepOptions options;
+	options.package_resolver = [&share](const std::string &name) {
+		if (name != "my_robot")
+			throw std::runtime_error("unknown package " + name);
+		return share.string();
+	};
+	auto prep = mujoco_nexus::PrepareUrdfMeshes(urdf, std::nullopt, options);
+	ASSERT_EQ(prep.basename_to_dir.count("hull.obj"), 1u);
+	EXPECT_EQ(prep.basename_to_dir.at("hull.obj"), (share / "meshes").string() + "/");
 }
 
 TEST(MeshUriPrep, BasenameMapForObj)

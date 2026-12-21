@@ -13,6 +13,7 @@
 #include <mujoco_nexus/ros/util.hpp>
 
 #include "studio_service_table.hpp"
+#include <mujoco_nexus/ros/package_resolver.hpp>
 #include "web_viewer_params.hpp"
 
 #if MJR_ROS_VERSION == ROS_1
@@ -293,10 +294,12 @@ StudioServerOptions ToServerOptions(const ServerParams &params, const std::strin
 	if (params.num_steps > 0) {
 		settings.exit_after_steps = params.num_steps;
 	}
-	auto options = ToStudioServerOptions(settings, admin_hash);
+	auto options             = ToStudioServerOptions(settings, admin_hash);
+	options.package_resolver = MakeRosPackageResolver();
 	if (options.bundle.has_value()) {
-		options.resolve_initial_load = [modelfile = params.modelfile, bundle = *options.bundle] {
-			return ResolveBundleLoad(modelfile, bundle);
+		options.bundle->package_resolver = options.package_resolver;
+		options.resolve_initial_load     = [modelfile = params.modelfile, bundle = *options.bundle] {
+         return ResolveBundleLoad(modelfile, bundle);
 		};
 	}
 	options.log_debug             = [](const std::string &msg) { MJR_DEBUG("[mujoco_ros studio] %s", msg.c_str()); };

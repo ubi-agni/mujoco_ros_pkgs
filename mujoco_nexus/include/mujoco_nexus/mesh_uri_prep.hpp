@@ -38,6 +38,8 @@
 
 #include <mujoco_nexus/glb_visual_prep.hpp>
 
+#include <mujoco_nexus/package_resolver.hpp>
+
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -58,12 +60,14 @@ struct MeshPrepResult
 struct MeshPrepOptions
 {
 	bool convert_ascii_stl = false;
+	/// Resolves `package://` mesh URIs. Unset refuses them.
+	PackageResolver package_resolver;
 };
 
-std::string ResolvePackageShare(const std::string &package_name);
-
+/// `resolver` is only consulted for `package://` URIs; without one they throw std::runtime_error.
 std::filesystem::path NormalizeMeshUri(const std::string &uri,
-                                       const std::optional<std::filesystem::path> &urdf_file_parent);
+                                       const std::optional<std::filesystem::path> &urdf_file_parent,
+                                       const PackageResolver &resolver = {});
 
 MeshPrepResult PrepareUrdfMeshes(const std::string &urdf_text,
                                  const std::optional<std::filesystem::path> &urdf_file_parent,

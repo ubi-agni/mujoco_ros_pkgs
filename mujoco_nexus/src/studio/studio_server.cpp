@@ -185,10 +185,18 @@ int RunStudioServer(const StudioServerOptions &options)
 		std::fflush(stdout);
 	}
 
+	// The flavor's resolver rides on the conversion options, for the startup description and for dropped models alike.
+	std::optional<DescriptionBundle> startup_bundle = options.bundle;
+	if (startup_bundle) {
+		startup_bundle->package_resolver = options.package_resolver;
+	}
+	DescriptionBundle dropped_model_options = options.bundle.value_or(DescriptionBundle{});
+	dropped_model_options.package_resolver  = options.package_resolver;
+
 	InitialLoad load;
 	try {
 		load = options.resolve_initial_load ? options.resolve_initial_load() :
-		                                      ResolveInitialLoad(options.modelfile, options.bundle);
+		                                      ResolveInitialLoad(options.modelfile, startup_bundle);
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "%s initial load failed: %s\n", prefix, e.what());
 		return 1;
@@ -251,9 +259,9 @@ int RunStudioServer(const StudioServerOptions &options)
       }
 	};
 	if (web_stack) {
-		web_stack->WireLauncher(config, adapter, { options.bundle, dropped_files, [&backend](const std::string &what) {
-			                                          backend.ControlLogError(what);
-		                                          } });
+		web_stack->WireLauncher(config, adapter,
+		                        { dropped_model_options, dropped_files,
+		                          [&backend](const std::string &what) { backend.ControlLogError(what); } });
 	}
 	std::exception_ptr web_error;
 	config.on_app_quitting = [&] {

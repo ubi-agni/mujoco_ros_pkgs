@@ -19,10 +19,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
 if(ROS_VERSION EQUAL 1)
-  find_package(catkin REQUIRED COMPONENTS roslib mujoco_studio)
+  find_package(catkin REQUIRED COMPONENTS mujoco_studio)
 else()
   find_package(ament_cmake REQUIRED)
-  find_package(ament_index_cpp REQUIRED)
   find_package(mujoco_studio REQUIRED)
 endif()
 find_package(mujoco 4.1.0 REQUIRED)
@@ -63,7 +62,6 @@ set(MJR_NEXUS_WARNINGS
 )
 
 if(ROS_VERSION EQUAL 1)
-  # roslib stays private: consumers never see it, so plain CMake consumers can load this config.
   catkin_package(
     INCLUDE_DIRS include
     LIBRARIES ${PROJECT_NAME} mujoco_ros_render_core mujoco_nexus_studio
@@ -86,6 +84,7 @@ add_library(${PROJECT_NAME} SHARED
   src/extended_params.cpp
   src/description_text_inject.cpp
   src/description_converter.cpp
+  src/share_dir.cpp
   src/description_bundle.cpp
   src/mesh_uri_prep.cpp
   src/glb_visual_prep.cpp
@@ -101,13 +100,13 @@ target_link_libraries(${PROJECT_NAME} PUBLIC mujoco::mujoco tinyxml2::tinyxml2)
 target_compile_options(${PROJECT_NAME} PRIVATE ${MJR_NEXUS_WARNINGS})
 # Resolves the libmujoco.so this package stages next to it (see ConfigureStudio).
 set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "$ORIGIN")
-# Selects the package index that resolves package:// URIs.
-target_compile_definitions(${PROJECT_NAME} PRIVATE ROS_1=1 ROS_2=2 MJR_ROS_VERSION=${ROS_VERSION})
+# NexusShareDir() falls back to the source tree when the library runs from a build or devel space; it locates itself
+# with dladdr, so no ROS package index is involved. package:// URIs are resolved by the ROS flavors (PackageResolver).
+target_compile_definitions(${PROJECT_NAME} PRIVATE MJR_NEXUS_SHARE_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})
 if(ROS_VERSION EQUAL 1)
   target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${catkin_LIBRARIES})
-else()
-  target_link_libraries(${PROJECT_NAME} PRIVATE ament_index_cpp::ament_index_cpp)
 endif()
 
 add_subdirectory(render_core)
@@ -151,14 +150,11 @@ target_compile_features(mujoco_nexus_studio PRIVATE cxx_std_20)
 set_target_properties(mujoco_nexus_studio PROPERTIES INSTALL_RPATH "$ORIGIN")
 # asset_probe stages the packaged web_client/index.html overlay over pip wasm.
 target_compile_definitions(mujoco_nexus_studio PRIVATE
-  ROS_1=1 ROS_2=2 MJR_ROS_VERSION=${ROS_VERSION}
   MJR_WEB_CLIENT_INDEX_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/web_client/index.html"
 )
 if(ROS_VERSION EQUAL 1)
   target_include_directories(mujoco_nexus_studio SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
   target_link_libraries(mujoco_nexus_studio PRIVATE ${catkin_LIBRARIES})
-else()
-  target_link_libraries(mujoco_nexus_studio PRIVATE ament_index_cpp::ament_index_cpp)
 endif()
 
 # ROS-free Studio embed harness for in-process suites; built and installed only with the tests.

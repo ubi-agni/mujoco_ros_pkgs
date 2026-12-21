@@ -105,11 +105,16 @@ endif()
 # The ROS flavor of the Studio host: advertises the ROS API over the Handle* bodies of mujoco_nexus_studio.
 add_library(mujoco_ros_studio SHARED
   studio/ros_studio_server.cpp
+  studio/ros_package_resolver.cpp
 )
 target_link_libraries(mujoco_ros_studio
   PUBLIC ${PROJECT_NAME} mujoco_nexus::mujoco_nexus_studio
   PRIVATE project_option project_warning
 )
+# The ROS flavors resolve package:// URIs; mujoco_nexus does not (PackageResolver).
+if(ROS_VERSION EQUAL 2)
+  target_link_libraries(mujoco_ros_studio PRIVATE ament_index_cpp::ament_index_cpp)
+endif()
 
 # The ROS Simulation Server runs on the Studio host only.
 add_executable(mujoco_server mujoco_server_main.cpp)

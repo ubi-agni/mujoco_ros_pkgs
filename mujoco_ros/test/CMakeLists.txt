@@ -779,6 +779,17 @@ if(TARGET dropped_model_test)
   target_link_libraries(dropped_model_test ${PROJECT_NAME} mujoco_nexus::mujoco_nexus_studio mujoco::studio project_option)
 endif()
 
+if(ROS_VERSION EQUAL 1)
+  catkin_add_gtest(ros_package_resolver_test studio/ros_package_resolver_test.cpp TIMEOUT 60)
+  target_link_libraries(ros_package_resolver_test gtest_main)
+elseif(ROS_VERSION EQUAL 2)
+  ament_add_gtest(ros_package_resolver_test studio/ros_package_resolver_test.cpp TIMEOUT 60)
+endif()
+if(TARGET ros_package_resolver_test)
+  target_include_directories(ros_package_resolver_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
+  target_link_libraries(ros_package_resolver_test mujoco_ros_studio project_option)
+endif()
+
 # Topic sources need a ROS 2 graph; the ROS 1 twin has no test here because rostest needs a master.
 if(ROS_VERSION EQUAL 2)
   ament_add_gtest(description_source_resolve_test studio/description_source_resolve_test.cpp TIMEOUT 60)

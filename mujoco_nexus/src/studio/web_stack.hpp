@@ -31,8 +31,8 @@ public:
 	/// What loading a model dropped into a browser needs from the host.
 	struct DroppedModelSupport
 	{
-		/// Description bundle options the dropped URDF is converted with.
-		const std::optional<DescriptionBundle> &bundle;
+		/// Conversion options the dropped URDF is converted with.
+		const DescriptionBundle &bundle;
 		DroppedModelFiles &files;
 		/// Reports a refused drop or download; it must not end the server.
 		std::function<void(const std::string &)> log_error;

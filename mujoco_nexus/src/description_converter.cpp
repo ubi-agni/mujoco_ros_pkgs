@@ -57,11 +57,7 @@
 #include <tinyxml2.h>
 #include "core_logging.hpp"
 #include <unistd.h>
-#if MJR_ROS_VERSION == ROS_1
-#include <ros/package.h>
-#else
-#include <ament_index_cpp/get_package_share_directory.hpp>
-#endif
+#include <mujoco_nexus/share_dir.hpp>
 
 namespace mujoco_nexus {
 
@@ -96,14 +92,11 @@ bool HasNonBlankName(const char *name)
 
 std::string MujocoNexusSharePath()
 {
-#if MJR_ROS_VERSION == ROS_1
-	std::string share = ros::package::getPath("mujoco_nexus");
-	if (share.empty())
-		throw std::runtime_error("Robot Description Converter: ros::package::getPath('mujoco_nexus') returned empty");
-	return share;
-#else
-	return ament_index_cpp::get_package_share_directory("mujoco_nexus");
-#endif
+	const auto share = NexusShareDir();
+	if (!share)
+		throw std::runtime_error("Robot Description Converter: mujoco_nexus share directory (assets/) not found; set "
+		                         "MJR_NEXUS_SHARE");
+	return share->string();
 }
 
 enum class UrdfRootTopology
