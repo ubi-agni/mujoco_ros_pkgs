@@ -430,7 +430,8 @@ jobs:
             "${IMAGE}" -euxo pipefail -c '
               # ament_cmake is still the build tool of the DDS packages, so ROS is sourced to build them. Their
               # binaries do not load it (tests guard that); only the core underlay is on the prefix path.
-              # ROS's setup.bash reads unset variables, so it must not run under -u
+              # The ROS setup.bash reads unset variables, so it must not run under -u. No apostrophes in this script: it is
+              # single-quoted for the host shell, and one would end it early.
               set +u
               source /opt/ros/${ROS_DISTRO}/setup.bash
               source /root/core_ws/install/setup.bash
