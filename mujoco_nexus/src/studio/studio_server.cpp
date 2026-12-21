@@ -4,6 +4,8 @@
 #include <mujoco_nexus/plugin_adapter.hpp>
 #include <mujoco_nexus/rendering/offscreen_host.hpp>
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include "reload_world_worker.hpp"
+
 #include <mujoco_nexus/studio/dropped_model.hpp>
 #include <mujoco_nexus/studio/initial_load.hpp>
 #include <mujoco_nexus/studio/studio_adapter.hpp>
@@ -187,20 +189,8 @@ int RunStudioServer(const StudioServerOptions &options)
 		adapter.AttachWebPublisher(*publisher);
 	}
 
-	// The UI thread installs the reloaded model, so the blocking request runs on a worker; one at a time.
 	// Declared after the core and backend, so it is joined before they go; adapter.Shutdown() releases a waiting one.
-	struct ReloadWorldWorker
-	{
-		std::mutex mutex;
-		std::thread thread;
-		std::atomic<bool> running{ false };
-		~ReloadWorldWorker()
-		{
-			if (thread.joinable()) {
-				thread.join();
-			}
-		}
-	} reload_world_worker;
+	ReloadWorldWorker reload_world_worker;
 	StudioServerHandle handle(core, backend, listener.get());
 	bool ready = false;
 	mujoco::studio::LauncherConfig config;
@@ -222,32 +212,13 @@ int RunStudioServer(const StudioServerOptions &options)
 	config.on_native_ui_settled   = [&adapter](bool visible) { adapter.NativeUiSettled(visible); };
 	config.reload_world_available = [&backend] { return backend.HasWorldReloadSession(); };
 	config.reload_world           = [&](std::function<void(std::string)> report_error) {
-      std::lock_guard<std::mutex> lock(reload_world_worker.mutex);
-      if (reload_world_worker.running.exchange(true)) {
-         backend.ControlLogWarn("Reload world already in progress; request ignored");
-         return;
-      }
       // Calls the backend directly (not core.RequestReloadWorld) to keep the failure text for the load-error banner.
       const auto fail = [&backend, report_error](const std::string &what) {
          backend.ControlLogError("Reload world request rejected: " + what);
          report_error("Reload world failed (prior model kept): " + what);
       };
-      try {
-         if (reload_world_worker.thread.joinable()) {
-            reload_world_worker.thread.join();
-         }
-         reload_world_worker.thread = std::thread([&, fail] {
-            try {
-               backend.ControlRequestReloadWorld();
-            } catch (const std::exception &e) {
-               fail(e.what());
-            }
-            reload_world_worker.running = false;
-         });
-      } catch (const std::exception &e) {
-         // The worker never started, so nothing else would clear the flag.
-         reload_world_worker.running = false;
-         fail(e.what());
+      if (!reload_world_worker.Submit([&backend] { backend.ControlRequestReloadWorld(); }, fail)) {
+         backend.ControlLogWarn("Reload world already in progress; request ignored");
       }
 	};
 	if (load.world_reload.has_value()) {
