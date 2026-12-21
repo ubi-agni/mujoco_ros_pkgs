@@ -75,6 +75,7 @@ endif()
 add_library(${PROJECT_NAME} SHARED
   src/middleware/collision_override.cpp
   src/middleware/middleware_core.cpp
+  src/middleware/middleware_core_state_edits.cpp
   src/middleware/model_edit_batch.cpp
   src/middleware/plugin_host.cpp
   src/middleware/sim_time_policy.cpp
