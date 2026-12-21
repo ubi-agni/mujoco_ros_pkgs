@@ -32,7 +32,7 @@ Active hybrid packages:
 
 | Package | Purpose |
 | --- | --- |
-| `mujoco_nexus` | Transport-free core: Simulation Middleware Core, Studio host, robot description bundle, Control API handlers, web viewer listener (no ROS middleware: no `rclcpp`, `roscpp`, `rmw` or `pluginlib`; `package://` lookup uses `roslib` or `ament_index_cpp`, and the build needs `ROS_VERSION` and catkin or ament; the only package that stages `libmujoco_studio.so`) |
+| `mujoco_nexus` | Transport-free core: Simulation Middleware Core, Studio host, robot description bundle, Control API handlers, web viewer listener (no ROS at all: no `rclcpp`, `roscpp`, `rmw`, `pluginlib`, `roslib` or `ament_index_cpp`, and a plain CMake build that needs no ROS environment; `package://` URIs are resolved by the ROS flavors only; the only package that stages `libmujoco_studio.so`) |
 | `mujoco_ros` | ROS 1 / ROS 2 flavor built on `mujoco_nexus`: server node, ROS services and actions, pluginlib plugin loading, rendering and camera publishing, Python `mujoco_nexus.ros` bindings |
 | `mujoco_studio` | Owned MuJoCo Studio sources and `ConfigureStudio`, which builds `libmujoco_studio.so` at configure time (no ROS dependencies) |
 | `mujoco_nexus_sim` | Plain `mujoco_server` with ordered initial load, built on `mujoco_nexus` only (no ROS middleware; opt in with `BUILD_MIDDLEWARE_FREE=ON`) |
