@@ -128,6 +128,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.policy.outputs.matrix }}
+      core_matrix: ${{ steps.policy.outputs.core_matrix }}
+      dds_matrix: ${{ steps.policy.outputs.dds_matrix }}
     steps:
       - id: policy
         name: Build matrix
@@ -181,8 +183,64 @@ jobs:
 
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
 
-  default:
+          # Stage 0 builds the ROS-free core once per distinct cell, so a failing core stops the flavor legs.
+          # The DDS flavor and the bare server do not render, so one cell is enough for them.
+          core_matrix=$(jq -c --argjson ccov "${coverage}" \
+            '{include: ([.include[] | {distro, mujoco, gui, offscreen, ccov: $ccov}] | unique)}' <<<"${matrix}")
+          dds_matrix=$(jq -c '{include: [.include[] | select(.gui == "on" and .offscreen == "on")][:1]}' <<<"${core_matrix}")
+          echo "core_matrix=${core_matrix}" >> "${GITHUB_OUTPUT}"
+          echo "dds_matrix=${dds_matrix}" >> "${GITHUB_OUTPUT}"
+
+  core:
+    name: "core ${{ matrix.distro }} mj-${{ matrix.mujoco }} gui-${{ matrix.gui }} offscreen-${{ matrix.offscreen }}${{ matrix.ccov && ' + ccov' || '' }}"
     needs: ci-policy
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.ci-policy.outputs.core_matrix) }}
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ubiagni/mujoco_ros:${{ matrix.distro }}-ci-mj${{ matrix.mujoco }}
+      CELL: ${{ matrix.distro }}-mj${{ matrix.mujoco }}-gui-${{ matrix.gui }}-offscreen-${{ matrix.offscreen }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and test mujoco_studio + mujoco_nexus (no ROS sourced)
+        run: |
+          mkdir -p "${RUNNER_TEMP}/core_ws"
+          docker run --rm --entrypoint bash \
+            -v "${RUNNER_TEMP}/core_ws:/root/core_ws" -v "$PWD:/root/core_ws/src/mujoco_ros_pkgs" \
+            -e MUJOCO_DIR=/root/mujoco/${{ matrix.mujoco }} \
+            -e CORE_BUILD_TYPE=${{ matrix.ccov && 'Debug' || 'Release' }} \
+            -e CORE_CXX_FLAGS="-Werror${{ matrix.ccov && ' --coverage -O2 -fno-omit-frame-pointer -Wno-error=null-dereference' || '' }}" \
+            -e CORE_GUI=${{ matrix.gui == 'on' && 'ON' || 'OFF' }} \
+            -e CORE_OFFSCREEN=${{ matrix.offscreen == 'on' && 'ON' || 'OFF' }} \
+            -e CORE_CCOV=${{ matrix.ccov }} \
+            "${IMAGE}" /root/core_ws/src/mujoco_ros_pkgs/.github/scripts/ci_core_stage.sh
+      # The nexus ctest coverage goes straight from this job to Codecov. The artifact below also carries the .gcno
+      # files (not the .gcda), so flavor legs that run against it can add the nexus lines their tests hit.
+      - name: Upload codecov report
+        uses: codecov/codecov-action@v5
+        if: always() && matrix.ccov
+        with:
+          files: ${{ runner.temp }}/core_ws/coverage-core.info
+          flags: core
+      - name: Upload test results (on failure)
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: core-test-results-${{ env.CELL }}
+          path: ${{ runner.temp }}/core_ws/build/**/test_results/**/*.xml
+      - name: Pack the underlay
+        run: |
+          sudo bash -c 'cd "$1" && find build -name "*.gcno" > "$1/../gcno.list" && tar -czf "$2" install underlay -T "$1/../gcno.list"' \
+            _ "${RUNNER_TEMP}/core_ws" "${RUNNER_TEMP}/core-${CELL}.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ env.CELL }}
+          path: ${{ runner.temp }}/core-${{ env.CELL }}.tgz
+          retention-days: 3
+
+  default:
+    needs: [ci-policy, core]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.ci-policy.outputs.matrix) }}
@@ -281,14 +339,59 @@ jobs:
           GHA_CACHE_SAVE: always
           CACHE_PREFIX: ccache-${{ matrix.distro }}${{ matrix.check == 'ccov' && '-ccov' || '' }}
 
+      # Reuse the core built and tested in stage 0 as the industrial_ci underlay. The clang-tidy leg keeps building
+      # everything: it needs the core's compile database to check changed core files.
+      - name: Fetch the core underlay
+        if: matrix.check != 'clang_tidy'
+        uses: actions/download-artifact@v4
+        with:
+          name: core-${{ matrix.distro }}-mj${{ matrix.mujoco }}-gui-${{ matrix.gui }}-offscreen-${{ matrix.offscreen }}
+          path: ${{ runner.temp }}/core-artifact
+      - name: Unpack the core underlay
+        if: matrix.check != 'clang_tidy'
+        run: |
+          mkdir "${RUNNER_TEMP}/core_ws"
+          sudo tar -C "${RUNNER_TEMP}/core_ws" -xzf "${RUNNER_TEMP}"/core-artifact/core-*.tgz
+          echo "CORE_UNDERLAY=/root/core_ws/underlay" >> "$GITHUB_ENV"
+          echo "CORE_RUN_OPTS=-v ${{ runner.temp }}/core_ws:/root/core_ws" >> "$GITHUB_ENV"
+          # The flavors still compile against the core sources' test helpers (mujoco_ros/test includes
+          # ../mujoco_nexus/test), so the sources stay in the workspace but are not built.
+          echo "CORE_IGNORE_HOOK=for d in mujoco_studio mujoco_nexus; do touch \$BASEDIR/target_ws/src/${{ github.event.repository.name }}/\$d/COLCON_IGNORE; done" >> "$GITHUB_ENV"
+
       - id: ici
         name: Run industrial_ci
         uses: ros-industrial/industrial_ci@master
         env:
+          UNDERLAY: ${{ env.CORE_UNDERLAY }}
+          AFTER_SETUP_TARGET_WORKSPACE: ${{ env.CORE_IGNORE_HOOK }}
+          ROSDEP_SKIP_KEYS: ${{ env.CORE_UNDERLAY && 'mujoco_studio mujoco_nexus' || '' }}
           DOCKER_RUN_OPTS: >-
+            ${{ env.CORE_RUN_OPTS }}
             -e MUJOCO_DIR=/root/mujoco/${{ matrix.mujoco }}
             -e DISPLAY=${{ env.ICI_DISPLAY }}
             -e ROS_DOMAIN_ID=${{ env.ICI_ROS_DOMAIN_ID }}
+
+      # The flavor tests write .gcda next to the core's shipped .gcno files (the underlay is mounted read-write), which
+      # the target_ws report below cannot see. Measured on the validation run: stage 0 alone covers 57.5 % of the core's
+      # lines, merged with this capture 89.9 %. Codecov merges the uploads of one commit.
+      - name: Capture core coverage hit by the flavor tests
+        if: always() && matrix.check == 'ccov' && steps.ici.outputs.target_test_results == '0'
+        run: |
+          docker run --rm --entrypoint bash -v "${RUNNER_TEMP}/core_ws:/root/core_ws" "$DOCKER_IMAGE" -c '
+            cd /root/core_ws
+            lcov --capture --directory build --output-file raw.info \
+              --ignore-errors mismatch,gcov,negative,source,empty,unused
+            lcov --extract raw.info "*/mujoco_nexus/*" "*/mujoco_studio/*" --output-file core-flavor.info \
+              --ignore-errors mismatch,gcov,negative,source,empty,unused
+            lcov --remove core-flavor.info "*/test/*" "*/third_party/*" "/usr/include/*" --output-file core-flavor.info \
+              --ignore-errors mismatch,gcov,negative,source,empty,unused
+            sed -i "s|^SF:/root/core_ws/src/mujoco_ros_pkgs/|SF:|" core-flavor.info'
+      - name: Upload core coverage from the flavor leg
+        uses: codecov/codecov-action@v5
+        if: always() && matrix.check == 'ccov' && steps.ici.outputs.target_test_results == '0'
+        with:
+          files: ${{ runner.temp }}/core_ws/core-flavor.info
+          flags: core
 
       - name: Upload test artifacts (on failure)
         uses: actions/upload-artifact@v4
@@ -324,3 +427,59 @@ jobs:
           sudo find ${{ env.BASEDIR }}/target_ws -wholename '*/test_results/*' -delete
           sudo rm -rf ${{ env.BASEDIR }}/target_ws/src ${{ env.BASEDIR }}/target_ws/logs
           du -sh ${{ env.BASEDIR }}/target_ws
+
+  dds:
+    name: "FastDDS flavor + bare server ${{ matrix.distro }} mj-${{ matrix.mujoco }}"
+    needs: [ci-policy, core]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.ci-policy.outputs.dds_matrix) }}
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ubiagni/mujoco_ros:${{ matrix.distro }}-ci-mj${{ matrix.mujoco }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-${{ matrix.distro }}-mj${{ matrix.mujoco }}-gui-${{ matrix.gui }}-offscreen-${{ matrix.offscreen }}
+          path: ${{ runner.temp }}/core-artifact
+      - name: Unpack the core
+        run: |
+          mkdir "${RUNNER_TEMP}/core_ws" "${RUNNER_TEMP}/dds_ws"
+          sudo tar -C "${RUNNER_TEMP}/core_ws" -xzf "${RUNNER_TEMP}"/core-artifact/core-*.tgz
+      - name: Build and test
+        run: |
+          docker run --rm --entrypoint bash \
+            -v "${RUNNER_TEMP}/core_ws:/root/core_ws" -v "${RUNNER_TEMP}/dds_ws:/root/dds_ws" \
+            -v "$PWD:/root/dds_ws/src/mujoco_ros_pkgs" -w /root/dds_ws \
+            -e MUJOCO_DIR=/root/mujoco/${{ matrix.mujoco }} \
+            "${IMAGE}" bash -euxo pipefail -c '
+              # ament_cmake is still the build tool of the DDS packages, so ROS is sourced to build them. Their
+              # binaries do not load it (tests guard that); only the core underlay is on the prefix path.
+              # ROS's setup.bash reads unset variables, so it must not run under -u
+              set +u
+              source /opt/ros/${ROS_DISTRO}/setup.bash
+              source /root/core_ws/install/setup.bash
+              set -u
+              # CMAKE_PREFIX_PATH only. FastDDS must not reach LD_LIBRARY_PATH (RPATH pins it), or it
+              # shadows the libfastcdr that ROS ships.
+              export CMAKE_PREFIX_PATH=${FASTDDS_PREFIX}:${CMAKE_PREFIX_PATH}
+              ! grep -q "${FASTDDS_PREFIX}" <<<"${LD_LIBRARY_PATH:-}"
+
+              colcon build --packages-select mujoco_nexus_dds_msgs mujoco_nexus_dds \
+                --event-handlers console_cohesion+ \
+                --cmake-args -DBUILD_FASTDDS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
+              colcon test --packages-select mujoco_nexus_dds_msgs mujoco_nexus_dds \
+                --event-handlers console_direct+ --return-code-on-test-failure
+
+              # Bare server (no middleware): build only.
+              colcon build --packages-select mujoco_nexus_sim --event-handlers console_cohesion+ \
+                --cmake-args -DBUILD_MIDDLEWARE_FREE=ON -DCMAKE_BUILD_TYPE=Release
+            '
+      - name: Upload test results (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-dds
+          path: |
+            ${{ runner.temp }}/dds_ws/build/**/test_results/**/*.xml
