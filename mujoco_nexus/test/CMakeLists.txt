@@ -1,18 +1,17 @@
-if(ROS_VERSION EQUAL 2)
-  find_package(ament_cmake_gtest REQUIRED)
-endif()
+find_package(GTest REQUIRED)
+set(MJR_NEXUS_TEST_RESULTS_DIR "${CMAKE_BINARY_DIR}/test_results/${PROJECT_NAME}")
+file(MAKE_DIRECTORY "${MJR_NEXUS_TEST_RESULTS_DIR}")
 
 # Robot fixtures are shared with the mujoco_ros suites.
 set(MJR_NEXUS_TEST_RESOURCES_DIR "${PROJECT_SOURCE_DIR}/../mujoco_ros/test/resources")
 
 function(add_mujoco_nexus_test TEST_NAME)
   cmake_parse_arguments(NT "" "" "SOURCES;DEFINITIONS" ${ARGN})
-  if(ROS_VERSION EQUAL 1)
-    catkin_add_gtest(${TEST_NAME} ${NT_SOURCES})
-    target_link_libraries(${TEST_NAME} gtest_main)
-  else()
-    ament_add_gtest(${TEST_NAME} ${NT_SOURCES})
-  endif()
+  add_executable(${TEST_NAME} ${NT_SOURCES})
+  target_link_libraries(${TEST_NAME} GTest::gtest_main)
+  add_test(NAME ${TEST_NAME}
+    COMMAND ${TEST_NAME} --gtest_output=xml:${MJR_NEXUS_TEST_RESULTS_DIR}/${TEST_NAME}.gtest.xml)
+  set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 60)
   target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/middleware)
   target_compile_definitions(${TEST_NAME} PRIVATE
     TEST_RESOURCES_DIR="${MJR_NEXUS_TEST_RESOURCES_DIR}"
@@ -89,28 +88,24 @@ add_test(NAME render_backend_config_contract
 )
 set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
 
-if(ROS_VERSION EQUAL 2)
-  add_test(NAME render_core_standalone_installed
-    COMMAND ${CMAKE_COMMAND}
-      -DBUILD_DIR=${CMAKE_BINARY_DIR}
-      -DSTANDALONE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone
-      -DSTANDALONE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_core_standalone_build
-      -DINSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-      -DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}
-      "-DMUJOCO_NEXUS_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake"
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone/run_installed_smoke.cmake
-  )
-  set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE)
-endif()
+add_test(NAME render_core_standalone_installed
+  COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DSTANDALONE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone
+    -DSTANDALONE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_core_standalone_build
+    -DINSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
+    -DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}
+    "-DMUJOCO_NEXUS_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/render_core_standalone/run_installed_smoke.cmake
+)
+set_tests_properties(render_core_standalone_installed PROPERTIES RUN_SERIAL TRUE)
 
-if(ROS_VERSION EQUAL 2)
-  add_test(NAME installed_consumer_mujoco_fallback
-    COMMAND ${CMAKE_COMMAND}
-      "-DNEXUS_CONFIG_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake"
-      "-DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}"
-      "-DCONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer"
-      "-DCONSUMER_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed_consumer"
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_installed_consumer.cmake
-  )
-  set_tests_properties(installed_consumer_mujoco_fallback PROPERTIES TIMEOUT 120)
-endif()
+add_test(NAME installed_consumer_mujoco_fallback
+  COMMAND ${CMAKE_COMMAND}
+    "-DNEXUS_CONFIG_DIR=${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/cmake"
+    "-DEXPECTED_MUJOCO_DIR=${MUJOCO_DIR}"
+    "-DCONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer"
+    "-DCONSUMER_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed_consumer"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_installed_consumer.cmake
+)
+set_tests_properties(installed_consumer_mujoco_fallback PROPERTIES TIMEOUT 120)

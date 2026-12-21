@@ -5,20 +5,11 @@ project(mujoco_studio VERSION 2.1.0 LANGUAGES NONE)
 # libmujoco_studio.so from library/ into MUJOCO_DIR at configure time when the stamp there does not
 # match. The package installs the tree and the ConfigureStudio modules.
 
-if(DEFINED ENV{ROS_VERSION})
-  set(ROS_VERSION $ENV{ROS_VERSION})
-else()
-  message(FATAL_ERROR "ROS_VERSION is not defined")
-endif()
-
-if(ROS_VERSION EQUAL 1)
-  find_package(catkin REQUIRED)
-  catkin_package(CFG_EXTRAS mujoco_studio-extras.cmake)
-  set(_mjs_share_dir ${CATKIN_PACKAGE_SHARE_DESTINATION})
-else()
-  find_package(ament_cmake REQUIRED)
-  set(_mjs_share_dir share/${PROJECT_NAME})
-endif()
+# Plain CMake on purpose: neither catkin nor ament_cmake, so the package builds without a ROS environment.
+# Both ROS build tools still consume it: catkin_tools and colcon build `cmake` packages, and the ament marker
+# below keeps it discoverable by the ament index. An ament_cmake/catkin build would ship that tool's own config
+# (and break a build in a non-ROS environment), so do not switch the build type back.
+set(_mjs_share_dir share/${PROJECT_NAME})
 
 # ConfigureStudio hashes the library/ directory next to its own cmake/ directory, so the two keep
 # their relative layout in the install space.
@@ -27,7 +18,8 @@ install(FILES cmake/ConfigureStudio.cmake cmake/BuildStudioLibrary.cmake
 install(DIRECTORY library DESTINATION ${_mjs_share_dir})
 install(FILES README.md DESTINATION ${_mjs_share_dir})
 
-if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
+include(CTest)
+if(BUILD_TESTING)
   foreach(_contract
       studio_stamp_config
       studio_stage_owner
@@ -50,8 +42,9 @@ if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
   set_tests_properties(studio_package_install_contract PROPERTIES TIMEOUT 60)
 endif()
 
-if(ROS_VERSION EQUAL 2)
-  configure_file(cmake/mujoco_studio-extras.cmake.installspace.in
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_studio-extras.cmake @ONLY)
-  ament_package(CONFIG_EXTRAS ${CMAKE_CURRENT_BINARY_DIR}/mujoco_studio-extras.cmake)
-endif()
+install(FILES cmake/mujoco_studioConfig.cmake DESTINATION ${_mjs_share_dir}/cmake)
+install(FILES package.xml DESTINATION ${_mjs_share_dir})
+# Ament index marker, so `ros2 pkg prefix` and ament_index lookups find the package.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/ament_marker "")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/ament_marker
+  DESTINATION share/ament_index/resource_index/packages RENAME ${PROJECT_NAME})

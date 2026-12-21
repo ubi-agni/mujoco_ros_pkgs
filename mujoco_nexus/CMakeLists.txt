@@ -1,12 +1,9 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(mujoco_nexus VERSION 2.2.0 LANGUAGES C CXX)
 
-if(DEFINED ENV{ROS_VERSION})
-  set(ROS_VERSION $ENV{ROS_VERSION})
-else()
-  message(FATAL_ERROR "ROS_VERSION is not defined")
-endif()
-
+# Plain CMake on purpose: neither catkin nor ament_cmake, so the Core builds without a ROS environment. catkin_tools
+# and colcon both build `cmake` packages, and the ament marker installed below keeps the package discoverable by the
+# ament index. An ament_cmake/catkin build would ship that tool's own config, so do not switch the build type back.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -18,12 +15,7 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
-if(ROS_VERSION EQUAL 1)
-  find_package(catkin REQUIRED COMPONENTS mujoco_studio)
-else()
-  find_package(ament_cmake REQUIRED)
-  find_package(mujoco_studio REQUIRED)
-endif()
+find_package(mujoco_studio REQUIRED)
 find_package(mujoco 4.1.0 REQUIRED)
 find_package(tinyxml2 REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -31,16 +23,9 @@ find_package(ZLIB REQUIRED)
 find_package(Boost REQUIRED)
 find_package(Threads REQUIRED)
 
-if(ROS_VERSION EQUAL 1)
-  if(NOT DEFINED CATKIN_DEVEL_PREFIX)
-    set(CATKIN_DEVEL_PREFIX ${CMAKE_CURRENT_BINARY_DIR})
-  endif()
-  set(GENERATED_HEADERS_DIR "${CATKIN_DEVEL_PREFIX}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "${CATKIN_GLOBAL_INCLUDE_DESTINATION}/mujoco_nexus")
-else()
-  set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
-  set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_nexus")
-endif()
+set(GENERATED_HEADERS_DIR "${CMAKE_BINARY_DIR}/include")
+set(GENERATED_HEADERS_INSTALL_DIR "include/mujoco_nexus")
+include(CTest)
 include(ConfigureRenderBackend)
 # The sole Studio stager: MJR_STAGE_STUDIO_LIBRARY defaults ON for this package only.
 include(ConfigureStudio)
@@ -60,15 +45,6 @@ set(MJR_NEXUS_WARNINGS
   -Wno-unknown-pragmas
   -Werror
 )
-
-if(ROS_VERSION EQUAL 1)
-  catkin_package(
-    INCLUDE_DIRS include
-    LIBRARIES ${PROJECT_NAME} mujoco_ros_render_core mujoco_nexus_studio
-    DEPENDS mujoco
-    CFG_EXTRAS mujoco_nexus-extras
-  )
-endif()
 
 add_library(${PROJECT_NAME} SHARED
   src/middleware/collision_override.cpp
@@ -104,10 +80,6 @@ set_target_properties(${PROJECT_NAME} PROPERTIES INSTALL_RPATH "$ORIGIN")
 # with dladdr, so no ROS package index is involved. package:// URIs are resolved by the ROS flavors (PackageResolver).
 target_compile_definitions(${PROJECT_NAME} PRIVATE MJR_NEXUS_SHARE_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})
-if(ROS_VERSION EQUAL 1)
-  target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${catkin_LIBRARIES})
-endif()
 
 add_subdirectory(render_core)
 
@@ -152,13 +124,9 @@ set_target_properties(mujoco_nexus_studio PROPERTIES INSTALL_RPATH "$ORIGIN")
 target_compile_definitions(mujoco_nexus_studio PRIVATE
   MJR_WEB_CLIENT_INDEX_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/web_client/index.html"
 )
-if(ROS_VERSION EQUAL 1)
-  target_include_directories(mujoco_nexus_studio SYSTEM PRIVATE ${catkin_INCLUDE_DIRS})
-  target_link_libraries(mujoco_nexus_studio PRIVATE ${catkin_LIBRARIES})
-endif()
 
 # ROS-free Studio embed harness for in-process suites; built and installed only with the tests.
-if((ROS_VERSION EQUAL 1 AND CATKIN_ENABLE_TESTING) OR (ROS_VERSION EQUAL 2 AND BUILD_TESTING))
+if(BUILD_TESTING)
   add_library(mujoco_nexus_studio_test_support SHARED test_support/studio_host_harness.cpp)
   target_link_libraries(mujoco_nexus_studio_test_support PUBLIC mujoco_nexus_studio)
   target_compile_options(mujoco_nexus_studio_test_support PRIVATE ${MJR_NEXUS_WARNINGS})
@@ -166,38 +134,38 @@ if((ROS_VERSION EQUAL 1 AND CATKIN_ENABLE_TESTING) OR (ROS_VERSION EQUAL 2 AND B
   set(MJR_NEXUS_TEST_SUPPORT_TARGETS mujoco_nexus_studio_test_support)
 endif()
 
-if(ROS_VERSION EQUAL 1)
-  install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TARGETS}
-    LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-    ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  )
-  install(DIRECTORY include/ DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION})
-  install(DIRECTORY assets DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
-  install(FILES web_client/index.html DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/web_client)
+install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TARGETS}
+  EXPORT export_${PROJECT_NAME}
+  LIBRARY DESTINATION lib
+  ARCHIVE DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
+install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
 
-  if(CATKIN_ENABLE_TESTING)
-    add_subdirectory(test)
-  endif()
-else()
-  install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TARGETS}
-    EXPORT export_${PROJECT_NAME}
-    LIBRARY DESTINATION lib
-    ARCHIVE DESTINATION lib
-    RUNTIME DESTINATION bin
-  )
-  install(DIRECTORY include/ DESTINATION include)
-  install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
-  install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
-
-  if(BUILD_TESTING)
-    add_subdirectory(test)
-  endif()
-
-  configure_file(
-    cmake/mujoco_nexus-extras.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_nexus-extras.cmake
-    @ONLY
-  )
-  ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-  ament_package(CONFIG_EXTRAS ${CMAKE_CURRENT_BINARY_DIR}/mujoco_nexus-extras.cmake)
+if(BUILD_TESTING)
+  add_subdirectory(test)
 endif()
+
+# Config package: the imported targets consumers link (mujoco_nexus::mujoco_nexus, ::mujoco_nexus_studio,
+# ::mujoco_ros_render_core), plus the legacy catkin variables so `find_package(catkin COMPONENTS mujoco_nexus)` works.
+configure_file(
+  cmake/mujoco_nexusConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/mujoco_nexusConfig.cmake
+  @ONLY
+)
+install(EXPORT export_${PROJECT_NAME}
+  FILE export_${PROJECT_NAME}.cmake
+  NAMESPACE ${PROJECT_NAME}::
+  DESTINATION share/${PROJECT_NAME}/cmake
+)
+install(FILES
+  ${CMAKE_CURRENT_BINARY_DIR}/mujoco_nexusConfig.cmake
+  DESTINATION share/${PROJECT_NAME}/cmake
+)
+install(FILES package.xml DESTINATION share/${PROJECT_NAME})
+# Ament index marker, so `ros2 pkg prefix` and ament_index lookups find the package.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/ament_marker "")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/ament_marker
+  DESTINATION share/ament_index/resource_index/packages RENAME ${PROJECT_NAME})

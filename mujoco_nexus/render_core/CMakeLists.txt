@@ -26,7 +26,7 @@ if(NOT _mjr_render_core_type STREQUAL "SHARED_LIBRARY")
   message(FATAL_ERROR
     "mujoco_ros_render_core must be SHARED (got ${_mjr_render_core_type})")
 endif()
-if(BUILD_TESTING OR CATKIN_ENABLE_TESTING)
+if(BUILD_TESTING)
   target_compile_definitions(mujoco_ros_render_core PUBLIC MJR_BUILD_TESTING=1)
 endif()
 
@@ -35,50 +35,40 @@ if(_MUJOCO_RESOLVED_OFFSCREEN STREQUAL "MJRF")
 endif()
 
 if(PROJECT_NAME STREQUAL "mujoco_nexus")
-  if(ROS_VERSION EQUAL "1")
-    # catkin_package already lists LIBRARIES. A separate install(EXPORT) that
-    # PUBLIC-links mujoco_nexus fails generate: nexus is not in that export set.
-    install(TARGETS mujoco_ros_render_core
-      LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-      RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-      ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-    )
-  else()
-    install(TARGETS mujoco_ros_render_core
-      EXPORT export_${PROJECT_NAME}
-      LIBRARY DESTINATION lib
-      RUNTIME DESTINATION lib
-      ARCHIVE DESTINATION lib
-    )
-    install(TARGETS mujoco_ros_render_core
-      EXPORT mujoco_ros_render_coreTargets
-      LIBRARY DESTINATION lib
-      RUNTIME DESTINATION lib
-      ARCHIVE DESTINATION lib
-    )
+  install(TARGETS mujoco_ros_render_core
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION lib
+    ARCHIVE DESTINATION lib
+  )
+  install(TARGETS mujoco_ros_render_core
+    EXPORT mujoco_ros_render_coreTargets
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION lib
+    ARCHIVE DESTINATION lib
+  )
 
-    include(CMakePackageConfigHelpers)
-    set(render_core_package_dir "lib/cmake/mujoco_ros_render_core")
-    configure_package_config_file(
-      ${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreConfig.cmake.in
-      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
-      INSTALL_DESTINATION ${render_core_package_dir}
-    )
-    write_basic_package_version_file(
-      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
-      VERSION ${PROJECT_VERSION}
-      COMPATIBILITY SameMajorVersion
-    )
-    install(EXPORT mujoco_ros_render_coreTargets
-      FILE mujoco_ros_render_coreTargets.cmake
-      NAMESPACE mujoco_ros::
-      DESTINATION ${render_core_package_dir}
-    )
-    install(FILES
-      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
-      ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
-      ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
-      DESTINATION ${render_core_package_dir}
-    )
-  endif()
+  include(CMakePackageConfigHelpers)
+  set(render_core_package_dir "lib/cmake/mujoco_ros_render_core")
+  configure_package_config_file(
+    ${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+    INSTALL_DESTINATION ${render_core_package_dir}
+  )
+  write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+  )
+  install(EXPORT mujoco_ros_render_coreTargets
+    FILE mujoco_ros_render_coreTargets.cmake
+    NAMESPACE mujoco_ros::
+    DESTINATION ${render_core_package_dir}
+  )
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+    ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
+    DESTINATION ${render_core_package_dir}
+  )
 endif()
