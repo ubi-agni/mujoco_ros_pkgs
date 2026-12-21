@@ -453,7 +453,7 @@ jobs:
             -v "${RUNNER_TEMP}/core_ws:/root/core_ws" -v "${RUNNER_TEMP}/dds_ws:/root/dds_ws" \
             -v "$PWD:/root/dds_ws/src/mujoco_ros_pkgs" -w /root/dds_ws \
             -e MUJOCO_DIR=/root/mujoco/${{ matrix.mujoco }} \
-            "${IMAGE}" bash -euxo pipefail -c '
+            "${IMAGE}" -euxo pipefail -c '
               # ament_cmake is still the build tool of the DDS packages, so ROS is sourced to build them. Their
               # binaries do not load it (tests guard that); only the core underlay is on the prefix path.
               # ROS's setup.bash reads unset variables, so it must not run under -u
