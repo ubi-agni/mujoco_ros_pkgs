@@ -58,7 +58,7 @@ void WebStack::WireLauncher(mujoco::studio::LauncherConfig &config, StudioAdapte
 	config.web_ui.viewer_role     = [&adapter] { return adapter.ViewerRoleStatus(UiHolder::kUiHolderId); };
 	config.web_ui.on_port_ready   = [this](mujoco::studio::WebUiPort *port) { listener_.AttachUiPort(port); };
 	config.web_ui.on_port_closing = [this] { listener_.DetachUiPort(); };
-	config.web_ui.window_open     = [this, &adapter] {
+	config.web_ui.window_open     = [this] {
       // Asked every frame, so a failed state worker ends the server as soon as a failed listener would.
       publisher_->ThrowIfFailed();
       return listener_.UiWindowOpen();
@@ -112,7 +112,7 @@ void WebStack::WireLauncher(mujoco::studio::LauncherConfig &config, StudioAdapte
 	};
 	// A URDF is converted here, on the LaunchStudio thread that loads it as the startup description is, and
 	// only after the uploader's guard allowed the load.
-	config.web_ui.prepare_dropped_model = [this, support](std::string uploaded) -> std::string {
+	config.web_ui.prepare_dropped_model = [support](std::string uploaded) -> std::string {
 		try {
 			DroppedModelLoad dropped = PrepareDroppedModel(uploaded, support.bundle);
 			support.files.Adopt(dropped.temp_file);
