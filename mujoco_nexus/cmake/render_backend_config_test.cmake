@@ -1,5 +1,23 @@
 get_filename_component(_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-set(_fixture_binary_root "${_repo_root}/build/render_backend_config_test")
+# Scratch configure trees go into the build tree handed in by ctest, never into the checkout: a build/ directory
+# inside the source tree is picked up by colcon as a package. Falls back to the system temp dir for a manual run.
+if(DEFINED WORK_DIR AND NOT "${WORK_DIR}" STREQUAL "")
+  set(_fixture_binary_root "${WORK_DIR}")
+else()
+  set(_fixture_binary_root "$ENV{TMPDIR}/render_backend_config_test")
+  if("$ENV{TMPDIR}" STREQUAL "")
+    set(_fixture_binary_root "/tmp/render_backend_config_test")
+  endif()
+endif()
+# An older version of this test wrote its trees to <repo>/build/render_backend_config_test.
+if(EXISTS "${_repo_root}/build/render_backend_config_test")
+  file(REMOVE_RECURSE "${_repo_root}/build/render_backend_config_test")
+  file(GLOB _leftover "${_repo_root}/build/*")
+  if(NOT _leftover)
+    file(REMOVE_RECURSE "${_repo_root}/build")
+  endif()
+endif()
+file(REMOVE_RECURSE "${_fixture_binary_root}")
 file(MAKE_DIRECTORY "${_fixture_binary_root}")
 
 set(_active_cmake_files

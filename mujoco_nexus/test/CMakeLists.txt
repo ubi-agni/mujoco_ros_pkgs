@@ -84,6 +84,7 @@ set_tests_properties(cpp_namespace_audit PROPERTIES TIMEOUT 60)
 
 add_test(NAME render_backend_config_contract
   COMMAND ${CMAKE_COMMAND}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_backend_config_test
     -P ${PROJECT_SOURCE_DIR}/cmake/render_backend_config_test.cmake
 )
 set_tests_properties(render_backend_config_contract PROPERTIES TIMEOUT 30)
