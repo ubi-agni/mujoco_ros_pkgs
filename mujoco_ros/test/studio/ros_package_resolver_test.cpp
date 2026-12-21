@@ -10,10 +10,12 @@ namespace {
 
 TEST(RosPackageResolver, ResolvesAPackageOnTheIndex)
 {
-	const auto resolver     = mujoco_nexus::ros::MakeRosPackageResolver();
-	const std::string share = resolver("mujoco_nexus");
-	EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(share) / "assets" / "default_world.xml"))
-	    << "mujoco_nexus must be discoverable by the package index, share: " << share;
+	const auto resolver = mujoco_nexus::ros::MakeRosPackageResolver();
+	// mujoco_ros is a catkin/ament package in every build layout; the plain-CMake core is on the index only when the
+	// environment adds its prefix (an ament underlay does, a colcon build of ROS 1 does not).
+	const std::string share = resolver("mujoco_ros");
+	EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(share) / "package.xml"))
+	    << "the resolver must return the share directory of a package on the index, share: " << share;
 }
 
 TEST(RosPackageResolver, UnknownPackageThrows)

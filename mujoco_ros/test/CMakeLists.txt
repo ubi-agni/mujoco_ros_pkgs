@@ -328,9 +328,10 @@ else()
   set(MJR_INITIAL_STATE_PARAM "initial_joint_states/joint1:=0.1")
   set(MJR_NOT_A_BOOL_ERROR "expected [bool] got [string]")
 endif()
-set(MJR_REJECT_CASES wait_for_xml num_steps missing_model sim_time_rewind_not_bool topic_urdf_never_published)
+set(MJR_REJECT_CASES wait_for_xml num_steps_with_unpause missing_model sim_time_rewind_not_bool topic_urdf_never_published)
 set(MJR_REJECT_wait_for_xml "wait_for_xml is not supported" "wait_for_xml:=true")
-set(MJR_REJECT_num_steps "num_steps is not supported" "num_steps:=1")
+# num_steps is a startup setting now; it steps a paused simulation, so combining it with unpause is refused.
+set(MJR_REJECT_num_steps_with_unpause "cannot be combined with unpause" "num_steps:=1" "unpause:=true")
 set(MJR_REJECT_missing_model "Failed to load model" "modelfile:=/does/not/exist.xml")
 set(MJR_REJECT_sim_time_rewind_not_bool "${MJR_NOT_A_BOOL_ERROR}" "sim_time_rewind:=maybe")
 # A topic URDF reaches the ROS description resolver (the file-only initial load would name a different reason).
