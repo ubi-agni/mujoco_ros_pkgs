@@ -1,5 +1,9 @@
 # mujoco_nexus_dds
 
+Check | Status
+----- | ----:
+Build and tests (`dds` job of CI ROS 2, FastDDS built into the CI image) | [![CI ROS 2](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml/badge.svg?branch=hybrid-devel)](https://github.com/ubi-agni/mujoco_ros_pkgs/actions/workflows/ci.ros2.yaml?query=branch%3Ahybrid-devel) |
+
 The FastDDS flavor of the Simulation Server. `mujoco_nexus_dds_server` runs
 the Studio host from `mujoco_nexus` and serves the Control API over plain
 FastDDS 3 request/reply topics, with no ROS in the process. Each request runs
