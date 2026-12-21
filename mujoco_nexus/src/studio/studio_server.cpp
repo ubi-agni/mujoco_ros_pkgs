@@ -4,6 +4,7 @@
 #include <mujoco_nexus/plugin_adapter.hpp>
 #include <mujoco_nexus/rendering/offscreen_host.hpp>
 #include <mujoco_nexus/rendering/render_backend_interface.hpp>
+#include "dropped_model_files.hpp"
 #include "reload_world_worker.hpp"
 
 #include <mujoco_nexus/studio/dropped_model.hpp>
@@ -292,10 +293,7 @@ int RunStudioServer(const StudioServerOptions &options)
 			listener->PublishUiFrame(std::move(messages), frame_index, session_generation);
 		};
 	}
-	// Converted models of the two newest dropped URDFs: the loaded one and its replacement, so a replacement that
-	// fails to load leaves the loaded model's file. Only the LaunchStudio thread touches them.
-	TempFile dropped_temp;
-	TempFile older_dropped_temp;
+	DroppedModelFiles dropped_files;
 	if (listener) {
 		// The listener keeps only files an Active browser UI uploaded.
 		config.web_ui.take_dropped_model = [&]() -> std::string {
@@ -306,13 +304,7 @@ int RunStudioServer(const StudioServerOptions &options)
 		config.web_ui.prepare_dropped_model = [&](std::string uploaded) -> std::string {
 			try {
 				DroppedModelLoad dropped = PrepareDroppedModel(uploaded, options.bundle.value_or(DescriptionBundle{}));
-				if (!dropped.temp_file.empty()) {
-					if (!older_dropped_temp.path.empty()) {
-						std::remove(older_dropped_temp.path.c_str());
-					}
-					older_dropped_temp.path = std::move(dropped_temp.path);
-					dropped_temp.path       = dropped.temp_file;
-				}
+				dropped_files.Adopt(dropped.temp_file);
 				return dropped.model_file;
 			} catch (const std::exception &e) {
 				// A bad upload must not end the server.
