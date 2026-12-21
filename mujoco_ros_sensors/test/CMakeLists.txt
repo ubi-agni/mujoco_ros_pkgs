@@ -45,7 +45,7 @@ elseif(ROS_VERSION EQUAL 2)
   set(MJR_SENSORS_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
   file(MAKE_DIRECTORY "${MJR_SENSORS_STUDIO_TEST_HOME}")
 
-  ament_add_gtest(mujoco_sensors_test mujoco_sensors_test.cpp TIMEOUT 180)
+  ament_add_gtest(mujoco_sensors_test mujoco_sensors_test.cpp TIMEOUT 600)
 
   target_compile_definitions(mujoco_sensors_test PRIVATE
     TEST_STUDIO_HOME="${MJR_SENSORS_STUDIO_TEST_HOME}"

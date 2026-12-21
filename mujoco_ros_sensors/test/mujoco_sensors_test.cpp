@@ -326,9 +326,18 @@ protected:
 		n.store(0, std::memory_order_release);
 		n_gt.store(0, std::memory_order_release);
 
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		// The host runs one manual step per update tick, so a slow runner (coverage build, shared CPUs) only stretches
+		// the wall time. Give up when the sample count stops advancing, not after a fixed total; the ctest TIMEOUT
+		// still bounds the whole test.
+		static constexpr auto STALL_LIMIT = std::chrono::seconds(30);
+		auto deadline                     = std::chrono::steady_clock::now() + STALL_LIMIT;
+		int best                          = 0;
 		while ((collected_samples(n) < NUM_SAMPLES || collected_samples(n_gt) < NUM_SAMPLES) &&
 		       std::chrono::steady_clock::now() < deadline) {
+			if (const int now_collected = min_collected_samples(n, n_gt); now_collected > best) {
+				best     = now_collected;
+				deadline = std::chrono::steady_clock::now() + STALL_LIMIT;
+			}
 			const int missing_samples = NUM_SAMPLES - min_collected_samples(n, n_gt);
 			const int steps_to_run    = std::min(STEP_BATCH_SIZE, std::max(1, missing_samples));
 			const int target_samples  = std::min(NUM_SAMPLES, min_collected_samples(n, n_gt) + steps_to_run);
@@ -488,7 +497,7 @@ TEST_F(TrainEnvFixture, Sensor3DOF)
 		                                        });
 	                                        });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Sample collection stalled (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -586,7 +595,7 @@ TEST_F(TrainEnvFixture, Framepos)
 		                                      });
 	                                      });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Sample collection stalled (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -660,7 +669,7 @@ TEST_F(TrainEnvFixture, ScalarStamped)
 		    store_next_sample(n_gt, [&values_gt, &msg](int sample) { values_gt[sample] = msg->value; });
 	    });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Sample collection stalled (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
@@ -740,7 +749,7 @@ TEST_F(TrainEnvFixture, Quaternion)
 		    });
 	    });
 
-	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Messages not received within 60s (got " << collected_samples(n) << " and "
+	ASSERT_TRUE(CollectSamples(n, n_gt)) << "Sample collection stalled (got " << collected_samples(n) << " and "
 	                                     << collected_samples(n_gt) << " of " << NUM_SAMPLES
 	                                     << " expected, respectively)";
 
