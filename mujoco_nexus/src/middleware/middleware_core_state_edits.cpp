@@ -1,6 +1,7 @@
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 
 #include "model_edit_validation.hpp"
+#include "state_edit_plans.hpp"
 
 #include <algorithm>
 #include <array>
@@ -126,11 +127,9 @@ void RequireValidBatch(const mjModel &model, const ModelEditBatch &batch)
 	}
 }
 
-struct BodyPlan
-{
-	ModelEditBatch batch;
-	bool writes_data = false;
-};
+} // namespace
+
+namespace detail {
 
 BodyPlan PlanBodyState(const mjModel &model, const BodyStateEdit &edit)
 {
@@ -161,6 +160,10 @@ BodyPlan PlanBodyState(const mjModel &model, const BodyStateEdit &edit)
 	}
 	return plan;
 }
+
+} // namespace detail
+
+namespace {
 
 /// Writes the free-joint pose, twist and reset of an already planned request. Checks again first: a write cannot be
 /// undone, and the model may have changed since the plan.
@@ -211,12 +214,9 @@ bool IsPrimitiveGeomType(int type)
 	       type == mjGEOM_CYLINDER || type == mjGEOM_BOX;
 }
 
-struct GeomPlan
-{
-	ModelEditBatch batch;
-	/// Empty when the request changes no type or size.
-	std::function<void(mjSpec &)> spec_edit;
-};
+} // namespace
+
+namespace detail {
 
 GeomPlan PlanGeomProperties(const mjModel &model, const GeomPropertiesEdit &edit)
 {
@@ -297,6 +297,10 @@ GeomPlan PlanGeomProperties(const mjModel &model, const GeomPropertiesEdit &edit
 	}
 	return plan;
 }
+
+} // namespace detail
+
+namespace {
 
 /// A setter waits for the physics thread, which would be this one.
 void RequireOffPhysicsThread(IControlBackend &backend, const char *request)
@@ -454,12 +458,9 @@ std::string EqElementName(const mjModel &model, int eq, int index, EqKind kind)
 	return result != nullptr ? result : "";
 }
 
-struct EqPlan
-{
-	/// Empty when no element changes.
-	std::function<void(mjSpec &)> spec_edit;
-	bool writes_values = false;
-};
+} // namespace
+
+namespace detail {
 
 EqPlan PlanEqConstraint(const mjModel &model, const EqConstraintEdit &edit)
 {
@@ -536,6 +537,10 @@ EqPlan PlanEqConstraint(const mjModel &model, const EqConstraintEdit &edit)
 	}
 	return plan;
 }
+
+} // namespace detail
+
+namespace {
 
 /// Writes the values of an already planned request. Checks again first: a write cannot be undone, and the model may
 /// have changed since the plan.
