@@ -326,7 +326,7 @@ py::object ReadViewField(ViewKind kind, const std::string &name, const BorrowFn 
 	}
 	py::array array{ py::dtype(value.dtype), value.shape, value.bytes.data() };
 	array.attr("setflags")(py::arg("write") = false);
-	return std::move(array);
+	return array;
 }
 
 namespace {

@@ -148,6 +148,9 @@ install(DIRECTORY python/src/ DESTINATION share/${PROJECT_NAME}/python/src FILES
 install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
 install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
 
+option(BUILD_PYTHON_BINDINGS "Build the ROS-free _mujoco_nexus Python extension" OFF)
+add_subdirectory(python)
+
 if(BUILD_TESTING)
   add_subdirectory(test)
 endif()
