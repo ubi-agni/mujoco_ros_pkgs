@@ -151,6 +151,17 @@ protected:
 		return !harness_.ready();
 	}
 
+	/// True once the host reports `paused`. A set_pause reply means the request was queued to Studio, whose
+	/// earlier queued requests (an unpause) may still settle after it, so a read right after the reply can race.
+	bool WaitForPaused(bool paused, std::chrono::milliseconds timeout = 5s)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (HandleGetSimInfo(core()).info.paused != paused && std::chrono::steady_clock::now() < deadline) {
+			std::this_thread::sleep_for(10ms);
+		}
+		return HandleGetSimInfo(core()).info.paused == paused;
+	}
+
 	StudioHostHarness harness_;
 	fdds::DomainParticipant *server_participant_ = nullptr;
 	fdds::DomainParticipant *client_participant_ = nullptr;
@@ -178,7 +189,7 @@ TEST_F(ControlApiAdapterTest, AdapterSetPauseRoundTrip)
 	const auto pause = client.Call(request, kCallTimeout);
 	ASSERT_TRUE(pause.has_value()) << "no reply to set_pause";
 	EXPECT_TRUE(pause->success());
-	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused) << "the host did not pause";
+	EXPECT_TRUE(WaitForPaused(true)) << "the host did not pause";
 }
 
 TEST_F(ControlApiAdapterTest, AdapterGetSimInfoRoundTrip)
@@ -566,7 +577,7 @@ TEST_F(ControlApiAdapterEvalTest, DdsSetPauseHashGatesPausingInEval)
 	const auto paused = SetPause(true, kAdminHash);
 	ASSERT_TRUE(paused.has_value());
 	EXPECT_TRUE(paused->success());
-	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused);
+	EXPECT_TRUE(WaitForPaused(true));
 }
 
 TEST_F(ControlApiAdapterTest, DdsSetPauseEmptyHashOkWhenNotEval)
@@ -576,7 +587,7 @@ TEST_F(ControlApiAdapterTest, DdsSetPauseEmptyHashOkWhenNotEval)
 	const auto paused = SetPause(true, "");
 	ASSERT_TRUE(paused.has_value());
 	EXPECT_TRUE(paused->success());
-	EXPECT_TRUE(HandleGetSimInfo(core()).info.paused);
+	EXPECT_TRUE(WaitForPaused(true));
 }
 
 // --- attach / detach ---
