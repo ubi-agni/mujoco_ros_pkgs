@@ -1,4 +1,4 @@
-#include "live_views.hpp"
+#include <mujoco_nexus/python/live_views.hpp>
 
 #include <mujoco/mjxmacro.h>
 
@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <type_traits>
 
-namespace mujoco_nexus::ros::python {
+namespace mujoco_nexus::python {
 namespace {
 
 // MuJoCo's own X-macro tables name every field, so the views follow the MuJoCo version this host is built with.
@@ -488,4 +488,4 @@ StagedWrite StageViewWrite(ViewKind kind, const std::string &name, const py::obj
 	return [&field, name, input](const mjModel *m, const mjData *d) { return PrepareWrite(field, name, *input, m, d); };
 }
 
-} // namespace mujoco_nexus::ros::python
+} // namespace mujoco_nexus::python

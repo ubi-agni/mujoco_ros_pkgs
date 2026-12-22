@@ -1,9 +1,12 @@
+# The shared binding layer (live views, the host, plugin handles) is compiled into this module from the sources the
+# core ships, so the module is built against this flavor's pybind11 and shares no types with any other module.
+if(NOT mujoco_nexus_PYTHON_SOURCES)
+  message(FATAL_ERROR "mujoco_nexus did not export mujoco_nexus_PYTHON_SOURCES; rebuild and install mujoco_nexus.")
+endif()
 set(MUJOCO_NEXUS_ROS_SOURCES
-  src/env_structs.cpp
-  src/live_views.cpp
   src/module.cpp
-  src/plugins.cpp
   src/studio_host.cpp
+  ${mujoco_nexus_PYTHON_SOURCES}
 )
 
 if(ROS_VERSION EQUAL "1")

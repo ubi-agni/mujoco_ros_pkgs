@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_nexus::ros::python {
+namespace mujoco_nexus::python {
 
 namespace py = pybind11;
 
@@ -50,4 +50,4 @@ void WriteViewField(ViewKind kind, const std::string &name, const py::object &va
 /// struct (`prepare`) and then stores. Same exceptions as WriteViewField for what can be known without a model.
 StagedWrite StageViewWrite(ViewKind kind, const std::string &name, const py::object &value);
 
-} // namespace mujoco_nexus::ros::python
+} // namespace mujoco_nexus::python

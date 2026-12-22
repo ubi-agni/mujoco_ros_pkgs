@@ -141,6 +141,10 @@ install(TARGETS ${PROJECT_NAME} mujoco_nexus_studio ${MJR_NEXUS_TEST_SUPPORT_TAR
   RUNTIME DESTINATION bin
 )
 install(DIRECTORY include/ DESTINATION include)
+# The Python binding layer is shipped as source: each flavor compiles it into its own extension module against its own
+# pybind11 (ROS 1 bundles a different major version than the system one), so a module never shares types with another.
+install(DIRECTORY python/include/ DESTINATION include)
+install(DIRECTORY python/src/ DESTINATION share/${PROJECT_NAME}/python/src FILES_MATCHING PATTERN "*.cpp")
 install(DIRECTORY assets DESTINATION share/${PROJECT_NAME})
 install(FILES web_client/index.html DESTINATION share/${PROJECT_NAME}/web_client)
 

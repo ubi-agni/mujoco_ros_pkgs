@@ -35,17 +35,17 @@
 
 /* Authors: David P. Leins*/
 
-#include "bindings.hpp"
+#include <mujoco_nexus/python/bindings.hpp>
 
 #include <mujoco_nexus/plugin_adapter.hpp>
 #include <mujoco_nexus/runtime_options.hpp>
 
 #include <string>
 
-namespace mujoco_nexus::ros::python {
+namespace mujoco_nexus::python {
 void InitEnvStructs(py::module_ &module)
 {
-	py::class_<RuntimeOptionsSnapshot>(module, "RuntimeOptionsSnapshot")
+	py::class_<RuntimeOptionsSnapshot>(module, "RuntimeOptionsSnapshot", py::module_local())
 	    .def_readonly("integrator", &RuntimeOptionsSnapshot::integrator)
 	    .def_readonly("cone", &RuntimeOptionsSnapshot::cone)
 	    .def_readonly("jacobian", &RuntimeOptionsSnapshot::jacobian)
@@ -98,7 +98,7 @@ void InitEnvStructs(py::module_ &module)
 		           " iterations=" + std::to_string(options.iterations) + ">";
 	    });
 
-	py::class_<PluginStat>(module, "_PluginStat")
+	py::class_<PluginStat>(module, "_PluginStat", py::module_local())
 	    .def_readonly("name", &PluginStat::name)
 	    .def_readonly("type", &PluginStat::type)
 	    .def_readonly("load_time", &PluginStat::load_time)
@@ -111,4 +111,4 @@ void InitEnvStructs(py::module_ &module)
 	         [](const PluginStat &stat) { return "<PluginStat name='" + stat.name + "' type='" + stat.type + "'>"; });
 }
 
-} // namespace mujoco_nexus::ros::python
+} // namespace mujoco_nexus::python

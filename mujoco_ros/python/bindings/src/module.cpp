@@ -42,6 +42,8 @@
 
 namespace mujoco_nexus::ros::python {
 
+namespace nexus_py = mujoco_nexus::python;
+
 PYBIND11_MODULE(_mujoco_nexus_ros, module)
 {
 	module.attr("__mujoco_version__") = mj_versionString();
@@ -49,8 +51,9 @@ PYBIND11_MODULE(_mujoco_nexus_ros, module)
 	module.attr("__render_backend__") = mujoco_nexus::rendering::CompiledRenderBackendDisplayName(
 	    mujoco_nexus::rendering::RenderBackendDisplayStyle::kPythonModule);
 
-	InitEnvStructs(module);
-	InitPlugins(module);
+	nexus_py::InitEnvStructs(module);
+	nexus_py::InitHostCommon(module);
+	nexus_py::InitPlugins(module);
 	InitStudioHost(module);
 }
 

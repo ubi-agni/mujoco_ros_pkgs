@@ -34,23 +34,16 @@
 
 /* Authors: David P. Leins*/
 
-#include "bindings.hpp"
-
-#include <mujoco_nexus/ros/ros_version.hpp>
+#include <mujoco_nexus/python/bindings.hpp>
 
 #include <mujoco_nexus/middleware/middleware_core.hpp>
 #include <mujoco_nexus/plugin_host.hpp>
-#if MJR_ROS_VERSION == ROS_1
-#include <mujoco_nexus/ros/ros_one/plugin_utils.hpp>
-#else
-#include <mujoco_nexus/ros/ros_two/plugin_utils.hpp>
-#endif
 
-namespace mujoco_nexus::ros::python {
+namespace mujoco_nexus::python {
 
 void InitPlugins(py::module_ &module)
 {
-	py::class_<PluginHandle>(module, "_MujocoPlugin")
+	py::class_<PluginHandle>(module, "_MujocoPlugin", py::module_local())
 	    .def_property_readonly("name", &PluginHandle::Name)
 	    .def_property_readonly("type", &PluginHandle::Type)
 	    .def_property_readonly("generation", [](const PluginHandle &plugin) { return plugin.Generation().value(); })
@@ -103,4 +96,4 @@ void InitPlugins(py::module_ &module)
 	    });
 }
 
-} // namespace mujoco_nexus::ros::python
+} // namespace mujoco_nexus::python

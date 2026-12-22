@@ -26,6 +26,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/export_mujoco_nexus.cmake")
 # catkin find_package(catkin COMPONENTS mujoco_nexus) reads these.
 set(mujoco_nexus_INCLUDE_DIRS "${_MUJOCO_NEXUS_PREFIX}/include")
 set(mujoco_nexus_LIBRARIES mujoco_nexus::mujoco_nexus mujoco_nexus::mujoco_nexus_studio mujoco_nexus::mujoco_ros_render_core)
+# The Python binding layer, to compile into a flavor's own extension module (headers are under include/).
+file(GLOB mujoco_nexus_PYTHON_SOURCES "${_MUJOCO_NEXUS_PREFIX}/share/mujoco_nexus/python/src/*.cpp")
 unset(_MUJOCO_NEXUS_PREFIX)
 
 # catkin_package(CATKIN_DEPENDS mujoco_nexus) in ROS 1 flavors only accepts packages that mark themselves as catkin
