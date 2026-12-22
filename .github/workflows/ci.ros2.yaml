@@ -183,6 +183,7 @@ jobs:
           docker run --rm --entrypoint bash \
             -v "${RUNNER_TEMP}/core_ws:/root/core_ws" -v "$PWD:/root/core_ws/src/mujoco_ros_pkgs" \
             -e MUJOCO_DIR=/root/mujoco/${{ matrix.mujoco }} \
+            -e CORE_MUJOCO_VERSION=${{ matrix.mujoco }} \
             -e CORE_BUILD_TYPE=${{ matrix.ccov && 'Debug' || 'Release' }} \
             -e CORE_CXX_FLAGS="-Werror${{ matrix.ccov && ' --coverage -O2 -fno-omit-frame-pointer -Wno-error=null-dereference' || '' }}" \
             -e CORE_GUI=${{ matrix.gui == 'on' && 'ON' || 'OFF' }} \
