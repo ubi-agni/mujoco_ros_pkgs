@@ -3,6 +3,7 @@
 #include <mujoco_nexus/ros/ros_version.hpp>
 #include <mujoco_nexus/runtime_options.hpp>
 #include <mujoco_nexus/ros/sensor_hub.hpp>
+#include <mujoco_nexus/studio/control_api_service.hpp>
 #include <mujoco_nexus/studio/studio_server.hpp>
 
 #if MJR_ROS_VERSION == ROS_1
@@ -26,6 +27,9 @@ struct RosStudioEmbedding
 	std::function<bool()> quit_requested;
 	/// The SensorHub of the server's plugins; valid as long as the handle.
 	std::function<void(mujoco_nexus::studio::StudioServerHandle &, SensorHub &)> on_ready;
+	/// Called just before on_ready with the server's one ControlApiGate, which the embedder may keep: a call
+	/// through it after the host quit is refused, and Close() has drained the calls running before on_quitting.
+	std::function<void(const std::shared_ptr<mujoco_nexus::studio::ControlApiGate> &)> on_control_api;
 	std::function<void()> on_quitting;
 	std::optional<RuntimeOptionsPatch> runtime_options;
 };

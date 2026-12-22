@@ -46,6 +46,8 @@
 #include <mujoco_nexus/ros/package_resolver.hpp>
 #include <mujoco_nexus/ros/sensor_hub.hpp>
 #include <mujoco_nexus/ros/studio/ros_studio_server.hpp>
+#include <mujoco_nexus/studio/attach_detach_service.hpp>
+#include <mujoco_nexus/studio/control_api_service.hpp>
 
 #include <pybind11/stl.h>
 
@@ -66,6 +68,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #if MJR_ROS_VERSION == ROS_1
@@ -83,6 +87,30 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kQuitTimeout         = std::chrono::seconds(10);
 constexpr auto kExecutorStopTimeout = std::chrono::seconds(5);
 constexpr char kNodeName[]          = "mujoco_server";
+constexpr char kNotRunning[]        = "the Studio host of this MujocoEnv is not running (shut down or quit)";
+
+using mujoco_nexus::studio::ServiceOutcome;
+
+/// A gated read or call that returns a value.
+template <typename T>
+struct Valued : ServiceOutcome
+{
+	T value = T();
+};
+
+/// A failed outcome as the exception Python callers get: a closed gate is "not running", an argument the host cannot
+/// honor is a ValueError, every other refusal (wrong admin hash included) a RuntimeError with the host's reason.
+[[noreturn]] void ThrowOutcome(const ServiceOutcome &outcome)
+{
+	switch (outcome.reason) {
+		case ServiceOutcome::Reason::kHostClosed:
+			throw std::runtime_error(kNotRunning);
+		case ServiceOutcome::Reason::kInvalidArgument:
+			throw py::value_error(outcome.message);
+		default:
+			throw std::runtime_error(outcome.message);
+	}
+}
 
 std::vector<RuntimeOptionInput> RuntimeOptionInputsFromDict(const py::dict &values)
 {
@@ -196,7 +224,12 @@ struct HostState
 	std::string error;
 	std::atomic<bool> quit{ false };
 
-	// Exclusive while the Studio thread invalidates the handle, shared around every call through it.
+	// The Control API gate of the ROS server, the one every surface calls the Core through; guarded by `mutex`. Set
+	// before ready and kept after quit: a call through it then answers "host closed" without reaching the Core.
+	std::shared_ptr<mujoco_nexus::studio::ControlApiGate> gate;
+
+	// Exclusive while the Studio thread invalidates the handle, shared around every call through it. Covers the
+	// handle and the sensor hub; Core calls go through `gate` instead.
 	std::shared_mutex lease_mutex;
 	mujoco_nexus::studio::StudioServerHandle *handle = nullptr;
 	SensorHub *sensors                               = nullptr;
@@ -215,7 +248,7 @@ public:
 	explicit Lease(HostState &state) : lock_(state.lease_mutex), handle_(state.handle), sensors_(state.sensors)
 	{
 		if (handle_ == nullptr) {
-			throw std::runtime_error("the Studio host of this MujocoEnv is not running (shut down or quit)");
+			throw std::runtime_error(kNotRunning);
 		}
 	}
 	mujoco_nexus::studio::StudioServerHandle &handle() const { return *handle_; }
@@ -649,43 +682,39 @@ public:
 			                             "leave the block first (or pass blocking=False)" :
 			                             "step() cannot block while another thread holds physics in `env.lock()`");
 		}
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().Step(num_steps, blocking);
+		// The Core's Step also has a non-blocking form, which HandleStep (a goal with feedback) does not.
+		return Flag(RunGated([&](middleware::MiddlewareCore &core) { return Done(core.Step(num_steps, blocking)); }));
 	}
 
+	// Blocks until physics is quiescent after a pause, which HandleSetPause does not wait for.
 	bool TogglePaused(bool paused, const std::string &admin_hash)
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().TogglePaused(paused, admin_hash, true);
+		return Flag(RunGated(
+		    [&](middleware::MiddlewareCore &core) { return Done(core.TogglePaused(paused, admin_hash, true)); }));
 	}
 
+	/// False when the admin hash does not authorize it; a factor the host cannot honor is a ValueError.
 	bool SetRealTimeFactor(double rt_factor, const std::string &admin_hash)
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		if (!Authorized(lease, admin_hash)) {
-			return false;
-		}
-		lease.handle().SetRealTimeFactor(rt_factor);
-		return true;
+		return AppliedOrUnauthorized(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleSetRealTimeFactor(core, rt_factor, admin_hash);
+		}));
 	}
 
 	// Attach and Detach block until Studio installs the new model. A refused request (wrong admin hash, bad MJCF,
 	// name collision, missing parent) throws std::runtime_error, which Python sees as RuntimeError.
 	std::string AttachFromString(const std::string &mjcf, const std::string &parent_name, const std::string &admin_hash)
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().AttachFromString(mjcf, parent_name, admin_hash);
+		return AttachedName(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleAttachModel(core, admin_hash, parent_name, mjcf, "");
+		}));
 	}
 
 	std::string AttachFromPath(const std::string &path, const std::string &parent_name, const std::string &admin_hash)
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().AttachFromPath(path, parent_name, admin_hash);
+		return AttachedName(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleAttachModel(core, admin_hash, parent_name, "", path);
+		}));
 	}
 
 	/// `spec` is a mujoco.MjSpec. Studio copies it, so the caller keeps owning it; it must stay unmodified during the
@@ -704,16 +733,16 @@ public:
 			                         std::to_string(mj_version()) + "); its mjSpec cannot be attached");
 		}
 		auto *child = reinterpret_cast<mjSpec *>(py::cast<std::uintptr_t>(spec.attr("_address")));
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().AttachFromSpec(child, parent_name, admin_hash);
+		return AttachedName(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleAttachSpec(core, admin_hash, parent_name, child);
+		}));
 	}
 
 	void DetachBody(const std::string &body_name, const std::string &admin_hash)
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		lease.core().DetachBody(body_name, admin_hash);
+		Applied(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleDetachBody(core, admin_hash, body_name);
+		}));
 	}
 
 	// Reset, Reload and ReloadWorld block until Studio ran them; every refusal or failure throws std::runtime_error
@@ -721,18 +750,21 @@ public:
 	// views taken earlier retarget to the new Model Generation.
 	void Reset(const std::string &admin_hash)
 	{
-		RunRequest("reset", admin_hash, [](middleware::MiddlewareCore &core) { return core.RequestReset(); });
+		Applied(RunGated(
+		    [&](middleware::MiddlewareCore &core) { return mujoco_nexus::studio::HandleReset(core, admin_hash); }));
 	}
 
 	void Reload(const std::string &admin_hash)
 	{
-		RunRequest("reload", admin_hash, [](middleware::MiddlewareCore &core) { return core.RequestReload(); });
+		Applied(RunGated(
+		    [&](middleware::MiddlewareCore &core) { return mujoco_nexus::studio::HandleReload(core, "", admin_hash); }));
 	}
 
 	void ReloadWorld(const std::string &admin_hash)
 	{
-		RunRequest("reload_world", admin_hash,
-		           [](middleware::MiddlewareCore &core) { return core.RequestReloadWorld(); });
+		Applied(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleReloadWorld(core, "", admin_hash, false, {});
+		}));
 	}
 
 	PhysicsLock Lock() const { return { state_ }; }
@@ -758,32 +790,16 @@ public:
 		if (gravity.size() != 3) {
 			throw py::value_error("gravity must contain exactly three values");
 		}
-		std::ostringstream value;
-		value.precision(17);
-		value << gravity[0] << ' ' << gravity[1] << ' ' << gravity[2];
-		RuntimeOptionsTransactionResult result;
-		{
-			py::gil_scoped_release release;
-			Lease lease(*state_);
-			if (!Authorized(lease, admin_hash)) {
-				return false;
-			}
-			result = lease.core().ApplyRuntimeOptions({ { "gravity", value.str() } });
-		}
-		if (!result.ok()) {
-			ThrowRuntimeOptionsError(*result.error);
-		}
-		return true;
+		const std::array<double, 3> values{ gravity[0], gravity[1], gravity[2] };
+		return AppliedOrUnauthorized(RunGated([&](middleware::MiddlewareCore &core) {
+			return mujoco_nexus::studio::HandleSetGravity(core, values, admin_hash);
+		}));
 	}
 
 	RuntimeOptionsSnapshot RuntimeOptions()
 	{
-		RuntimeOptionsTransactionResult result;
-		{
-			py::gil_scoped_release release;
-			Lease lease(*state_);
-			result = lease.core().GetRuntimeOptions();
-		}
+		const auto result = Read<RuntimeOptionsTransactionResult>(
+		    [](middleware::MiddlewareCore &core) { return core.GetRuntimeOptions(); });
 		if (!result.ok()) {
 			throw std::runtime_error(result.error->message);
 		}
@@ -792,13 +808,9 @@ public:
 
 	RuntimeOptionsSnapshot ApplyRuntimeOptions(const py::dict &values)
 	{
-		const auto input = RuntimeOptionInputsFromDict(values);
-		RuntimeOptionsTransactionResult result;
-		{
-			py::gil_scoped_release release;
-			Lease lease(*state_);
-			result = lease.core().ApplyRuntimeOptions(input);
-		}
+		const auto input  = RuntimeOptionInputsFromDict(values);
+		const auto result = Read<RuntimeOptionsTransactionResult>(
+		    [&](middleware::MiddlewareCore &core) { return core.ApplyRuntimeOptions(input); });
 		if (!result.ok()) {
 			ThrowRuntimeOptionsError(*result.error);
 		}
@@ -830,16 +842,12 @@ public:
 
 	std::vector<PluginStat> PluginStats()
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().PluginStatistics();
+		return Read<std::vector<PluginStat>>([](middleware::MiddlewareCore &core) { return core.PluginStatistics(); });
 	}
 
 	std::vector<PluginHandle> Plugins()
 	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		return lease.core().GetPluginHandles();
+		return Read<std::vector<PluginHandle>>([](middleware::MiddlewareCore &core) { return core.GetPluginHandles(); });
 	}
 
 	std::vector<std::string> PluginNames()
@@ -856,6 +864,78 @@ public:
 	const std::string &HandleNamespace() const { return handle_namespace_; }
 
 private:
+	/// Runs `fn(core)` behind the Control API gate, with the GIL released. The gate is the same one the ROS services
+	/// use, so a call that is still running when Studio quits is drained, and one that arrives later is refused.
+	template <typename Fn>
+	std::invoke_result_t<Fn, middleware::MiddlewareCore &> RunGated(Fn &&fn)
+	{
+		std::shared_ptr<mujoco_nexus::studio::ControlApiGate> gate;
+		{
+			std::lock_guard<std::mutex> lock(state_->mutex);
+			gate = state_->gate;
+		}
+		if (!gate) {
+			throw std::runtime_error(kNotRunning);
+		}
+		py::gil_scoped_release release;
+		return gate->Run(std::forward<Fn>(fn));
+	}
+
+	template <typename T, typename Fn>
+	T Read(Fn &&fn)
+	{
+		auto outcome = RunGated([&](middleware::MiddlewareCore &core) {
+			Valued<T> result;
+			result.success = true;
+			result.value   = fn(core);
+			return result;
+		});
+		if (!outcome.success) {
+			ThrowOutcome(outcome);
+		}
+		return std::move(outcome.value);
+	}
+
+	static ServiceOutcome Done(bool ok)
+	{
+		ServiceOutcome outcome;
+		outcome.success = ok;
+		return outcome;
+	}
+
+	/// The Core's own verdict of a call that has no refusal text: only a closed gate throws.
+	static bool Flag(const ServiceOutcome &outcome)
+	{
+		if (outcome.reason == ServiceOutcome::Reason::kHostClosed) {
+			ThrowOutcome(outcome);
+		}
+		return outcome.success;
+	}
+
+	/// For an edit that never returns false: every refusal throws.
+	static void Applied(const ServiceOutcome &outcome)
+	{
+		if (!outcome.success) {
+			ThrowOutcome(outcome);
+		}
+	}
+
+	/// For a request Python reports as False when the admin hash does not authorize it.
+	static bool AppliedOrUnauthorized(const ServiceOutcome &outcome)
+	{
+		if (!outcome.success && outcome.reason == ServiceOutcome::Reason::kUnauthorized) {
+			return false;
+		}
+		Applied(outcome);
+		return true;
+	}
+
+	static std::string AttachedName(const mujoco_nexus::studio::AttachModelResult &result)
+	{
+		Applied(result);
+		return result.attached_body_name;
+	}
+
 	bool HoldExists() const
 	{
 		std::lock_guard<std::mutex> lock(state_->hold_mutex);
@@ -866,24 +946,6 @@ private:
 	{
 		Lease lease(*state_);
 		return lease.core().GetControlSnapshot();
-	}
-
-	template <typename Request>
-	void RunRequest(const char *name, const std::string &admin_hash, Request request)
-	{
-		py::gil_scoped_release release;
-		Lease lease(*state_);
-		if (!Authorized(lease, admin_hash)) {
-			throw std::runtime_error(std::string("Unauthorized ") + name + " request: wrong admin hash");
-		}
-		if (!request(lease.core())) {
-			throw std::runtime_error(std::string("The ") + name + " request was refused; see the host log for the reason");
-		}
-	}
-
-	static bool Authorized(const Lease &lease, const std::string &admin_hash)
-	{
-		return !lease.core().eval_mode() || admin_hash == lease.core().admin_hash();
 	}
 
 #if MJR_ROS_VERSION == ROS_1
@@ -999,17 +1061,21 @@ private:
 		state_                   = std::make_shared<HostState>();
 		auto state               = state_;
 		embedding.quit_requested = [state] { return state->quit.load(); };
-		embedding.on_ready       = [state](mujoco_nexus::studio::StudioServerHandle &handle, SensorHub &sensors) {
-         {
-            std::unique_lock<std::shared_mutex> lease(state->lease_mutex);
-            state->handle  = &handle;
-            state->sensors = &sensors;
-         }
-         {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            state->ready = true;
-         }
-         state->changed.notify_all();
+		embedding.on_control_api = [state](const std::shared_ptr<mujoco_nexus::studio::ControlApiGate> &gate) {
+			std::lock_guard<std::mutex> lock(state->mutex);
+			state->gate = gate;
+		};
+		embedding.on_ready = [state](mujoco_nexus::studio::StudioServerHandle &handle, SensorHub &sensors) {
+			{
+				std::unique_lock<std::shared_mutex> lease(state->lease_mutex);
+				state->handle  = &handle;
+				state->sensors = &sensors;
+			}
+			{
+				std::lock_guard<std::mutex> lock(state->mutex);
+				state->ready = true;
+			}
+			state->changed.notify_all();
 		};
 		embedding.on_quitting = [state] {
 			std::unique_lock<std::shared_mutex> lease(state->lease_mutex);

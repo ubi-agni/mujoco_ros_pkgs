@@ -319,7 +319,8 @@ void WarnNumMjThreads(int num_mj_threads)
 }
 
 // `factory` is set by the plugin factory builder, which runs before on_ready.
-void ApplyEmbedding(StudioServerOptions &options, const RosStudioEmbedding &embedding, ServerPluginFactory *&factory)
+void ApplyEmbedding(StudioServerOptions &options, const RosStudioEmbedding &embedding, ServerPluginFactory *&factory,
+                    const std::shared_ptr<ControlApiGate> &gate)
 {
 	options.handle_signals  = false;
 	options.quit_requested  = embedding.quit_requested;
@@ -328,9 +329,15 @@ void ApplyEmbedding(StudioServerOptions &options, const RosStudioEmbedding &embe
 	if (embedding.on_quitting) {
 		ChainOnQuitting(options, embedding.on_quitting);
 	}
-	if (embedding.on_ready) {
-		ChainOnReady(options, [&embedding, &factory](StudioServerHandle &handle) {
-			embedding.on_ready(handle, factory->sensors());
+	if (embedding.on_ready || embedding.on_control_api) {
+		// `gate` is filled by ServeWhileRunning before this hook runs.
+		ChainOnReady(options, [&embedding, &factory, &gate](StudioServerHandle &handle) {
+			if (embedding.on_control_api) {
+				embedding.on_control_api(gate);
+			}
+			if (embedding.on_ready) {
+				embedding.on_ready(handle, factory->sensors());
+			}
 		});
 	}
 }
@@ -342,11 +349,13 @@ constexpr std::chrono::seconds kServiceDrainTimeout(5);
 // Quitting first drains the calls already running, since a callback cannot be stopped from outside and would
 // otherwise return through a destroyed Core. Service removal comes after, so it never waits on a blocked callback.
 template <typename Services, typename Make>
-void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &services, Make make)
+void ServeWhileRunning(StudioServerOptions &options, std::unique_ptr<Services> &services,
+                       std::shared_ptr<ControlApiGate> &gate, Make make)
 {
 	auto next_ready  = std::move(options.on_ready);
-	options.on_ready = [&services, make, next_ready = std::move(next_ready)](StudioServerHandle &handle) {
+	options.on_ready = [&services, &gate, make, next_ready = std::move(next_ready)](StudioServerHandle &handle) {
 		services = make(handle.core());
+		gate     = services->shared_gate();
 		if (next_ready) {
 			next_ready(handle);
 		}
@@ -444,6 +453,7 @@ public:
 	}
 
 	ControlApiGate &gate() { return *gate_; }
+	std::shared_ptr<ControlApiGate> shared_gate() const { return gate_; }
 
 	template <class Req, class Res>
 	bool Attach(const Req &req, Res &res)
@@ -874,6 +884,7 @@ public:
 
 	/// See ControlApiGate::Close.
 	bool Drain(std::chrono::milliseconds timeout) { return bodies_->gate().Close(timeout); }
+	std::shared_ptr<ControlApiGate> shared_gate() const { return bodies_->shared_gate(); }
 
 private:
 	void OnStepGoal(const mujoco_ros_msgs::StepGoal &goal)
@@ -1016,11 +1027,12 @@ int RunRosStudioServer(::ros::NodeHandle &nh, const std::string &admin_hash, con
       factory    = built.get();
       return built;
 	};
+	std::shared_ptr<ControlApiGate> gate;
 	if (embedding != nullptr) {
-		ApplyEmbedding(options, *embedding, factory);
+		ApplyEmbedding(options, *embedding, factory, gate);
 	}
 	std::unique_ptr<StudioServices> services;
-	ServeWhileRunning(options, services,
+	ServeWhileRunning(options, services, gate,
 	                  [&nh](middleware::MiddlewareCore &core) { return std::make_unique<StudioServices>(nh, core); });
 	LogWebViewerUrl(options);
 	return RunStudioServer(options);
@@ -1103,6 +1115,8 @@ public:
 		    [](const std::shared_ptr<GoalHandle>) { return rclcpp_action::CancelResponse::ACCEPT; },
 		    [this](const std::shared_ptr<GoalHandle> goal) { OnAccepted(goal); });
 	}
+
+	std::shared_ptr<ControlApiGate> shared_gate() const { return bodies_->shared_gate(); }
 
 	/// See ControlApiGate::Close. The goal threads end with the gate, so they are joined once it has drained.
 	bool Drain(std::chrono::milliseconds timeout)
@@ -1254,11 +1268,12 @@ int RunRosStudioServer(const rclcpp::Node::SharedPtr &node, const std::shared_pt
       factory    = built.get();
       return built;
 	};
+	std::shared_ptr<ControlApiGate> gate;
 	if (embedding != nullptr) {
-		ApplyEmbedding(options, *embedding, factory);
+		ApplyEmbedding(options, *embedding, factory, gate);
 	}
 	std::unique_ptr<StudioServices> services;
-	ServeWhileRunning(options, services, [&node](middleware::MiddlewareCore &core) {
+	ServeWhileRunning(options, services, gate, [&node](middleware::MiddlewareCore &core) {
 		return std::make_unique<StudioServices>(*node, core);
 	});
 	LogWebViewerUrl(options);
