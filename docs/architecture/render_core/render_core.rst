@@ -38,17 +38,18 @@ When ``Commit()`` needs a free pooled slot and none is marked free, it calls ``E
 
    Eviction only ever reclaims an unleased record, oldest-first. A frame a consumer still holds is structurally unreachable to the evictor.
 
-Render backpressure is explicit
---------------------------------
+Render backpressure on the Studio host
+--------------------------------------
 
-``RenderBackpressurePolicy`` defaults to ``kDrop`` (``drop``). If a capture
-cannot obtain a bounded slot, the render turn reports ``kFrameSlotsExhausted``
-and the render thread remains non-blocking. The opt-in ``kWaitForSlot``
-(``wait_for_slot``) policy moves the wait to the physics-side submission path,
-after ``physics_thread_mutex_`` is released. A lease release wakes the wait.
-Cancellation, reload, shutdown, and a policy change back to ``drop`` wake it
-with an explicit stopped status. The pool never grows and existing leases are
-never invalidated.
+On the Studio host, offscreen submit waits for the in-flight render turn (at
+most one turn; due captures are never dropped). That host-level wait is not
+selected by a config knob.
+
+``render_backpressure_policy`` / ``RenderBackpressurePolicy`` has no effect:
+only the removed test-only C++ ``MujocoEnv`` path read it. No host reads it
+now. If a capture still cannot obtain a bounded slot, the turn reports
+``kFrameSlotsExhausted``. The pool never grows and existing leases are never
+invalidated.
 
 Generation staleness is checked twice
 ---------------------------------------
@@ -81,7 +82,7 @@ Each registered consumer is one of three modes:
 The render backend and thread affinity
 -----------------------------------------
 
-``IRenderBackend`` has exactly one thread it is ever called from: the ``std::thread`` that ``RenderCore`` starts for itself and joins in ``Shutdown()``. ``Initialize``, ``Resize``, ``Render``, and ``ShutdownOnRenderThread`` all run there — no other code path creates or tears down a graphics context. ``Shutdown()`` calls ``IRenderBackend::RequestStop()`` before joining so a backend blocked inside ``Render()`` can unblock; the default is a no-op, and test backends override it when they park on a barrier. The compiled backend is GLFW (a hidden window with its own context; on Linux/X11 that window is created and destroyed only on the RenderCore thread and is never shared with the visible viewer), EGL, or OSMesa, selected at build time. A disabled backend exists when offscreen rendering is turned off at configure time and reports every call as ``kBackendUnavailable``.
+``IRenderBackend`` has exactly one thread it is ever called from: the ``std::thread`` that ``RenderCore`` starts for itself and joins in ``Shutdown()``. ``Initialize``, ``Resize``, ``Render``, and ``ShutdownOnRenderThread`` all run there — no other code path creates or tears down a graphics context. ``Shutdown()`` calls ``IRenderBackend::RequestStop()`` before joining so a backend blocked inside ``Render()`` can unblock; the default is a no-op, and test backends override it when they park on a barrier. The compiled backend is always the Filament-based ``mjrf`` renderer; the build's GLFW, EGL, or OSMesa selection only chooses how its graphics context is created (a GLFW window is created and destroyed only on the RenderCore thread and is never shared with the visible viewer). RGB is not bit-identical to the former classic OpenGL path. Depth keeps the classic metre near/far contract. Segmentation uses upstream ``mjDRAW_MODE_SEGMENTATION_BY_ID`` with the same RGB8 packing as classic ``mjRND_IDCOLOR`` (``r+(g<<8)+(b<<16)``); ids are Studio ``ModelRenderables`` object ids (geom index + 1, then sites and later types). Plugin/decor geometry may read as background id 0. A disabled backend exists when offscreen rendering is turned off at configure time and reports every call as ``kBackendUnavailable``.
 
 A render pass:
 

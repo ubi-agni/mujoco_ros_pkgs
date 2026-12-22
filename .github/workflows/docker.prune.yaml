@@ -1,0 +1,36 @@
+name: Docker prune
+
+# Removes old content-hash CI image tags (see .github/scripts/docker_image_tag.sh). They are shared between pushes and
+# PRs, so a merge does not delete them; age does. Dry run unless told otherwise on a manual run.
+on:
+  schedule:
+    # 5 AM UTC every Monday
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      keep_days:
+        description: Delete hash tags not updated for this many days.
+        required: false
+        default: "30"
+      dry_run:
+        description: Only list what would be deleted.
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prune
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        # Scheduled runs delete for real; a manual run is a dry run unless unticked.
+        run: |
+          python3 .github/scripts/docker_prune.py ubiagni/mujoco_ros \
+            "${{ inputs.keep_days || '30' }}" "${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}"

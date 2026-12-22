@@ -1,36 +1,23 @@
-find_package(mujoco_ros_testing_utils REQUIRED)
+# The laser e2e runs the ROS Simulation Server in-process (StudioRosHarness); Studio is ROS 2 only.
+if(ROS_VERSION EQUAL 2)
+  find_package(mujoco_ros_testing_utils REQUIRED)
+  if(NOT TARGET mujoco_ros::mujoco_ros_studio_test_support)
+    message(FATAL_ERROR
+      "mujoco_ros::mujoco_ros_studio_test_support is missing: build mujoco_ros with tests to install the Studio harness")
+  endif()
 
-if(ROS_VERSION EQUAL 1)
-  find_package(rostest REQUIRED)
+  set(MJR_LASER_STUDIO_TEST_HOME "${CMAKE_CURRENT_BINARY_DIR}/studio_home")
+  file(MAKE_DIRECTORY "${MJR_LASER_STUDIO_TEST_HOME}")
 
-  add_rostest_gtest(mujoco_ros_laser_test
-    launch/mujoco_ros_laser.test
-    mujoco_ros_laser_test.cpp
-  )
+  ament_add_gtest(mujoco_ros_laser_test mujoco_ros_laser_test.cpp TIMEOUT 180)
 
-  add_dependencies(mujoco_ros_laser_test
-    ${${PROJECT_NAME}_EXPORTED_TARGETS}
-    ${catkin_EXPORTED_TARGETS}
-  )
-
-  target_link_libraries(mujoco_ros_laser_test
-    ${PROJECT_NAME}
-    ${catkin_LIBRARIES}
-    mujoco::mujoco
-  )
-
-  target_include_directories(mujoco_ros_laser_test SYSTEM
-    PRIVATE
-      ${catkin_INCLUDE_DIRS}
-      ${mujoco_ros_testing_utils_INCLUDE_DIRS}
-  )
-elseif(ROS_VERSION EQUAL 2)
-  ament_add_gtest_executable(mujoco_ros_laser_test
-    mujoco_ros_laser_test.cpp
+  target_compile_definitions(mujoco_ros_laser_test PRIVATE
+    TEST_STUDIO_HOME="${MJR_LASER_STUDIO_TEST_HOME}"
   )
 
   target_link_libraries(mujoco_ros_laser_test
     ${PROJECT_NAME}
+    mujoco_ros::mujoco_ros_studio_test_support
   )
 
   ament_target_dependencies(mujoco_ros_laser_test
@@ -38,10 +25,5 @@ elseif(ROS_VERSION EQUAL 2)
     mujoco_ros_testing_utils
     rclcpp
     sensor_msgs
-  )
-
-  add_launch_test(launch/mujoco_ros_laser.test.py
-    TARGET mujoco_ros_laser_test_launch
-    ARGS "test_binary:=$<TARGET_FILE:mujoco_ros_laser_test>"
   )
 endif()

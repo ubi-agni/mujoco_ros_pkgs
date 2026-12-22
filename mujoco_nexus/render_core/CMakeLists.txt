@@ -1,0 +1,74 @@
+add_library(mujoco_ros_render_core SHARED
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_demand.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/frame_boundary.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_backend.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_core.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/render_snapshot.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/rendering/offscreen_host.cpp
+)
+
+target_include_directories(mujoco_ros_render_core
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
+    $<INSTALL_INTERFACE:include>
+)
+# Public headers use the GenerationId types the Middleware Core defines.
+target_link_libraries(mujoco_ros_render_core PUBLIC mujoco::mujoco mujoco_nexus)
+# The mjrf offscreen backend renders through the Studio library's Filament scene builder, which
+# declares std::span in its headers. Consumers of the public headers stay on C++17.
+target_link_libraries(mujoco_ros_render_core PRIVATE mujoco::studio)
+target_compile_features(mujoco_ros_render_core PUBLIC cxx_std_17)
+target_compile_features(mujoco_ros_render_core PRIVATE cxx_std_20)
+# Resolves the libmujoco_studio.so this package stages next to it.
+set_target_properties(mujoco_ros_render_core PROPERTIES INSTALL_RPATH "$ORIGIN")
+get_target_property(_mjr_render_core_type mujoco_ros_render_core TYPE)
+if(NOT _mjr_render_core_type STREQUAL "SHARED_LIBRARY")
+  message(FATAL_ERROR
+    "mujoco_ros_render_core must be SHARED (got ${_mjr_render_core_type})")
+endif()
+if(BUILD_TESTING)
+  target_compile_definitions(mujoco_ros_render_core PUBLIC MJR_BUILD_TESTING=1)
+endif()
+
+if(_MUJOCO_RESOLVED_OFFSCREEN STREQUAL "MJRF")
+  target_compile_definitions(mujoco_ros_render_core PRIVATE MJR_RENDER_BACKEND_MJRF=1)
+endif()
+
+if(PROJECT_NAME STREQUAL "mujoco_nexus")
+  install(TARGETS mujoco_ros_render_core
+    EXPORT export_${PROJECT_NAME}
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION lib
+    ARCHIVE DESTINATION lib
+  )
+  install(TARGETS mujoco_ros_render_core
+    EXPORT mujoco_ros_render_coreTargets
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION lib
+    ARCHIVE DESTINATION lib
+  )
+
+  include(CMakePackageConfigHelpers)
+  set(render_core_package_dir "lib/cmake/mujoco_ros_render_core")
+  configure_package_config_file(
+    ${CMAKE_CURRENT_LIST_DIR}/mujoco_ros_render_coreConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+    INSTALL_DESTINATION ${render_core_package_dir}
+  )
+  write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+  )
+  install(EXPORT mujoco_ros_render_coreTargets
+    FILE mujoco_ros_render_coreTargets.cmake
+    NAMESPACE mujoco_ros::
+    DESTINATION ${render_core_package_dir}
+  )
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/mujoco_ros_render_coreConfigVersion.cmake
+    ${CMAKE_CURRENT_LIST_DIR}/../cmake/Findmujoco.cmake
+    DESTINATION ${render_core_package_dir}
+  )
+endif()

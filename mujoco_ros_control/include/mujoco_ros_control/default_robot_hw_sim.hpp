@@ -56,18 +56,18 @@
 // URDF
 #include <urdf/model.h>
 
-namespace mujoco_ros::control {
-class DefaultRobotHWSim : public mujoco_ros::control::RobotHWSim
+namespace mujoco_nexus::ros::control {
+class DefaultRobotHWSim : public mujoco_nexus::ros::control::RobotHWSim
 {
 public:
-	bool InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_ros::MujocoEnv *mujoco_env_ptr,
-	             const std::string &robot_namespace, ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
+	bool InitSim(const mjModel *m_ptr, mjData *d_ptr, mujoco_nexus::ros::ServerContext *server_context,
+	             const std::string &robot_namespace, ::ros::NodeHandle model_nh, const urdf::Model *const urdf_model,
 	             std::vector<transmission_interface::TransmissionInfo> transmissions,
 	             bool ignore_actuators = false) override;
 
-	void ReadSim(ros::Time time, ros::Duration period) override;
+	void ReadSim(::ros::Time time, ::ros::Duration period) override;
 
-	void WriteSim(ros::Time time, ros::Duration period) override;
+	void WriteSim(::ros::Time time, ::ros::Duration period) override;
 
 	void EStopActive(const bool Active) override;
 
@@ -92,13 +92,13 @@ protected:
 
 	bool HasActuatorForControl(unsigned int joint_index, ControlMethod control_method) const;
 
-	virtual bool InitPidController(unsigned int joint_index, const ros::NodeHandle &pid_nh);
+	virtual bool InitPidController(unsigned int joint_index, const ::ros::NodeHandle &pid_nh);
 
 	void ApplyEffort(unsigned int joint_index, double effort);
 
-	double ComputePositionPidEffort(unsigned int joint_index, ros::Duration period);
+	double ComputePositionPidEffort(unsigned int joint_index, ::ros::Duration period);
 
-	double ComputeVelocityPidEffort(unsigned int joint_index, ros::Duration period);
+	double ComputeVelocityPidEffort(unsigned int joint_index, ::ros::Duration period);
 
 	/**
 	 * Register the limits of the joint specified by joint_name and joint_handle. The limits are
@@ -106,7 +106,7 @@ protected:
 	 * Return the joints type, lower position limit, upper position limit, and effort limit.
 	 */
 	virtual void RegisterJointLimits(const std::string &joint_name, const hardware_interface::JointHandle &joint_handle,
-	                                 const ControlMethod ctrl_method, const ros::NodeHandle &joint_limit_nh,
+	                                 const ControlMethod ctrl_method, const ::ros::NodeHandle &joint_limit_nh,
 	                                 const urdf::Model *const urdf_model, int *const joint_type,
 	                                 double *const lower_limit, double *const upper_limit, double *const effort_limit);
 
@@ -150,4 +150,4 @@ protected:
 };
 
 using DefaultRobotHWSimPtr = std::unique_ptr<DefaultRobotHWSim>;
-} // namespace mujoco_ros::control
+} // namespace mujoco_nexus::ros::control

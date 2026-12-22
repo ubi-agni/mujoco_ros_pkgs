@@ -19,7 +19,7 @@ def generate_test_description():
     test_script = LaunchConfiguration('test_script')
     python_module_path = LaunchConfiguration('python_module_path')
     python_package_path = LaunchConfiguration('python_package_path')
-    params_file = str(Path(__file__).resolve().with_name('mujoco_ros_plugin.params.yaml'))
+    params_file = str(Path(__file__).resolve().with_name('mujoco_server_plugins.params.yaml'))
 
     test_proc = ExecuteProcess(
         cmd=[sys.executable, test_script, '--ros-args', '--params-file', params_file],
@@ -32,6 +32,9 @@ def generate_test_description():
             DeclareLaunchArgument('test_script'),
             DeclareLaunchArgument('python_module_path'),
             DeclareLaunchArgument('python_package_path'),
+            DeclareLaunchArgument('studio_home'),
+            # Studio persists its settings in $HOME/.mujoco.ini.
+            SetEnvironmentVariable('HOME', LaunchConfiguration('studio_home')),
             SetEnvironmentVariable(
                 'ROSCONSOLE_FORMAT', '[${severity}] [${time}] [${logger}] [${node}]: ${message}'
             ),

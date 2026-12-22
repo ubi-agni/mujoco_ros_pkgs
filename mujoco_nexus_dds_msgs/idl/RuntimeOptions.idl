@@ -1,0 +1,152 @@
+// Runtime Options: members, order and types follow RuntimeOptionsSnapshot / RuntimeOptionsPatch in
+// mujoco_nexus/runtime_options.hpp, canonical names only. Pause is SetPause, not a patch member.
+#ifndef MUJOCO_NEXUS_DDS_RUNTIME_OPTIONS_IDL
+#define MUJOCO_NEXUS_DDS_RUNTIME_OPTIONS_IDL
+
+#include "Common.idl"
+
+module mujoco_nexus {
+module dds {
+
+@appendable struct RuntimeOptionsSnapshot {
+    int32 integrator;
+    int32 cone;
+    int32 jacobian;
+    int32 solver;
+    int32 disableactuator;
+
+    double timestep;
+    int32 iterations;
+    double tolerance;
+    int32 ls_iterations;
+    double ls_tolerance;
+    int32 noslip_iterations;
+    double noslip_tolerance;
+    int32 ccd_iterations;
+    double ccd_tolerance;
+    int32 sdf_iterations;
+    int32 sdf_initpoints;
+    double density;
+    double viscosity;
+    double impratio;
+    double margin;
+
+    double gravity[3];
+    double wind[3];
+    double magnetic[3];
+    double solimp[5];
+    double solref[2];
+    double friction[5];
+
+    boolean constraint_disabled;
+    boolean equality_disabled;
+    boolean frictionloss_disabled;
+    boolean limit_disabled;
+    boolean contact_disabled;
+    boolean passive_disabled;
+    boolean gravity_disabled;
+    boolean clampctrl_disabled;
+    boolean warmstart_disabled;
+    boolean filterparent_disabled;
+    boolean actuation_disabled;
+    boolean refsafe_disabled;
+    boolean sensor_disabled;
+    boolean midphase_disabled;
+    boolean eulerdamp_disabled;
+
+    boolean override_contacts;
+    boolean energy;
+    boolean fwd_inv;
+    boolean inv_discrete;
+    boolean multiccd;
+    boolean island;
+};
+
+// An absent member keeps its effective value.
+@appendable struct RuntimeOptionsPatch {
+    @optional int32 integrator;
+    @optional int32 cone;
+    @optional int32 jacobian;
+    @optional int32 solver;
+    @optional int32 disableactuator;
+    @optional double timestep;
+    @optional int32 iterations;
+    @optional double tolerance;
+    @optional int32 ls_iterations;
+    @optional double ls_tolerance;
+    @optional int32 noslip_iterations;
+    @optional double noslip_tolerance;
+    @optional int32 ccd_iterations;
+    @optional double ccd_tolerance;
+    @optional int32 sdf_iterations;
+    @optional int32 sdf_initpoints;
+    @optional double density;
+    @optional double viscosity;
+    @optional double impratio;
+    @optional double margin;
+    @optional double gravity[3];
+    @optional double wind[3];
+    @optional double magnetic[3];
+    @optional double solimp[5];
+    @optional double solref[2];
+    @optional double friction[5];
+
+    @optional boolean constraint_disabled;
+    @optional boolean equality_disabled;
+    @optional boolean frictionloss_disabled;
+    @optional boolean limit_disabled;
+    @optional boolean contact_disabled;
+    @optional boolean passive_disabled;
+    @optional boolean gravity_disabled;
+    @optional boolean clampctrl_disabled;
+    @optional boolean warmstart_disabled;
+    @optional boolean filterparent_disabled;
+    @optional boolean actuation_disabled;
+    @optional boolean refsafe_disabled;
+    @optional boolean sensor_disabled;
+    @optional boolean midphase_disabled;
+    @optional boolean eulerdamp_disabled;
+
+    @optional boolean override_contacts;
+    @optional boolean energy;
+    @optional boolean fwd_inv;
+    @optional boolean inv_discrete;
+    @optional boolean multiccd;
+    @optional boolean island;
+};
+
+// Read without an admin hash.
+@appendable struct GetRuntimeOptionsRequest {
+    @key RequestHeader header;
+};
+
+// ok=false names the offending field and why; effective is then absent. epoch only moves on a successful apply.
+@appendable struct GetRuntimeOptionsReply {
+    @key RequestHeader header;
+    boolean ok;
+    string field;
+    string message;
+    @optional RuntimeOptionsSnapshot effective;
+    uint64 epoch;
+};
+
+// One all-or-nothing transaction: a rejected patch leaves every option unchanged.
+@appendable struct ApplyRuntimeOptionsRequest {
+    @key RequestHeader header;
+    string admin_hash;
+    RuntimeOptionsPatch patch;
+};
+
+@appendable struct ApplyRuntimeOptionsReply {
+    @key RequestHeader header;
+    boolean ok;
+    string field;
+    string message;
+    @optional RuntimeOptionsSnapshot effective;
+    uint64 epoch;
+};
+
+};
+};
+
+#endif

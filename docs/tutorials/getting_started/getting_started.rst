@@ -35,21 +35,28 @@ Create a workspace and clone the repository:
    cd ~/mujoco_ws/src
    git clone https://github.com/ubi-agni/mujoco_ros_pkgs -b hybrid-devel
 
-MuJoCo ROS currently expects MuJoCo 3.17.0. Make sure the headers and shared library come from the same MuJoCo installation.
-
-If MuJoCo was installed from an archive, expose it to CMake and the dynamic linker:
+MuJoCo ROS requires MuJoCo 4.1.0. Set ``MUJOCO_DIR`` to a writable MuJoCo 4.1.0
+prefix (containing ``lib/libmujoco.so.4.1.0`` and ``include/mujoco/mujoco.h``)
+and expose its library path to CMake and the dynamic linker:
 
 .. code-block:: bash
 
-   export MUJOCO_DIR=$HOME/.mujoco/mujoco-3.17.0
+   export MUJOCO_DIR=$HOME/.mujoco/mujoco-4.1.0
    export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$MUJOCO_DIR/lib
    export LIBRARY_PATH=$LIBRARY_PATH:$MUJOCO_DIR/lib
 
-If MuJoCo was built from source and installed into a prefix known to the workspace, these variables are usually not needed.
+``MUJOCO_DIR`` must stay writable on the first configure because the Studio
+host (``libmujoco_studio.so``) is always built from ``mujoco_studio/library``
+and installed into ``MUJOCO_DIR`` at configure time. Subsequent configures
+verify the stamp and skip rebuilding unless Studio sources change. See the root
+``README.md`` and ``mujoco_studio/README.md`` for offline dependency overrides
+(``MJR_STUDIO_DEPS_DIR``, ``MUJOCO_CMAKE_DEP_CACHE``).
 
 .. warning::
 
-   On ``hybrid-devel``, building MuJoCo from source can require pinning MuJoCo's tinyxml2 dependency to avoid a runtime incompatibility with rospack-linked tinyxml2. The branch README records the required CMake option for that branch.
+   If building MuJoCo itself from source instead of using the release tarball,
+   pin MuJoCo's tinyxml2 dependency to avoid a runtime incompatibility with
+   rospack-linked tinyxml2.
 
 Build
 -----
@@ -96,6 +103,18 @@ For a headless server with no GUI or offscreen rendering:
 .. code-block:: bash
 
    roslaunch mujoco_ros launch_server.launch use_sim_time:=true no_render:=true
+
+Optional browser viewer
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Install ``mujoco-studio==4.1.0`` and ``mujoco-studio-wasm==4.1.0``, then launch
+with ``web_viewer:=true``. Open the address from the ``Web viewer ready`` log
+line. Pass ``web_viewer_port:=<port>`` to pick the port (``0`` chooses a free
+one). A browser can take control of the simulation; pass
+``web_viewer_allow_active:=false`` to keep browsers view-only, and keep the
+default loopback bind unless you trust everyone who can reach the port. Full
+steps:
+:doc:`/ros_api/mujoco_server_options/mujoco_server_options`.
 
 .. warning::
 

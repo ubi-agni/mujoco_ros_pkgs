@@ -1,0 +1,53 @@
+// The ROS step action as three request/reply pairs plus a feedback topic. A goal is accepted only while paused and
+// no other goal runs; unpause, reset, shutdown and cancel preempt it, as on ROS.
+#ifndef MUJOCO_NEXUS_DDS_STEP_IDL
+#define MUJOCO_NEXUS_DDS_STEP_IDL
+
+#include "Common.idl"
+
+module mujoco_nexus {
+module dds {
+
+@appendable struct StepGoalRequest {
+    @key RequestHeader header;
+    octet goal_id[16];
+    uint16 num_steps;
+};
+
+@appendable struct StepGoalReply {
+    @key RequestHeader header;
+    boolean accepted;
+    string status_message;
+};
+
+@appendable struct StepFeedback {
+    @key octet goal_id[16];
+    uint16 steps_left;
+};
+
+@appendable struct StepResultRequest {
+    @key RequestHeader header;
+    octet goal_id[16];
+};
+
+@appendable struct StepResultReply {
+    @key RequestHeader header;
+    boolean success;
+    uint16 steps_left;
+    string status_message;
+};
+
+@appendable struct StepCancelRequest {
+    @key RequestHeader header;
+    octet goal_id[16];
+};
+
+@appendable struct StepCancelReply {
+    @key RequestHeader header;
+    boolean canceled;
+};
+
+};
+};
+
+#endif

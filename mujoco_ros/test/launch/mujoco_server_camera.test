@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- Starts the Studio-hosted mujoco_server with offscreen rendering and checks a model camera's Image and TF. -->
+<launch>
+  <arg name="studio_home" />
+
+  <!-- Studio persists its settings in $HOME/.mujoco.ini. -->
+  <env name="HOME" value="$(arg studio_home)" />
+
+  <include file="$(find mujoco_ros)/launch/launch_server.launch">
+    <arg name="modelfile"        value="$(dirname)/../resources/studio_offscreen_world.xml" />
+    <arg name="unpause"          value="true" />
+    <arg name="headless"         value="true" />
+    <arg name="render_offscreen" value="true" />
+    <arg name="use_sim_time"     value="false" />
+  </include>
+
+  <test test-name="mujoco_server_camera" pkg="mujoco_ros" type="mujoco_server_studio_test.py"
+        args="--check camera" time-limit="60.0" />
+</launch>

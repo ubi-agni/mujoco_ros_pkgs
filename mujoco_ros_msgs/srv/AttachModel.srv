@@ -1,0 +1,9 @@
+string admin_hash
+string parent_name
+# Exactly one of mjcf and model_path must be non-empty.
+string mjcf
+string model_path
+---
+bool success
+string status_message
+string attached_body_name

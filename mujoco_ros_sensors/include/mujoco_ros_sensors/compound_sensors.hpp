@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 /// Compound stream kinds; each is selected by its exact YAML `type` string.
 enum class CompoundKind
@@ -104,4 +104,4 @@ struct SensorConfig;
 std::unique_ptr<ISensorStream> MakeCompoundStream(const CompoundDescriptor &desc, const SensorConfig &config,
                                                   const std::map<std::string, ISensorStream *> &parts, bool eval_mode);
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

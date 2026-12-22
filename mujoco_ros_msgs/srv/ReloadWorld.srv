@@ -1,0 +1,7 @@
+string model
+string admin_hash
+bool set_pose
+geometry_msgs/Pose pose
+---
+bool success
+string status_message

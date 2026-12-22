@@ -1,0 +1,351 @@
+// Control API services of the ROS 2 Studio RosAPI. Each payload has the fields of the mujoco_ros_msgs type the ROS
+// service uses, in the same order. Shutdown and Reset carry an admin hash that the ROS Empty services lack.
+#ifndef MUJOCO_NEXUS_DDS_CONTROL_IDL
+#define MUJOCO_NEXUS_DDS_CONTROL_IDL
+
+#include "Common.idl"
+
+module mujoco_nexus {
+module dds {
+
+@appendable struct BodyState {
+    string name;
+    Pose pose;
+    Twist twist;
+    float mass;
+};
+
+module GeomType_Constants {
+    const uint16 PLANE = 0;
+    const uint16 HFIELD = 1;
+    const uint16 SPHERE = 2;
+    const uint16 CAPSULE = 3;
+    const uint16 ELLIPSOID = 4;
+    const uint16 CYLINDER = 5;
+    const uint16 BOX = 6;
+    const uint16 MESH = 7;
+    const uint16 GEOM_NONE = 1001;
+};
+
+@appendable struct GeomType {
+    uint16 value;
+};
+
+@appendable struct GeomProperties {
+    string name;
+    GeomType type;
+    float body_mass;
+    float size_0;
+    float size_1;
+    float size_2;
+    float friction_slide;
+    float friction_spin;
+    float friction_roll;
+};
+
+module EqualityConstraintType_Constants {
+    const uint16 CONNECT = 0;
+    const uint16 WELD = 1;
+    const uint16 JOINT = 2;
+    const uint16 TENDON = 3;
+};
+
+@appendable struct EqualityConstraintType {
+    uint16 value;
+};
+
+@appendable struct SolverParameters {
+    double dmin;
+    double dmax;
+    double width;
+    double midpoint;
+    double power;
+    double timeconst;
+    double dampratio;
+};
+
+@appendable struct EqualityConstraintParameters {
+    string name;
+    EqualityConstraintType type;
+    SolverParameters solver_parameters;
+    boolean active;
+    string class_param;
+    string element1;
+    string element2;
+    double torquescale;
+    Vec3 anchor;
+    Pose relpose;
+    sequence<double> polycoef;
+};
+
+@appendable struct StateUint {
+    uint8 value;
+    string description;
+};
+
+@appendable struct SimInfo {
+    string model_path;
+    boolean model_valid;
+    uint16 load_count;
+    StateUint loading_state;
+    boolean paused;
+    uint16 pending_sim_steps;
+    float rt_measured;
+    float rt_setting;
+};
+
+@appendable struct PluginStats {
+    string plugin_type;
+    float load_time;
+    float reset_time;
+    float ema_steptime_control;
+    float ema_steptime_passive;
+    float ema_steptime_render;
+    float ema_steptime_last_stage;
+};
+
+@appendable struct SetPauseRequest {
+    @key RequestHeader header;
+    boolean paused;
+    string admin_hash;
+};
+
+@appendable struct SetPauseReply {
+    @key RequestHeader header;
+    boolean success;
+};
+
+@appendable struct ResetRequest {
+    @key RequestHeader header;
+    string admin_hash;
+};
+
+@appendable struct ResetReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct ShutdownRequest {
+    @key RequestHeader header;
+    string admin_hash;
+};
+
+@appendable struct ShutdownReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct ReloadRequest {
+    @key RequestHeader header;
+    string model;
+    string admin_hash;
+};
+
+@appendable struct ReloadReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct ReloadWorldRequest {
+    @key RequestHeader header;
+    string model;
+    string admin_hash;
+    boolean set_pose;
+    Pose pose;
+};
+
+@appendable struct ReloadWorldReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct SetRtFactorRequest {
+    @key RequestHeader header;
+    double value;
+    string admin_hash;
+};
+
+@appendable struct SetRtFactorReply {
+    @key RequestHeader header;
+    boolean success;
+};
+
+@appendable struct LoadInitialJointStatesRequest {
+    @key RequestHeader header;
+};
+
+@appendable struct LoadInitialJointStatesReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct SetGravityRequest {
+    @key RequestHeader header;
+    string admin_hash;
+    double gravity[3];
+};
+
+@appendable struct SetGravityReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct GetGravityRequest {
+    @key RequestHeader header;
+    string admin_hash;
+};
+
+@appendable struct GetGravityReply {
+    @key RequestHeader header;
+    double gravity[3];
+    boolean success;
+    string status_message;
+};
+
+@appendable struct SetBodyStateRequest {
+    @key RequestHeader header;
+    BodyState state;
+    boolean set_pose;
+    boolean set_twist;
+    boolean set_mass;
+    boolean reset_qpos;
+    string admin_hash;
+};
+
+@appendable struct SetBodyStateReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct GetBodyStateRequest {
+    @key RequestHeader header;
+    string name;
+    string admin_hash;
+};
+
+@appendable struct GetBodyStateReply {
+    @key RequestHeader header;
+    BodyState state;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct SetGeomPropertiesRequest {
+    @key RequestHeader header;
+    GeomProperties properties;
+    boolean set_type;
+    boolean set_mass;
+    boolean set_friction;
+    boolean set_size;
+    string admin_hash;
+};
+
+@appendable struct SetGeomPropertiesReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct GetGeomPropertiesRequest {
+    @key RequestHeader header;
+    string geom_name;
+    string admin_hash;
+};
+
+@appendable struct GetGeomPropertiesReply {
+    @key RequestHeader header;
+    GeomProperties properties;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct SetEqConstraintParametersRequest {
+    @key RequestHeader header;
+    sequence<EqualityConstraintParameters> parameters;
+    string admin_hash;
+};
+
+@appendable struct SetEqConstraintParametersReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct GetEqConstraintParametersRequest {
+    @key RequestHeader header;
+    sequence<string> names;
+    string admin_hash;
+};
+
+@appendable struct GetEqConstraintParametersReply {
+    @key RequestHeader header;
+    sequence<EqualityConstraintParameters> parameters;
+    boolean success;
+    string status_message;
+};
+
+@appendable struct GetSimInfoRequest {
+    @key RequestHeader header;
+};
+
+@appendable struct GetSimInfoReply {
+    @key RequestHeader header;
+    SimInfo state;
+};
+
+@appendable struct GetLoadingRequestStateRequest {
+    @key RequestHeader header;
+};
+
+@appendable struct GetLoadingRequestStateReply {
+    @key RequestHeader header;
+    StateUint state;
+};
+
+@appendable struct GetPluginStatsRequest {
+    @key RequestHeader header;
+};
+
+@appendable struct GetPluginStatsReply {
+    @key RequestHeader header;
+    sequence<PluginStats> stats;
+};
+
+@appendable struct AttachModelRequest {
+    @key RequestHeader header;
+    string admin_hash;
+    string parent_name;
+    string mjcf;
+    string model_path;
+};
+
+@appendable struct AttachModelReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+    string attached_body_name;
+};
+
+@appendable struct DetachBodyRequest {
+    @key RequestHeader header;
+    string admin_hash;
+    string body_name;
+};
+
+@appendable struct DetachBodyReply {
+    @key RequestHeader header;
+    boolean success;
+    string status_message;
+};
+
+};
+};
+
+#endif

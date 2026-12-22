@@ -40,17 +40,16 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #endif
 
-#include <mujoco_ros/logging.hpp>
-#include <mujoco_ros/mujoco_env.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
 #include <mujoco_ros_sensors/native_sensor_streams.hpp>
 
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <algorithm>
 #include <type_traits>
 #include <utility>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 namespace {
 bool IsGapSensorType(int type)
@@ -129,7 +128,7 @@ MujocoRosSensorsPlugin::MujocoRosSensorsPlugin() = default;
 MujocoRosSensorsPlugin::~MujocoRosSensorsPlugin()
 {
 	if (hub_registered_) {
-		env_ptr_->sensors().UnregisterProvider(*this);
+		context().sensors().UnregisterProvider(*this);
 	}
 	streams_.clear();
 	compound_configs_.clear();
@@ -145,7 +144,7 @@ MujocoRosSensorsPlugin::~MujocoRosSensorsPlugin()
 bool MujocoRosSensorsPlugin::Load(const mjModel *model, mjData *data)
 {
 	MJR_INFO_NAMED("sensors", "Loading sensors plugin ...");
-	if (env_ptr_->settings_.eval_mode) {
+	if (context().eval_mode()) {
 		MJR_WARN_NAMED("sensors", "Evaluation mode is active, ground truth topics won't be available!");
 	} else {
 		MJR_WARN_NAMED("sensors", "Train mode is active, ground truth topics will be available!");
@@ -160,7 +159,7 @@ bool MujocoRosSensorsPlugin::Load(const mjModel *model, mjData *data)
 	if (rosparam_config_.hasMember("namespace")) {
 		sensors_namespace = static_cast<std::string>(rosparam_config_["namespace"]);
 	}
-	sensors_nh_ = ros::NodeHandle("/" + sensors_namespace);
+	sensors_nh_ = ::ros::NodeHandle("/" + sensors_namespace);
 #else
 	sensors_nh_ = get_node();
 #endif
@@ -177,7 +176,7 @@ bool MujocoRosSensorsPlugin::Load(const mjModel *model, mjData *data)
 	// A public name already taken by another provider (e.g. a laser) must fail the load loudly; a half-registered
 	// plugin must not load and must not leave an uncaught throw behind.
 	try {
-		env_ptr_->sensors().RegisterProvider(*this);
+		context().sensors().RegisterProvider(*this);
 		hub_registered_ = true;
 	} catch (const std::exception &e) {
 		MJR_ERROR_STREAM_NAMED("sensors", "Could not register sensor streams on the sensor hub: " << e.what());
@@ -205,13 +204,13 @@ void MujocoRosSensorsPlugin::RegisterNoiseModelsCB(
     const mujoco_ros_msgs::srv::RegisterSensorNoiseModels::Response::SharedPtr &resp)
 #endif
 {
-	if (env_ptr_->settings_.eval_mode) {
+	if (context().eval_mode()) {
 #if MJR_ROS_VERSION == ROS_1
 		const auto &admin_hash = req.admin_hash;
 #else
 		const auto &admin_hash = req->admin_hash;
 #endif
-		if (env_ptr_->settings_.admin_hash != admin_hash) {
+		if (context().admin_hash() != admin_hash) {
 			MJR_ERROR_STREAM_NAMED("sensors", "Hash mismatch, no permission to change noise model!");
 #if MJR_ROS_VERSION == ROS_1
 			resp.success = false;
@@ -335,15 +334,33 @@ void MujocoRosSensorsPlugin::LastStageCallback(const mjModel *model, mjData *dat
 			stream->MaybePublish(model, data);
 		}
 	}
+	for (const auto &[name, stream] : streams_) {
+		if (!stream->is_public() || !stream->pinned_to_step()) {
+			continue;
+		}
+		stream->Value(model, data);
+		if (stream->HasGroundTruth()) {
+			stream->GroundTruth(model, data);
+		}
+	}
 }
 
-mujoco_ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &name) const
+mujoco_nexus::ros::SensorStreamBase *MujocoRosSensorsPlugin::Find(const std::string &name) const
 {
 	const auto it = streams_.find(name);
 	if (it == streams_.end() || !it->second->is_public()) {
 		return nullptr;
 	}
 	return it->second.get();
+}
+
+void MujocoRosSensorsPlugin::PinSensorToStep(const std::string &name)
+{
+	auto *stream = static_cast<ISensorStream *>(Find(name));
+	if (stream == nullptr) {
+		throw std::out_of_range("no public sensor stream named '" + name + "'");
+	}
+	stream->PinToStep();
 }
 
 std::any MujocoRosSensorsPlugin::ReadSensorValue(const std::string &name)
@@ -402,10 +419,10 @@ double MujocoRosSensorsPlugin::ReadUpdateRate(const std::string &sensor_name) co
 	return 0.0;
 #else
 	const std::string param = "MujocoPlugins." + get_name() + "." + sensor_name + ".update_rate";
-	if (!env_ptr_->has_parameter(param)) {
+	if (!context().node().has_parameter(param)) {
 		return 0.0;
 	}
-	const auto value = env_ptr_->get_parameter(param);
+	const auto value = context().node().get_parameter(param);
 	if (value.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
 		return static_cast<double>(value.as_int());
 	}
@@ -583,7 +600,7 @@ void MujocoRosSensorsPlugin::InitSensors(const mjModel *model, mjData * /*data*/
 			continue;
 		}
 		config_it->second->update_rate = ReadUpdateRate(name);
-		auto stream = MakeNativeStream(model, n, name, *config_it->second, noise_, env_ptr_->settings_.eval_mode);
+		auto stream = MakeNativeStream(model, n, name, *config_it->second, noise_, context().eval_mode());
 		if (!stream) {
 			MJR_ERROR_STREAM_NAMED("sensors", "Sensor " << name << " has a config but no stream (type "
 			                                            << model->sensor_type[n] << ")");
@@ -645,10 +662,10 @@ bool MujocoRosSensorsPlugin::ParseCompoundSpecs(std::vector<CompoundSpec> &specs
 	return true;
 #else
 	const std::string base = "MujocoPlugins." + get_name() + ".compound_sensors";
-	if (!env_ptr_->has_parameter(base)) {
+	if (!context().node().has_parameter(base)) {
 		return true;
 	}
-	const auto names_param = env_ptr_->get_parameter(base);
+	const auto names_param = context().node().get_parameter(base);
 	if (names_param.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET) {
 		return true;
 	}
@@ -660,12 +677,12 @@ bool MujocoRosSensorsPlugin::ParseCompoundSpecs(std::vector<CompoundSpec> &specs
 		const std::string prefix = base + "." + name;
 		CompoundSpec spec;
 		spec.name = name;
-		for (const auto &param_name : env_ptr_->list_parameters({ prefix }, 2).names) {
+		for (const auto &param_name : context().node().list_parameters({ prefix }, 2).names) {
 			if (param_name.rfind(prefix + ".", 0) != 0) {
 				continue;
 			}
 			const std::string key = param_name.substr(prefix.size() + 1);
-			const auto value      = env_ptr_->get_parameter(param_name);
+			const auto value      = context().node().get_parameter(param_name);
 			if (key == "update_rate") {
 				if (value.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
 					spec.update_rate = value.as_double();
@@ -726,7 +743,7 @@ void MujocoRosSensorsPlugin::ApplyCompounds()
 		for (const auto &[role, sensor] : desc.roles) {
 			parts[role] = streams_.at(sensor).get();
 		}
-		auto stream = MakeCompoundStream(desc, *config, parts, env_ptr_->settings_.eval_mode);
+		auto stream = MakeCompoundStream(desc, *config, parts, context().eval_mode());
 		// Every validated kind has a stream; fail loudly if that ever changes.
 		if (!stream) {
 			throw std::logic_error("compound sensor '" + desc.name + "' has no stream implementation");
@@ -745,7 +762,7 @@ void MujocoRosSensorsPlugin::ApplyCompounds()
 
 void MujocoRosSensorsPlugin::AdvertisePublicStreams()
 {
-	const bool gt = !env_ptr_->settings_.eval_mode;
+	const bool gt = !context().eval_mode();
 	for (const auto &[name, stream] : streams_) {
 		if (!stream->is_public()) {
 			continue;
@@ -763,6 +780,6 @@ void MujocoRosSensorsPlugin::Reset()
 	}
 }
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors
 
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::sensors::MujocoRosSensorsPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::sensors::MujocoRosSensorsPlugin, mujoco_nexus::ros::MujocoPlugin)

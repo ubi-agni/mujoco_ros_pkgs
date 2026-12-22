@@ -1,0 +1,15 @@
+# The generated types compile into the consumer. They must build against plain FastDDS 3, never the ROS 2 FastRTPS
+# build: the two cannot share a process.
+if(NOT @BUILD_FASTDDS@)
+  message(FATAL_ERROR "mujoco_nexus_dds_msgs was built without BUILD_FASTDDS=ON and carries no generated types")
+endif()
+find_package(fastdds 3 CONFIG REQUIRED)
+foreach(_mjr_dds_dir fastdds_DIR fastcdr_DIR)
+  if("${${_mjr_dds_dir}}" MATCHES "^/opt/ros/")
+    message(FATAL_ERROR "mujoco_nexus_dds_msgs: ${_mjr_dds_dir}=${${_mjr_dds_dir}} is a ROS FastDDS build; "
+      "use plain FastDDS 3.6.2+neura3")
+  endif()
+endforeach()
+if(NOT fastdds_VERSION VERSION_EQUAL 3.6.2)
+  message(WARNING "mujoco_nexus_dds_msgs: found FastDDS ${fastdds_VERSION}; the pinned build is 3.6.2+neura3")
+endif()

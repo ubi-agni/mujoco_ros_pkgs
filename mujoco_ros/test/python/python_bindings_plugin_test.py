@@ -3,11 +3,10 @@
 from pathlib import Path
 import importlib
 import sys
-import time
 import unittest
 
-import mujoco_ros.plugins as plugin_bindings
-from mujoco_ros import MujocoEnv
+import mujoco_nexus.ros.plugins as plugin_bindings
+from mujoco_nexus.ros import MujocoEnv
 
 
 def get_package_share_directory(package_name):
@@ -42,21 +41,13 @@ except ImportError:
             rclpy.shutdown()
 
 
-def wait_for_idle(env, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while env.operational_status != 0 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    if env.operational_status != 0:
-        raise AssertionError("environment did not become idle before timeout")
-
-
 class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_packages_register_bindings_when_imported(self):
         plugin_packages = {
-            "mujoco_ros_sensors": "mujoco_ros_sensors/MujocoRosSensorsPlugin",
-            "mujoco_ros_laser": "mujoco_ros_laser/LaserPlugin",
-            "mujoco_ros_mocap": "mujoco_ros_mocap/MocapPlugin",
-            "mujoco_ros_control": "mujoco_ros_control/MujocoRosControlPlugin",
+            "mujoco_ros_sensors": "mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin",
+            "mujoco_ros_laser": "mujoco_nexus_ros_laser/LaserPlugin",
+            "mujoco_ros_mocap": "mujoco_nexus_ros_mocap/MocapPlugin",
+            "mujoco_ros_control": "mujoco_nexus_ros_control/MujocoRosControlPlugin",
         }
 
         missing = []
@@ -74,7 +65,7 @@ class PythonBindingsPluginTest(unittest.TestCase):
     def test_plugin_entry_point_binding_contract(self):
         class GenericPlugin:
             name = "test_plugin"
-            type = "mujoco_ros/TestPlugin"
+            type = "mujoco_nexus_ros/TestPlugin"
 
         class BoundPlugin:
             def __init__(self, plugin):
@@ -91,19 +82,19 @@ class PythonBindingsPluginTest(unittest.TestCase):
             plugin_bindings._entry_points = lambda: [FakeEntryPoint()]
             bound_plugin = plugin_bindings.bind_plugin(GenericPlugin())
             self.assertIsInstance(bound_plugin, BoundPlugin)
-            self.assertEqual("mujoco_ros/TestPlugin", bound_plugin.plugin.type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", bound_plugin.plugin.type)
 
-            sys.modules.pop("mujoco_ros.plugins.TestPlugin", None)
-            imported = importlib.import_module("mujoco_ros.plugins.TestPlugin")
+            sys.modules.pop("mujoco_nexus.ros.plugins.TestPlugin", None)
+            imported = importlib.import_module("mujoco_nexus.ros.plugins.TestPlugin")
             self.assertIs(imported.TestPlugin, BoundPlugin)
         finally:
             plugin_bindings._entry_points = original_entry_points
-            sys.modules.pop("mujoco_ros.plugins.TestPlugin", None)
+            sys.modules.pop("mujoco_nexus.ros.plugins.TestPlugin", None)
 
     def test_plugin_registry_binding_contract(self):
         class GenericPlugin:
             name = "registered_plugin"
-            type = "mujoco_ros/RegisteredPlugin"
+            type = "mujoco_nexus_ros/RegisteredPlugin"
 
         class BoundPlugin:
             def __init__(self, plugin):
@@ -114,28 +105,25 @@ class PythonBindingsPluginTest(unittest.TestCase):
             self.assertIn("RegisteredPlugin", plugin_bindings.available_plugins())
             bound_plugin = plugin_bindings.bind_plugin(GenericPlugin())
             self.assertIsInstance(bound_plugin, BoundPlugin)
-            self.assertEqual("mujoco_ros/RegisteredPlugin", bound_plugin.plugin.type)
+            self.assertEqual("mujoco_nexus_ros/RegisteredPlugin", bound_plugin.plugin.type)
 
-            sys.modules.pop("mujoco_ros.plugins.RegisteredPlugin", None)
-            imported = importlib.import_module("mujoco_ros.plugins.RegisteredPlugin")
+            sys.modules.pop("mujoco_nexus.ros.plugins.RegisteredPlugin", None)
+            imported = importlib.import_module("mujoco_nexus.ros.plugins.RegisteredPlugin")
             self.assertIs(imported.RegisteredPlugin, BoundPlugin)
         finally:
             plugin_bindings.unregister_plugin_binding("RegisteredPlugin")
-            sys.modules.pop("mujoco_ros.plugins.RegisteredPlugin", None)
+            sys.modules.pop("mujoco_nexus.ros.plugins.RegisteredPlugin", None)
 
     def test_plugin_stats_are_exposed(self):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
 
-        with MujocoEnv() as env:
-            self.assertTrue(env.load_model_from_string(str(model_path)))
-            wait_for_idle(env)
-
+        with MujocoEnv(model_path=model_path) as env:
             self.assertEqual(1, len(env.plugins))
             self.assertEqual(1, len(env.plugin_names))
             self.assertEqual(1, len(env.plugin_stats))
 
             stat = env.plugin_stats[0]
-            self.assertEqual("mujoco_ros/TestPlugin", stat.type)
+            self.assertEqual("mujoco_nexus_ros/TestPlugin", stat.type)
             self.assertGreaterEqual(stat.load_time, 0.0)
             self.assertGreaterEqual(stat.reset_time, -1.0)
             self.assertGreaterEqual(stat.ema_steptime_control, 0.0)
@@ -157,20 +145,15 @@ class PythonBindingsPluginTest(unittest.TestCase):
             del plugin
             del stat
 
-    def test_plugin_handle_rejects_access_after_reload(self):
+    def test_plugin_handle_rejects_access_after_shutdown(self):
         model_path = get_package_share_directory("mujoco_ros") / "assets" / "pendulum_world.xml"
 
-        with MujocoEnv() as env:
-            self.assertTrue(env.load_from_path(str(model_path)))
-            wait_for_idle(env)
-            old_plugin = env.plugins[0]
-
-            self.assertTrue(env.load_from_path(str(model_path)))
-            wait_for_idle(env)
-
-            with self.assertRaisesRegex(RuntimeError, "inactive"):
-                _ = old_plugin.load_time
-            self.assertEqual("mujoco_ros/TestPlugin", env.plugins[0].type)
+        env = MujocoEnv(model_path=model_path)
+        held = env.plugins[0]
+        self.assertGreaterEqual(held.load_time, 0.0)
+        env.shutdown()
+        with self.assertRaisesRegex(RuntimeError, "destroyed Middleware Core"):
+            _ = held.load_time
 
 
 if __name__ == "__main__":

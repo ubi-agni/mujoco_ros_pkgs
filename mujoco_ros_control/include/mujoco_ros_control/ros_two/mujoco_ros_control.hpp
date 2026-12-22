@@ -10,12 +10,12 @@
 #include <hardware_interface/types/hardware_interface_type_values.hpp>
 #include <pluginlib/class_loader.hpp>
 
-#include "mujoco_ros/ros_two/plugin_utils.hpp"
-#include "mujoco_ros/common_types.hpp"
+#include "mujoco_nexus/ros/ros_two/plugin_utils.hpp"
+#include "mujoco_nexus/ros/common_types.hpp"
 #include "mujoco_ros_control/ros_two/visibility_control.hpp"
 #include "mujoco_ros_control/ros_two/mujoco_ros_system_interface.hpp"
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace control {
 /**
  * @def MujocoRosControlPluginPrivate
@@ -55,18 +55,18 @@ public:
 	unsigned int update_rate{ 0 };
 
 	/// \brief Interface loader
-	std::shared_ptr<pluginlib::ClassLoader<mujoco_ros::control::MujocoRosSystemInterface>> robot_hw_sim_loader_{
+	std::shared_ptr<pluginlib::ClassLoader<mujoco_nexus::ros::control::MujocoRosSystemInterface>> robot_hw_sim_loader_{
 		nullptr
 	};
 };
 
-class MujocoRosControlPlugin : public mujoco_ros::MujocoPlugin
+class MujocoRosControlPlugin : public mujoco_nexus::ros::MujocoPlugin
 {
 public:
 	// MujocoRosControlPlugin();
 
 	~MujocoRosControlPlugin() override;
-	mujoco_ros::CallbackReturn on_configure(const rclcpp_lifecycle::State & /*previous_state*/) override;
+	mujoco_nexus::ros::CallbackReturn on_configure(const rclcpp_lifecycle::State & /*previous_state*/) override;
 
 	void ControlCallback(const mjModel *model, mjData *data) override;
 	void PassiveCallback(const mjModel *model, mjData *data) override;
@@ -103,6 +103,6 @@ private:
 };
 
 } // namespace control
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
 #endif // MUJOCO_ROS_CONTROL__MUJOCO_ROS_CONTROL_HPP_

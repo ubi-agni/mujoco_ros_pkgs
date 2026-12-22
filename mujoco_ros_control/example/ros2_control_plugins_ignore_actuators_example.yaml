@@ -2,7 +2,7 @@
   ros__parameters:
     MujocoPlugins.names:
       - mujoco_ros_control
-    MujocoPlugins.mujoco_ros_control.type: mujoco_ros_control/MujocoRosControlPlugin
+    MujocoPlugins.mujoco_ros_control.type: mujoco_nexus_ros_control/MujocoRosControlPlugin
 
 /mujoco_server/mujoco_ros_control:
   ros__parameters:

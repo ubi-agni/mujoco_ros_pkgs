@@ -41,12 +41,18 @@ def _launch_setup(context, *args, **kwargs):
         'no_render': LaunchConfiguration('no_render'),
         'num_steps': LaunchConfiguration('num_sim_steps'),
         'eval_mode': LaunchConfiguration('eval_mode'),
+        'sim_time_rewind': LaunchConfiguration('sim_time_rewind'),
         'modelfile': LaunchConfiguration('modelfile'),
         'wait_for_xml': LaunchConfiguration('wait_for_xml'),
         'realtime': LaunchConfiguration('realtime'),
         'num_mj_threads': LaunchConfiguration('mujoco_threads'),
         'log_level': log_level,
+        'web_viewer.enable': LaunchConfiguration('web_viewer'),
+        'web_viewer.allow_active': LaunchConfiguration('web_viewer_allow_active'),
     }
+    web_viewer_port = LaunchConfiguration('web_viewer_port').perform(context)
+    if web_viewer_port:
+        params['web_viewer.port'] = int(web_viewer_port)
 
     # Description bundle — only set keys the user actually passed.
     _maybe_set(params, 'urdf.source', LaunchConfiguration('urdf_source').perform(context))
@@ -59,6 +65,26 @@ def _launch_setup(context, *args, **kwargs):
         params,
         'description.convert_ascii_stl',
         LaunchConfiguration('convert_ascii_stl').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.generate_actuators',
+        LaunchConfiguration('generate_actuators').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.base_mode',
+        LaunchConfiguration('base_mode').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.attach_prefix',
+        LaunchConfiguration('attach_prefix').perform(context),
+    )
+    _maybe_set(
+        params,
+        'description.world_frame',
+        LaunchConfiguration('world_frame').perform(context),
     )
 
     param_files = [
@@ -87,7 +113,7 @@ def _launch_setup(context, *args, **kwargs):
     def make_node(launch_prefix=None):
         return Node(
             package='mujoco_ros',
-            executable='mujoco_node',
+            executable='mujoco_server',
             output='screen',
             arguments=node_args,
             parameters=[params, *param_files],
@@ -162,6 +188,12 @@ def generate_launch_description():
                 'eval_mode',
                 default_value='false',
                 description='Whether to run mujoco_ros in evaluation mode.',
+            ),
+            DeclareLaunchArgument(
+                'sim_time_rewind',
+                default_value='false',
+                description='Let /clock follow the state backwards on reload and history scrub. '
+                'Disabled keeps /clock monotonic.',
             ),
             DeclareLaunchArgument(
                 'admin_hash',
@@ -263,6 +295,47 @@ def generate_launch_description():
                 default_value='',
                 description="Optional. 'true'/'false' for description.convert_ascii_stl "
                 '(ASCII STL → temp binary cache). Empty = false (OBJ fallback).',
+            ),
+            DeclareLaunchArgument(
+                'generate_actuators',
+                default_value='',
+                description="Optional. 'true'/'false' for description.generate_actuators "
+                '(native actuators from ros2_control command interfaces). Empty keeps the server default (false).',
+            ),
+            DeclareLaunchArgument(
+                'base_mode',
+                default_value='',
+                description="Optional. description.base_mode: 'auto', 'fixed', or 'free'. "
+                'Empty keeps the server default (auto).',
+            ),
+            DeclareLaunchArgument(
+                'attach_prefix',
+                default_value='',
+                description='Optional. description.attach_prefix for multi-robot name prefixes. '
+                'Empty keeps the server default (no prefix).',
+            ),
+            DeclareLaunchArgument(
+                'world_frame',
+                default_value='',
+                description='Optional. description.world_frame attach target in the world MJCF '
+                "(default spawn_frame when unset). Empty launch arg keeps that default.",
+            ),
+            DeclareLaunchArgument(
+                'web_viewer',
+                default_value='false',
+                description='Whether to serve the browser viewer. Bind address and client '
+                'directories are node parameters (web_viewer.*).',
+            ),
+            DeclareLaunchArgument(
+                'web_viewer_port',
+                default_value='',
+                description="TCP port of the browser viewer, 0 picks a free one. Empty keeps the server's default port.",
+            ),
+            DeclareLaunchArgument(
+                'web_viewer_allow_active',
+                default_value='true',
+                description='Whether a browser UI may take control of the simulation. '
+                'Set false to keep every browser view-only.',
             ),
             DeclareLaunchArgument('use_sim_time'),
             SetEnvironmentVariable(

@@ -85,7 +85,12 @@ TETRA_TEXCOORDS = [
 ]
 
 
-def write_textured_tri(path: Path) -> None:
+def write_textured_glb(
+    path: Path,
+    *,
+    mode: int | None = None,
+    include_position: bool = True,
+) -> None:
     positions = pack_f32(TETRA_POSITIONS)
     texcoords = pack_f32(TETRA_TEXCOORDS)
     indices = pack_u16(TETRA_INDICES)
@@ -96,6 +101,18 @@ def write_textured_tri(path: Path) -> None:
     idx_len = len(indices)
     png_off = pos_len + uv_len + idx_len
     bin_data = positions + texcoords + indices + png
+
+    attributes: dict[str, int] = {"TEXCOORD_0": 1}
+    if include_position:
+        attributes = {"POSITION": 0, "TEXCOORD_0": 1}
+
+    primitive: dict = {
+        "attributes": attributes,
+        "indices": 2,
+        "material": 0,
+    }
+    if mode is not None:
+        primitive["mode"] = mode
 
     gltf = {
         "asset": {"version": "2.0"},
@@ -114,22 +131,18 @@ def write_textured_tri(path: Path) -> None:
         "images": [{"bufferView": 3, "mimeType": "image/png"}],
         "textures": [{"source": 0}],
         "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
-        "meshes": [
-            {
-                "primitives": [
-                    {
-                        "attributes": {"POSITION": 0, "TEXCOORD_0": 1},
-                        "indices": 2,
-                        "material": 0,
-                    }
-                ]
-            }
-        ],
+        "meshes": [{"primitives": [primitive]}],
     }
     write_glb(path, gltf, bin_data)
 
 
-def write_factor_only(path: Path) -> None:
+def write_textured_tri(path: Path) -> None:
+    write_textured_glb(path)
+
+
+def write_factor_only(
+    path: Path, metallic: float | None = None, roughness: float | None = None
+) -> None:
     positions = pack_f32(TETRA_POSITIONS)
     indices = pack_u16(TETRA_INDICES)
     bin_data = positions + indices
@@ -150,6 +163,11 @@ def write_factor_only(path: Path) -> None:
             {
                 "pbrMetallicRoughness": {
                     "baseColorFactor": [0.2, 0.4, 0.6, 1.0],
+                    **(
+                        {}
+                        if metallic is None
+                        else {"metallicFactor": metallic, "roughnessFactor": roughness}
+                    ),
                 }
             }
         ],
@@ -161,6 +179,40 @@ def write_factor_only(path: Path) -> None:
                         "indices": 1,
                         "material": 0,
                     }
+                ]
+            }
+        ],
+    }
+    write_glb(path, gltf, bin_data)
+
+
+def write_two_colors(path: Path) -> None:
+    """One mesh, two primitives sharing geometry, with distinct base colors (red, blue)."""
+    positions = pack_f32(TETRA_POSITIONS)
+    indices = pack_u16(TETRA_INDICES)
+    bin_data = positions + indices
+
+    pos_len = len(positions)
+    gltf = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(bin_data)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": pos_len},
+            {"buffer": 0, "byteOffset": pos_len, "byteLength": len(indices)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 12, "type": "SCALAR"},
+        ],
+        "materials": [
+            {"pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.0, 0.0, 1.0]}},
+            {"pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 1.0, 1.0]}},
+        ],
+        "meshes": [
+            {
+                "primitives": [
+                    {"attributes": {"POSITION": 0}, "indices": 1, "material": 0},
+                    {"attributes": {"POSITION": 0}, "indices": 1, "material": 1},
                 ]
             }
         ],
@@ -230,10 +282,16 @@ def write_minimal_binary_stl(path: Path) -> None:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    stems = ("textured_tri", "factor_only", "no_uv")
+    stems = ("textured_tri", "factor_only", "no_uv", "two_colors")
     write_textured_tri(OUT_DIR / "textured_tri.glb")
+    # mode=1 LINES: textured path must fail loud (untextured merge only skips).
+    write_textured_glb(OUT_DIR / "textured_lines.glb", mode=1)
+    # Textured + UV but no POSITION accessor: fail loud on extract.
+    write_textured_glb(OUT_DIR / "textured_no_position.glb", include_position=False)
     write_factor_only(OUT_DIR / "factor_only.glb")
+    write_factor_only(OUT_DIR / "pbr_factors.glb", metallic=0.5, roughness=0.25)
     write_no_uv(OUT_DIR / "no_uv.glb")
+    write_two_colors(OUT_DIR / "two_colors.glb")
     for stem in stems:
         write_minimal_binary_stl(OUT_DIR / f"{stem}.STL")
     print(f"Wrote fixtures under {OUT_DIR}")

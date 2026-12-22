@@ -40,9 +40,10 @@
 #include <hardware_interface/types/hardware_component_params.hpp>
 #endif
 #include <lifecycle_msgs/msg/state.hpp>
-#include <mujoco_ros/logging.hpp>
+#include <mujoco_nexus/ros/logging.hpp>
+#include <mujoco_nexus/ros/ros_two/parameter_helpers.hpp>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace control {
 
 std::string concatenateNamespace(const std::string &ns1, const std::string &ns2)
@@ -115,23 +116,25 @@ MujocoRosControlPlugin::~MujocoRosControlPlugin()
 	if (!this->dataPtr_->controller_manager_) {
 		return;
 	}
-	env_ptr_->RemoveNodeFromExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
+	context().RemoveNodeFromExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
 	// this->dataPtr_->executor_->cancel();
 	// this->dataPtr_->thread_executor_spin_.join();
 }
 
-mujoco_ros::CallbackReturn MujocoRosControlPlugin::on_configure(const rclcpp_lifecycle::State & /*previous_state*/)
+mujoco_nexus::ros::CallbackReturn
+MujocoRosControlPlugin::on_configure(const rclcpp_lifecycle::State & /*previous_state*/)
 {
 	MJR_INFO_STREAM_NAMED("mujoco_ros_control", "Configuring mujoco_ros_control plugin");
-	mujoco_ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(), "namespace",
-	                                              rclcpp::ParameterValue(""));
-	mujoco_ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(),
-	                                              "robot_description_node",
-	                                              rclcpp::ParameterValue("robot_state_publisher"));
-	mujoco_ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(), "robot_description",
-	                                              rclcpp::ParameterValue("robot_description"));
+	mujoco_nexus::ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(), "namespace",
+	                                                     rclcpp::ParameterValue(""));
+	mujoco_nexus::ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(),
+	                                                     "robot_description_node",
+	                                                     rclcpp::ParameterValue("robot_state_publisher"));
+	mujoco_nexus::ros::declare_parameter_if_not_declared(this->get_node()->get_node_parameters_interface(),
+	                                                     "robot_description",
+	                                                     rclcpp::ParameterValue("robot_description"));
 
-	return mujoco_ros::CallbackReturn::SUCCESS;
+	return mujoco_nexus::ros::CallbackReturn::SUCCESS;
 }
 
 void MujocoRosControlPlugin::ControlCallback(const mjModel * /* model */, mjData *data)
@@ -205,7 +208,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 	                          << this->dataPtr_->node_->get_node_base_interface()->get_fully_qualified_name());
 
 	// executor creation
-	this->dataPtr_->executor_ = env_ptr_->GetExecutorPtr();
+	this->dataPtr_->executor_ = context().executor();
 	// Read urdf from ros parameter server then
 	// setup actuators and mechanism control node.
 	// This call will block if ROS is not properly initialized.
@@ -237,8 +240,8 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 
 	try {
 		this->dataPtr_->robot_hw_sim_loader_.reset(
-		    new pluginlib::ClassLoader<mujoco_ros::control::MujocoRosSystemInterface>(
-		        "mujoco_ros_control", "mujoco_ros::control::MujocoRosSystemInterface"));
+		    new pluginlib::ClassLoader<mujoco_nexus::ros::control::MujocoRosSystemInterface>(
+		        "mujoco_ros_control", "mujoco_nexus::ros::control::MujocoRosSystemInterface"));
 	} catch (pluginlib::LibraryLoadException &ex) {
 		MJR_ERROR_NAMED("mujoco_ros_control", "Failed to create robot simulation interface loader: %s ", ex.what());
 		return false;
@@ -249,10 +252,10 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 #else
 		std::string robot_hw_sim_type_str_ = i.hardware_class_type;
 #endif
-		std::unique_ptr<mujoco_ros::control::MujocoRosSystemInterface> mujocoRos2System;
+		std::unique_ptr<mujoco_nexus::ros::control::MujocoRosSystemInterface> mujocoRos2System;
 		MJR_DEBUG_NAMED("mujoco_ros_control", "Load hardware interface %s ...", robot_hw_sim_type_str_.c_str());
 		try {
-			mujocoRos2System = std::unique_ptr<mujoco_ros::control::MujocoRosSystemInterface>(
+			mujocoRos2System = std::unique_ptr<mujoco_nexus::ros::control::MujocoRosSystemInterface>(
 			    this->dataPtr_->robot_hw_sim_loader_->createUnmanagedInstance(robot_hw_sim_type_str_));
 			MJR_INFO_NAMED("mujoco_ros_control", "createUnmanagedInstance");
 		} catch (pluginlib::PluginlibException &ex) {
@@ -302,7 +305,7 @@ bool MujocoRosControlPlugin::Load(const mjModel *model, mjData *data)
 	// This part sometimes breaks with error munmap_chunk(): invalid pointer
 	this->dataPtr_->controller_manager_.reset(new controller_manager::ControllerManager(
 	    std::move(resource_manager_), this->dataPtr_->executor_, controllerManagerNodeName, ns, cm_options));
-	env_ptr_->AddNodeToExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
+	context().AddNodeToExecutor(this->dataPtr_->controller_manager_->get_node_base_interface());
 	MJR_WARN_STREAM_NAMED("mujoco_ros_control", this->dataPtr_->controller_manager_->get_fully_qualified_name()
 	                                                << ns << controllerManagerNodeName);
 	if (!this->dataPtr_->controller_manager_->has_parameter("update_rate")) {
@@ -326,7 +329,7 @@ void MujocoRosControlPlugin::Reset()
 }
 
 } // namespace control
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
 #include <pluginlib/class_list_macros.hpp>
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::control::MujocoRosControlPlugin, mujoco_ros::MujocoPlugin)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::control::MujocoRosControlPlugin, mujoco_nexus::ros::MujocoPlugin)

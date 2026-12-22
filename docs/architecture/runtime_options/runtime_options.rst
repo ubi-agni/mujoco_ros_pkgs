@@ -35,6 +35,13 @@ The admission-epoch guard
 
 Rejection during the loading window is guarded by two things, not one: the model lifecycle phase (must be ``kOperational``) and a separate ``runtime_options_admission_epoch_`` value that is read *before* ``physics_thread_mutex_`` is even acquired, then compared again once it is held. The second check exists for a specific race: a caller could observe "we're operational" an instant before a reload begins, then have to wait for ``physics_thread_mutex_`` for the entire duration of that reload, and finally acquire it right as the *new* generation becomes operational. Without the epoch check, that caller's patch — parsed and validated against intent formed before the reload — would silently land on a model it never actually observed. The epoch changing between the caller's initial read and its eventual lock acquisition is what catches that.
 
+Re-apply after recompile
+--------------------------
+
+Every successful recompile re-applies the full last successfully applied Runtime Options snapshot (every option field, not only the fields of the last patch) to the new model. This covers a Studio SpecEditor compile and any other recompile that swaps the model. Re-apply runs once per recompile and bumps ``OptionsEpoch`` once when it succeeds. If no Runtime Options have been applied yet, there is nothing to re-apply and the epoch does not change. If the re-apply fails, the epoch does not change.
+
+Because the whole snapshot is re-applied, a SpecEditor ``<option>`` edit to a field that the snapshot sets loses on compile. The snapshot value wins, the same way the live model value wins for a same-field model edit (see :doc:`../overview/overview`).
+
 The startup-only path
 --------------------------
 

@@ -1,0 +1,5 @@
+string admin_hash
+string body_name
+---
+bool success
+string status_message

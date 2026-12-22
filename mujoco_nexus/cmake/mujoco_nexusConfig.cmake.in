@@ -1,0 +1,35 @@
+# Public headers expose tinyxml2 types; the exported target links it.
+include(CMakeFindDependencyMacro)
+find_dependency(tinyxml2)
+
+# mujoco_nexus::mujoco_nexus links mujoco::mujoco, which has no CMake package of its own.
+set(_MUJOCO_NEXUS_MUJOCO_DIR "@MUJOCO_DIR@")
+if(NOT TARGET mujoco::mujoco)
+  find_library(_MUJOCO_NEXUS_MUJOCO_LIB
+    NAMES mujoco libmujoco.so
+    PATHS "${_MUJOCO_NEXUS_MUJOCO_DIR}/lib"
+    NO_DEFAULT_PATH
+  )
+  if(NOT _MUJOCO_NEXUS_MUJOCO_LIB)
+    message(FATAL_ERROR "mujoco_nexus: configured libmujoco not found under ${_MUJOCO_NEXUS_MUJOCO_DIR}/lib")
+  endif()
+  add_library(mujoco::mujoco SHARED IMPORTED GLOBAL)
+  set_target_properties(mujoco::mujoco PROPERTIES
+    IMPORTED_LOCATION "${_MUJOCO_NEXUS_MUJOCO_LIB}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_MUJOCO_NEXUS_MUJOCO_DIR}/include"
+  )
+endif()
+
+get_filename_component(_MUJOCO_NEXUS_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+include("${CMAKE_CURRENT_LIST_DIR}/export_mujoco_nexus.cmake")
+
+# catkin find_package(catkin COMPONENTS mujoco_nexus) reads these.
+set(mujoco_nexus_INCLUDE_DIRS "${_MUJOCO_NEXUS_PREFIX}/include")
+set(mujoco_nexus_LIBRARIES mujoco_nexus::mujoco_nexus mujoco_nexus::mujoco_nexus_studio mujoco_nexus::mujoco_ros_render_core)
+# The Python binding layer, to compile into a flavor's own extension module (headers are under include/).
+file(GLOB mujoco_nexus_PYTHON_SOURCES "${_MUJOCO_NEXUS_PREFIX}/share/mujoco_nexus/python/src/*.cpp")
+unset(_MUJOCO_NEXUS_PREFIX)
+
+# catkin_package(CATKIN_DEPENDS mujoco_nexus) in ROS 1 flavors only accepts packages that mark themselves as catkin
+# projects; this package is plain CMake and merely speaks catkin's find_package contract.
+set(mujoco_nexus_FOUND_CATKIN_PROJECT mujoco_nexus)

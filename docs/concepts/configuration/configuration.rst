@@ -115,30 +115,23 @@ Offscreen RenderCore and Frame Boundary
 
 Offscreen rendering is coordinated by the core package through ``RenderCore``,
 which owns the ``Render Backend`` and the transport-neutral ``Frame Boundary``.
-The standalone ``mujoco_ros_render_core`` library links ``mujoco::mujoco`` and
-the selected offscreen graphics target (EGL, OSMesa, GLFW when ``ANY``/GUI
-resolves to a hidden GLFW context, or none). Its public include graph does not
-depend on ROS headers, ``MujocoEnv``, pluginlib, or the visible viewer GLFW
-stack. Visible GUI rendering remains outside this target.
+``CreateRenderBackend()`` returns the Filament-based ``mjrf`` backend when
+offscreen is enabled: RGB, depth (float32 metres), and segmentation. The
+standalone ``mujoco_ros_render_core`` library links ``mujoco`` / Studio ``mjrf``.
+Its public include graph does not depend on ROS headers, ``MujocoEnv``,
+pluginlib, or the visible Studio UI. Visible GUI rendering remains outside this
+target.
 
-Configure visible GLFW GUI with ``WITH_GUI`` (``ON`` or ``OFF``) and the
-offscreen backend with ``OFFSCREEN_BACKEND`` (``ANY``, ``EGL``, ``OSMESA``, or
-``DISABLE``). ``OFFSCREEN_BACKEND`` never accepts ``GLFW``; with
-``WITH_GUI=ON`` the default ``ANY`` resolves to a hidden GLFW window/context
-owned by the RenderCore thread (hosted CI uses Xvfb). ``ANY`` selects EGL
-instead only when a ``/dev/dri/renderD*`` node exists and a probe finds a
-non-software renderer. ``WITH_GUI=ON`` with ``OFFSCREEN_BACKEND=OSMESA`` fails
-at configure time because OSMesa and the viewer's libGL conflict in one
-process; use ``EGL`` or ``ANY``. With ``WITH_GUI=OFF``, ``ANY`` prefers EGL,
-then OSMesa. With ``WITH_GUI=OFF``, when neither EGL nor OSMesa is available
-and ``DISABLE`` is not selected, offscreen rendering is disabled rather than
-silently falling back to another backend.
-
-When the offscreen backend is EGL, teardown destroys the EGL context and
-surface but does not call ``eglTerminate`` on the process display, so later
-initialize or reload can reuse it. When a visible GLFW viewer shares the
-process with an EGL RenderCore, the last GLFW library release also skips
-``glfwTerminate`` so viewer shutdown does not poison EGL GL state.
+Configure the visible Studio GUI with ``WITH_GUI`` (``ON`` or ``OFF``) and
+offscreen cameras with ``OFFSCREEN`` (``ON`` or ``OFF``). ``OFFSCREEN=ON``
+builds the mjrf path; ``OFFSCREEN=OFF`` disables offscreen RenderCore. CPU vs
+GPU is a runtime Vulkan device choice (same code path): a GPU ICD when one
+enumerates a device, otherwise lavapipe from ``mesa-vulkan-drivers``. There is
+no CMake ``OFFSCREEN_BACKEND`` / OSMesa / EGL selector. Offscreen rendering does
+not need a display server (``DISPLAY`` / Xvfb). A Vulkan loader and at least one
+driver (for example ``libvulkan1`` and ``mesa-vulkan-drivers``) must be
+installed; if no usable device is found, ``Initialize`` returns
+``kBackendUnavailable``. A display is only needed for a visible UI.
 
 The Frame Boundary owns a bounded pool of frame slots and byte storage. Model
 load and camera reconfiguration compute required capacity from camera layout and
@@ -155,15 +148,13 @@ leases block reconfiguration). These are not collapsed into
 ``kTerminalError``; rendering may remain unavailable until leases release and
 the caller retries.
 
-The ``render_backpressure_policy`` setting controls what happens when a
-capture cannot obtain its bounded frame capacity. It defaults to ``drop``,
-which keeps physics submission non-blocking. ``wait_for_slot`` is opt-in:
-the physics-side submission waits until capacity is available, while the
-RenderCore render thread remains non-blocking. The wait is outside
-``physics_thread_mutex_`` and is interrupted by cancellation, reload,
-shutdown, or changing the policy back to ``drop``. ROS 1 dynamic reconfigure,
-ROS 2 parameters, and Python accept exactly ``drop`` and ``wait_for_slot``;
-invalid values are rejected without changing the effective policy.
+On the Studio host, offscreen submit waits for the in-flight render turn (at
+most one turn; due captures are never dropped). That host-level wait is not
+selected by ``render_backpressure_policy``.
+
+``render_backpressure_policy`` has no effect: only the test-only C++ ``MujocoEnv``
+path read it, and that path no longer exists. No host reads it now. The knob is
+also gone from ``SimParams.cfg``. The Python Studio bindings do not expose it.
 
 Backend and graphics-context integrity failures are terminal. Examples include
 ``render backend is disabled``, ``backend is not initialized``, and
@@ -191,7 +182,8 @@ Initial joint states are configured as maps from MuJoCo joint names to string va
        ball_joint: "0 0 0"
        free_joint: "0 0 0 0 0 0"
 
-The values are applied when the model loads, resets, reloads, or when ``load_initial_joint_states`` is called.
+The legacy ``mujoco_server`` applies the values when the model loads, resets or reloads, and when ``load_initial_joint_states`` is called.
+The Studio host starts with these parameters set but applies them only when ``load_initial_joint_states`` is called; a load, reset or reload does not apply them.
 
 Evaluation Mode
 ---------------

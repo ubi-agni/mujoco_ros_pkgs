@@ -2,4 +2,4 @@
   ros__parameters:
     MujocoPlugins.names:
       - mujoco_ros_sensors
-    MujocoPlugins.mujoco_ros_sensors.type: mujoco_ros_sensors/MujocoRosSensorsPlugin
+    MujocoPlugins.mujoco_ros_sensors.type: mujoco_nexus_ros_sensors/MujocoRosSensorsPlugin

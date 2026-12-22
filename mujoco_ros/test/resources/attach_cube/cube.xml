@@ -1,0 +1,8 @@
+<mujoco>
+  <worldbody>
+    <body name="cube" pos="0 0 1">
+      <freejoint/>
+      <geom name="cube_geom" type="box" size="0.05 0.05 0.05"/>
+    </body>
+  </worldbody>
+</mujoco>

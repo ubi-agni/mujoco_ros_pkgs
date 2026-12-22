@@ -1,7 +1,7 @@
 MujocoPlugins:
-  - type: mujoco_ros_control/MujocoRosControlPlugin
+  - type: mujoco_nexus_ros_control/MujocoRosControlPlugin
     hardware:
-      type: mujoco_ros_control/DefaultRobotHWSim
+      type: mujoco_nexus_ros_control/DefaultRobotHWSim
       control_period: 0.02
       robot_description: robot_description
       ignore_actuators: false

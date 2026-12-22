@@ -25,11 +25,11 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #endif
 
-#include <mujoco_ros/util.hpp>
+#include <mujoco_nexus/ros/util.hpp>
 
 #include <array>
 
-namespace mujoco_ros::sensors {
+namespace mujoco_nexus::ros::sensors {
 
 #if MJR_ROS_VERSION == ROS_1
 using CamProjectionStamped = mujoco_ros_msgs::CamProjectionStamped;
@@ -505,4 +505,4 @@ std::unique_ptr<ISensorStream> MakeNativeStream(const mjModel *model, int sensor
 	}
 }
 
-} // namespace mujoco_ros::sensors
+} // namespace mujoco_nexus::ros::sensors

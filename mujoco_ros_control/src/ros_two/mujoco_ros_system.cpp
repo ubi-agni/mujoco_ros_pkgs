@@ -44,7 +44,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace mujoco_ros {
+namespace mujoco_nexus::ros {
 namespace control {
 
 namespace {
@@ -537,7 +537,8 @@ hardware_interface::return_type MujocoRosSystem::write(const rclcpp::Time &time,
 };
 
 } // namespace control
-} // namespace mujoco_ros
+} // namespace mujoco_nexus::ros
 
 #include "pluginlib/class_list_macros.hpp" // NOLINT
-PLUGINLIB_EXPORT_CLASS(mujoco_ros::control::MujocoRosSystem, mujoco_ros::control::MujocoRosSystemInterface)
+PLUGINLIB_EXPORT_CLASS(mujoco_nexus::ros::control::MujocoRosSystem,
+                       mujoco_nexus::ros::control::MujocoRosSystemInterface)

@@ -2,7 +2,7 @@
   ros__parameters:
     MujocoPlugins.names:
       - mujoco_ros_laser
-    MujocoPlugins.mujoco_ros_laser.type: mujoco_ros_laser/LaserPlugin
+    MujocoPlugins.mujoco_ros_laser.type: mujoco_nexus_ros_laser/LaserPlugin
     MujocoPlugins.mujoco_ros_laser.sensors:
       - scan
     MujocoPlugins.mujoco_ros_laser.scan.site_attached: laser_site
