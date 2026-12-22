@@ -362,6 +362,7 @@ TEST(RosApiService, SetRtFactorReportsHostRefusalAndKeepsTheFactor)
 
 	EXPECT_FALSE(result.success);
 	EXPECT_EQ(result.message, "Real-time factor rejected by the host");
+	EXPECT_EQ(result.reason, ServiceOutcome::Reason::kInvalidArgument);
 	EXPECT_EQ(backend.real_time_factor, 1.0);
 }
 
@@ -374,6 +375,7 @@ TEST(RosApiService, SetRtFactorRefusesBadAdminHashInEvalMode)
 	const auto result = HandleSetRealTimeFactor(core, 3.0, "wrong");
 
 	EXPECT_FALSE(result.success);
+	EXPECT_EQ(result.reason, ServiceOutcome::Reason::kUnauthorized);
 	EXPECT_EQ(backend.real_time_factor, 1.0) << "a refused request must not reach the host";
 
 	EXPECT_TRUE(HandleSetRealTimeFactor(core, 3.0, backend.admin_hash).success);

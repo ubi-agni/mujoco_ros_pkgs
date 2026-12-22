@@ -27,8 +27,22 @@ namespace mujoco_nexus::studio {
 /// flavor never orders quaternion components itself.
 struct ServiceOutcome
 {
+	/// Why a request failed, for a surface that maps refusals to its own error types (ROS and DDS only report
+	/// `message`). Never set on success.
+	enum class Reason
+	{
+		/// A refusal the host explains in `message`.
+		kRefused,
+		/// The admin hash did not authorize the request.
+		kUnauthorized,
+		/// An argument the request cannot honor (a Core std::invalid_argument).
+		kInvalidArgument,
+		/// The ControlApiGate was closed: the host is shutting down.
+		kHostClosed,
+	};
 	bool success = false;
 	std::string message;
+	Reason reason = Reason::kRefused;
 };
 
 /// A rotation as four coefficients, the identity by default. Components are stored x y z w and are never normalized
@@ -245,6 +259,7 @@ public:
 			Result closed;
 			closed.success = false;
 			closed.message = kControlApiClosedMessage;
+			closed.reason  = ServiceOutcome::Reason::kHostClosed;
 			return closed;
 		}
 		return fn(core_);

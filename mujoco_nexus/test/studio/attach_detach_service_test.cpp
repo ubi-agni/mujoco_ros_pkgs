@@ -111,6 +111,39 @@ TEST(AttachDetachService, AttachModelReportsHostFailure)
 	EXPECT_TRUE(result.attached_body_name.empty());
 }
 
+TEST(AttachDetachService, AttachSpecDispatchesTheSpecToHost)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	mjSpec *spec = mj_makeSpec();
+	ASSERT_NE(spec, nullptr);
+
+	const auto result = HandleAttachSpec(core, backend.admin_hash, "world", spec);
+
+	EXPECT_TRUE(result.success) << result.message;
+	EXPECT_EQ(result.attached_body_name, backend.attach_result_name);
+	EXPECT_EQ(backend.last_attach_kind, "spec");
+	EXPECT_EQ(backend.last_attach_spec, spec);
+	mj_deleteSpec(spec);
+}
+
+TEST(AttachDetachService, AttachSpecRejectsEmptyParentAndNullSpec)
+{
+	FakeControlBackend backend;
+	MiddlewareCore core(backend);
+	mjSpec *spec = mj_makeSpec();
+	ASSERT_NE(spec, nullptr);
+
+	const auto no_parent = HandleAttachSpec(core, backend.admin_hash, "", spec);
+	const auto no_spec   = HandleAttachSpec(core, backend.admin_hash, "world", nullptr);
+
+	EXPECT_FALSE(no_parent.success);
+	EXPECT_NE(no_parent.message.find("parent_name"), std::string::npos) << no_parent.message;
+	EXPECT_FALSE(no_spec.success);
+	EXPECT_EQ(backend.attach_calls, 0);
+	mj_deleteSpec(spec);
+}
+
 TEST(AttachDetachService, DetachBodyDispatchesToHost)
 {
 	FakeControlBackend backend;
@@ -176,6 +209,8 @@ TEST(ControlApiGateAttachDetach, CallsAfterCloseFailWithoutReachingHost)
 	EXPECT_EQ(attach.message, kControlApiClosedMessage);
 	EXPECT_FALSE(detach.success);
 	EXPECT_EQ(detach.message, kControlApiClosedMessage);
+	EXPECT_EQ(attach.reason, ServiceOutcome::Reason::kHostClosed);
+	EXPECT_EQ(detach.reason, ServiceOutcome::Reason::kHostClosed);
 	EXPECT_EQ(backend.attach_calls, 0);
 	EXPECT_EQ(backend.detach_calls, 0);
 }

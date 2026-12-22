@@ -33,6 +33,13 @@ ServiceOutcome Refused(std::string message)
 	return outcome;
 }
 
+ServiceOutcome InvalidArgument(std::string message)
+{
+	auto outcome   = Refused(std::move(message));
+	outcome.reason = ServiceOutcome::Reason::kInvalidArgument;
+	return outcome;
+}
+
 ServiceOutcome Applied()
 {
 	ServiceOutcome outcome;
@@ -42,15 +49,19 @@ ServiceOutcome Applied()
 
 ServiceOutcome UnauthorizedOutcome(const char *request)
 {
-	return Refused(std::string("Unauthorized ") + request + " request: wrong admin_hash");
+	auto outcome   = Refused(std::string("Unauthorized ") + request + " request: wrong admin_hash");
+	outcome.reason = ServiceOutcome::Reason::kUnauthorized;
+	return outcome;
 }
 
 // Services whose request has no admin_hash field cannot pass the eval mode gate, so eval mode refuses them rather
 // than letting any client through.
 ServiceOutcome NoHashRefusal(const char *request)
 {
-	return Refused(std::string("The ") + request +
-	               " request is refused in eval mode: it carries no admin_hash to authorize it");
+	auto outcome   = Refused(std::string("The ") + request +
+	                         " request is refused in eval mode: it carries no admin_hash to authorize it");
+	outcome.reason = ServiceOutcome::Reason::kUnauthorized;
+	return outcome;
 }
 
 template <typename Array>
@@ -65,6 +76,10 @@ ServiceOutcome Guarded(Fn &&fn)
 {
 	try {
 		return fn();
+	} catch (const std::invalid_argument &e) {
+		auto outcome   = Refused(e.what());
+		outcome.reason = ServiceOutcome::Reason::kInvalidArgument;
+		return outcome;
 	} catch (const std::exception &e) {
 		return Refused(e.what());
 	}
@@ -261,7 +276,7 @@ ServiceOutcome HandleSetGravity(middleware::MiddlewareCore &core, const std::arr
 			return UnauthorizedOutcome("gravity");
 		}
 		if (!AllFinite(gravity)) {
-			return Refused("gravity must be finite");
+			return InvalidArgument("gravity must be finite");
 		}
 		std::ostringstream value;
 		value.imbue(std::locale::classic());
@@ -269,8 +284,9 @@ ServiceOutcome HandleSetGravity(middleware::MiddlewareCore &core, const std::arr
 		value << gravity[0] << ' ' << gravity[1] << ' ' << gravity[2];
 		const auto result = core.ApplyRuntimeOptions({ { "gravity", value.str() } });
 		if (!result.ok()) {
-			return Refused(result.error->field.empty() ? result.error->message :
-			                                             result.error->field + ": " + result.error->message);
+			// A named field is an argument the Runtime Options refused; no field is a host failure.
+			return result.error->field.empty() ? Refused(result.error->message) :
+			                                     InvalidArgument(result.error->field + ": " + result.error->message);
 		}
 		return Applied();
 	});

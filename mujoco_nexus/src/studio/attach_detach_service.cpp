@@ -43,6 +43,25 @@ AttachModelResult HandleAttachModel(middleware::MiddlewareCore &core, const std:
 	}
 }
 
+AttachModelResult HandleAttachSpec(middleware::MiddlewareCore &core, const std::string &admin_hash,
+                                   const std::string &parent_name, mjSpec *spec)
+{
+	if (parent_name.empty()) {
+		return AttachRefused("Attach needs a non-empty parent_name: a body, a frame, or \"world\"");
+	}
+	if (spec == nullptr) {
+		return AttachRefused("Attach needs a spec");
+	}
+	try {
+		AttachModelResult result;
+		result.attached_body_name = core.AttachFromSpec(spec, parent_name, admin_hash);
+		result.success            = true;
+		return result;
+	} catch (const std::exception &e) {
+		return AttachRefused(e.what());
+	}
+}
+
 DetachBodyResult HandleDetachBody(middleware::MiddlewareCore &core, const std::string &admin_hash,
                                   const std::string &body_name)
 {

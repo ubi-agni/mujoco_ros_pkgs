@@ -2,6 +2,8 @@
 
 #include <mujoco_nexus/studio/control_api_service.hpp>
 
+#include <mujoco/mujoco.h>
+
 #include <string>
 
 namespace mujoco_nexus::middleware {
@@ -26,6 +28,11 @@ struct DetachBodyResult : ServiceOutcome
 AttachModelResult HandleAttachModel(middleware::MiddlewareCore &core, const std::string &admin_hash,
                                     const std::string &parent_name, const std::string &mjcf,
                                     const std::string &model_path);
+
+/// In-process variant for a caller that holds an `mjSpec` (the Python bindings). Core copies the spec, so the caller
+/// keeps owning it, and it must stay unmodified during the call. Same refusals as HandleAttachModel.
+AttachModelResult HandleAttachSpec(middleware::MiddlewareCore &core, const std::string &admin_hash,
+                                   const std::string &parent_name, mjSpec *spec);
 
 DetachBodyResult HandleDetachBody(middleware::MiddlewareCore &core, const std::string &admin_hash,
                                   const std::string &body_name);
